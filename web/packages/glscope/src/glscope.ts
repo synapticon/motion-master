@@ -1,5 +1,6 @@
 import { parseHexColor, toCssColor, type Rgba } from './color.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
+import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
@@ -13,8 +14,17 @@ export interface GlscopeOptions {
   theme?: GlscopeTheme;
   /** The colour of the trace, as a CSS hex colour. `#000000` when not set. */
   color?: string;
-  /** The visible range of y, as the smallest and the largest value. [-1, 1] when not set. */
+  /**
+   * The visible range of y, as the smallest and the largest value. [-1, 1] when not set.
+   * `setYRange` changes it later.
+   */
   yRange?: [number, number];
+  /**
+   * Writes the labels of the y axis. `siTickFormat` when not set, which gives the whole axis one
+   * SI prefix, such as 0.5M, 1.0M. `fullTickFormat` writes the full number. A page can pass its
+   * own function. `setYTickFormat` changes it later.
+   */
+  yTickFormat?: TickFormat;
   /**
    * The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set.
    */
@@ -59,6 +69,24 @@ export interface GlscopeDataInfo {
  * @returns The same span.
  * @throws When the span is not a finite number larger than 0.
  */
+/**
+ * Checks a visible range of y.
+ *
+ * @param range The smallest and the largest value.
+ * @returns A copy of the range, so a later change to the page's array does not reach the chart.
+ * @throws When a value is not finite, or when the largest is not larger than the smallest.
+ */
+function checkYRange(range: [number, number]): [number, number] {
+  /** The smallest and the largest value. */
+  const [min, max] = range;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) {
+    throw new Error(
+      `glscope needs a y range whose max is larger than its min, not ${min} to ${max}`,
+    );
+  }
+  return [min, max];
+}
+
 function checkWindow(window: number): number {
   if (!(window > 0) || !Number.isFinite(window)) {
     throw new Error(`glscope needs a window larger than 0, not ${window}`);
@@ -291,7 +319,9 @@ export class Glscope {
   /** The colour of the trace as configured, parsed into the form WebGL takes. */
   private readonly color: Rgba;
   /** The visible range of y, as the smallest and the largest value. */
-  private readonly yRange: [number, number];
+  private yRange: [number, number];
+  /** Writes the labels of the y axis. */
+  private yTickFormat: TickFormat;
 
   /** The linked shader program that draws the trace. */
   private readonly program: WebGLProgram;
@@ -394,7 +424,8 @@ export class Glscope {
     // The options are checked before anything is created, so a bad option leaves nothing behind.
     this.theme = checkTheme(options.theme ?? lightTheme);
     this.color = parseHexColor(options.color ?? '#000000');
-    this.yRange = options.yRange ?? [-1, 1];
+    this.yRange = checkYRange(options.yRange ?? [-1, 1]);
+    this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
     this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
@@ -591,10 +622,7 @@ export class Glscope {
       context.textBaseline = 'middle';
       for (const value of yTicks.values) {
         context.fillText(
-          value.toLocaleString(undefined, {
-            minimumFractionDigits: yTicks.decimals,
-            maximumFractionDigits: yTicks.decimals,
-          }),
+          this.yTickFormat(value, yTicks),
           axisX - LABEL_GAP * ratio,
           yToPixel(value, view, plot),
         );
@@ -790,6 +818,29 @@ export class Glscope {
   }
 
   /**
+   * Changes the visible range of y, and draws in the next frame. The data stays.
+   *
+   * @param min The value at the bottom of the plot.
+   * @param max The value at the top of the plot.
+   * @throws When a value is not finite, or when `max` is not larger than `min`. The range then
+   *   stays as it was.
+   */
+  setYRange(min: number, max: number): void {
+    this.yRange = checkYRange([min, max]);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes how the labels of the y axis are written, and draws in the next frame.
+   *
+   * @param format The function that writes one label, such as `siTickFormat` or `fullTickFormat`.
+   */
+  setYTickFormat(format: TickFormat): void {
+    this.yTickFormat = format;
+    this.requestDraw();
+  }
+
+  /**
    * Turns the min and max per pixel column on or off, and draws in the next frame.
    *
    * @param on Whether to reduce dense rows to the min and max of each pixel column.
@@ -889,7 +940,9 @@ export class Glscope {
       // same picture with far fewer points. The points are relative to the left edge of the view,
       // which moves with the view, so x keeps its small steps after a long live run.
       /** The point the reduced points are relative to. */
-      const origin: [number, number] = [view.xMin, this.origin[1]];
+      // y is relative to the middle of the visible y, so a y range far from 0, such as a position
+      // of a billion counts, keeps its small steps too.
+      const origin: [number, number] = [view.xMin, (view.yMin + view.yMax) / 2];
       /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
       const room = 2 * plot.width + 4;
       if (this.reducedPoints.length < room * 2) {

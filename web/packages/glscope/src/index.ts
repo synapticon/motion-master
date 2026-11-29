@@ -5,3 +5,6 @@ export { Glscope } from './glscope.ts';
 export type { GlscopeDataInfo, GlscopeOptions } from './glscope.ts';
 export { darkTheme, lightTheme } from './theme.ts';
 export type { GlscopeTheme } from './theme.ts';
+export { fullTickFormat, siTickFormat } from './format.ts';
+export type { TickFormat } from './format.ts';
+export type { Ticks } from './ticks.ts';

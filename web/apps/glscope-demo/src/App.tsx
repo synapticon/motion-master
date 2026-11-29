@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { darkTheme, Glscope, lightTheme, type GlscopeDataInfo, type GlscopeTheme } from 'glscope';
+import {
+  darkTheme,
+  fullTickFormat,
+  Glscope,
+  lightTheme,
+  siTickFormat,
+  type GlscopeDataInfo,
+  type GlscopeTheme,
+  type TickFormat,
+} from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
 
 // ocean of the Synapticon theme.
@@ -262,6 +271,36 @@ function ThemePanel({
   );
 }
 
+/** The label formats the demo offers for the y axis. A page can pass any function. */
+const Y_FORMATS: Record<string, TickFormat> = {
+  'SI prefix': (value, ticks) => siTickFormat(value, ticks),
+  'Full number': (value, ticks) => fullTickFormat(value, ticks),
+};
+
+/** A text input for any number, with a label above it. */
+function ValueField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-xs text-grey-600">
+      {label}
+      <input
+        type="text"
+        inputMode="decimal"
+        className={INPUT}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
 /** Returns the text as a whole number larger than 0, or `undefined` when it is not one. */
 function positiveInteger(text: string): number | undefined {
   const value = Number(text);
@@ -277,10 +316,14 @@ function Chart({
   reductionRef,
   themeRef,
   windowRef,
+  yRangeRef,
+  yFormatRef,
   scopeRef,
 }: {
   capacity: number;
   reductionRef: RefObject<boolean>;
+  yRangeRef: RefObject<[number, number]>;
+  yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
   scopeRef: RefObject<Glscope | null>;
@@ -293,12 +336,13 @@ function Chart({
       return;
     }
     // The chart creates its canvases inside the box, fills it, and removes them in destroy.
-    // The theme, the window and the reduction come from refs, so that a change goes through
-    // setTheme, setWindow or setReduction and does not rebuild the chart.
+    // Every setting that has a set method comes from a ref, so that a change goes through that
+    // method and does not rebuild the chart.
     const scope = new Glscope(container, {
       theme: themeRef.current,
       color: TRACE_COLOR,
-      yRange: [-1.2, 1.2],
+      yRange: yRangeRef.current,
+      yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
       reduction: reductionRef.current,
@@ -308,7 +352,7 @@ function Chart({
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [capacity, reductionRef, scopeRef, themeRef, windowRef]);
+  }, [capacity, reductionRef, scopeRef, themeRef, windowRef, yFormatRef, yRangeRef]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -335,6 +379,13 @@ export default function App() {
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
   const reductionRef = useRef(true);
+  // The y range as typed, and the last valid range.
+  const [yMinText, setYMinText] = useState('-1.2');
+  const [yMaxText, setYMaxText] = useState('1.2');
+  const yRangeRef = useRef<[number, number]>([-1.2, 1.2]);
+  const [yRangeError, setYRangeError] = useState<string | null>(null);
+  const [yFormatName, setYFormatName] = useState('SI prefix');
+  const yFormatRef = useRef<TickFormat>(Y_FORMATS['SI prefix']);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
   useEffect(() => {
@@ -426,6 +477,30 @@ export default function App() {
     sentRef.current = 0;
   }
 
+  /** Gives the typed y range to the chart. A bad range shows the chart's message. */
+  function changeYRange(minText: string, maxText: string) {
+    setYMinText(minText);
+    setYMaxText(maxText);
+    const min = Number(minText);
+    const max = Number(maxText);
+    try {
+      if (minText.trim() === '' || maxText.trim() === '') {
+        throw new Error('Enter a number in y min and in y max');
+      }
+      scopeRef.current?.setYRange(min, max);
+      yRangeRef.current = [min, max];
+      setYRangeError(null);
+    } catch (error) {
+      setYRangeError((error as Error).message);
+    }
+  }
+
+  function changeYFormat(name: string) {
+    setYFormatName(name);
+    yFormatRef.current = Y_FORMATS[name];
+    scopeRef.current?.setYTickFormat(Y_FORMATS[name]);
+  }
+
   function switchReduction() {
     reductionRef.current = !reduction;
     setReduction(!reduction);
@@ -469,12 +544,39 @@ export default function App() {
             onCommit={commitCapacity}
           />
         </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <ValueField
+            label="y min"
+            value={yMinText}
+            onChange={(text) => changeYRange(text, yMaxText)}
+          />
+          <ValueField
+            label="y max"
+            value={yMaxText}
+            onChange={(text) => changeYRange(yMinText, text)}
+          />
+          <label className="flex flex-col gap-1 text-xs text-grey-600">
+            y labels
+            <select
+              className={INPUT}
+              value={yFormatName}
+              onChange={(event) => changeYFormat(event.target.value)}
+            >
+              {Object.keys(Y_FORMATS).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          {yRangeError !== null && <p className="text-sm text-status-bad">{yRangeError}</p>}
+        </div>
         <InfoLine info={info} />
         <Chart
           capacity={capacity}
           reductionRef={reductionRef}
           themeRef={themeRef}
           windowRef={windowRef}
+          yRangeRef={yRangeRef}
+          yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />
         <ThemePanel

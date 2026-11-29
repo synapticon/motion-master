@@ -3,3 +3,5 @@
 // nothing about where the data comes from.
 export { Glscope } from './glscope.ts';
 export type { GlscopeDataInfo, GlscopeOptions } from './glscope.ts';
+export { darkTheme, lightTheme } from './theme.ts';
+export type { GlscopeTheme } from './theme.ts';

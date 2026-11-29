@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Glscope, type GlscopeDataInfo } from 'glscope';
+import { darkTheme, Glscope, lightTheme, type GlscopeDataInfo, type GlscopeTheme } from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
-
-const LIGHT_BACKGROUND = '#ffffff';
-// grey-900 of the Synapticon theme.
-const DARK_BACKGROUND = '#191817';
 
 // ocean of the Synapticon theme.
 const TRACE_COLOR = '#00849b';
@@ -105,6 +101,130 @@ function InfoLine({ info }: { info: Info | null }) {
   );
 }
 
+/** The colour fields of a theme, with the label the theme panel shows for each. */
+const COLOR_FIELDS = [
+  ['plotBackground', 'Plot background'],
+  ['grid', 'Grid'],
+  ['border', 'Border'],
+  ['axisText', 'Axis text'],
+  ['hoverLine', 'Hover line'],
+  ['cursorA', 'Cursor A'],
+  ['cursorB', 'Cursor B'],
+  ['selection', 'Selection'],
+  ['labelBackground', 'Label background'],
+] as const;
+
+/** Writes a hex colour in its long form, `#rrggbb` or `#rrggbbaa`. */
+function longHex(hex: string): string {
+  if (hex.length === 4 || hex.length === 5) {
+    return '#' + [...hex.slice(1)].map((digit) => digit + digit).join('');
+  }
+  return hex;
+}
+
+/**
+ * One colour of the theme: a colour picker and the hex text beside it. A colour picker knows no
+ * alpha, so a change in the picker keeps the alpha of the colour as it was. The text takes any hex
+ * form, alpha included.
+ */
+function ColorField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const long = longHex(value);
+  return (
+    <label className="flex flex-col gap-1 text-xs text-grey-600">
+      {label}
+      <span className="flex gap-1">
+        <input
+          type="color"
+          className="h-[38px] w-[38px] cursor-pointer border border-grey-700 bg-transparent"
+          value={long.slice(0, 7)}
+          onChange={(event) => onChange(event.target.value + long.slice(7))}
+        />
+        <input
+          type="text"
+          className="h-[38px] w-[104px] border border-grey-700 bg-transparent px-2 font-mono text-sm"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </span>
+    </label>
+  );
+}
+
+/** The theme panel: every value of the active theme, and a reset to the built-in values. */
+function ThemePanel({
+  name,
+  theme,
+  error,
+  onChange,
+  onReset,
+}: {
+  name: string;
+  theme: GlscopeTheme;
+  error: string | null;
+  onChange: (theme: GlscopeTheme) => void;
+  onReset: () => void;
+}) {
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="font-display text-sm uppercase">Theme: {name}</h3>
+      <div className="flex flex-wrap items-end gap-3">
+        {COLOR_FIELDS.map(([field, label]) => (
+          <ColorField
+            key={field}
+            label={label}
+            value={theme[field]}
+            onChange={(value) => onChange({ ...theme, [field]: value })}
+          />
+        ))}
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Boost
+          <input
+            type="number"
+            min={-1}
+            max={1}
+            step={0.05}
+            className={INPUT}
+            value={theme.boost}
+            onChange={(event) => onChange({ ...theme, boost: Number(event.target.value) })}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Font family
+          <input
+            type="text"
+            className={INPUT}
+            value={theme.fontFamily}
+            onChange={(event) => onChange({ ...theme, fontFamily: event.target.value })}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Font size (px)
+          <input
+            type="number"
+            min={1}
+            className={INPUT}
+            value={theme.fontSize}
+            onChange={(event) => onChange({ ...theme, fontSize: Number(event.target.value) })}
+          />
+        </label>
+        <Button className={CONTROL} onClick={onReset}>
+          Reset {name}
+        </Button>
+      </div>
+      {/* The chart refuses a bad value and keeps the theme it had. The message says why. */}
+      {error !== null && <p className="text-sm text-status-bad">{error}</p>}
+    </section>
+  );
+}
+
 /** Returns the text as a whole number larger than 0, or `undefined` when it is not one. */
 function positiveInteger(text: string): number | undefined {
   const value = Number(text);
@@ -116,13 +236,13 @@ function positiveInteger(text: string): number | undefined {
  * new canvases each time, so React in strict mode can build it, destroy it and build it again.
  */
 function Chart({
-  background,
   capacity,
+  themeRef,
   windowRef,
   scopeRef,
 }: {
-  background: string;
   capacity: number;
+  themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
   scopeRef: RefObject<Glscope | null>;
 }) {
@@ -134,12 +254,13 @@ function Chart({
       return;
     }
     // The chart creates its canvases inside the box, fills it, and removes them in destroy.
+    // The theme and the window come from refs, so that a change goes through setTheme or
+    // setWindow and does not rebuild the chart.
     const scope = new Glscope(container, {
-      background,
+      theme: themeRef.current,
       color: TRACE_COLOR,
       yRange: [-1.2, 1.2],
       capacity,
-      // A ref, so that a new window goes through setWindow and does not rebuild the chart.
       window: windowRef.current,
     });
     scopeRef.current = scope;
@@ -147,7 +268,7 @@ function Chart({
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [background, capacity, scopeRef, windowRef]);
+  }, [capacity, scopeRef, themeRef, windowRef]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -166,6 +287,12 @@ export default function App() {
   // row, in ms.
   const sentRef = useRef(0);
   const [info, setInfo] = useState<Info | null>(null);
+  // Both themes as the panel edited them, so a switch keeps the edits of each.
+  const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
+  const themeName = dark ? 'dark' : 'light';
+  // The theme the chart uses, for a chart that is built later, such as after a new capacity.
+  const themeRef = useRef<GlscopeTheme>(themes[themeName]);
+  const [themeError, setThemeError] = useState<string | null>(null);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
   useEffect(() => {
@@ -209,11 +336,31 @@ export default function App() {
     return () => clearInterval(timer);
   }, [running]);
 
-  // A new background builds a new chart, which starts empty.
+  /** Gives a theme to the chart. A bad value leaves the chart's theme as it was. */
+  function applyTheme(theme: GlscopeTheme) {
+    try {
+      scopeRef.current?.setTheme(theme);
+      themeRef.current = theme;
+      setThemeError(null);
+    } catch (error) {
+      setThemeError((error as Error).message);
+    }
+  }
+
+  // setTheme keeps the data, so the chart goes on running.
   function switchTheme() {
+    const next = dark ? 'light' : 'dark';
     setDark(!dark);
-    setRunning(false);
-    sentRef.current = 0;
+    applyTheme(themes[next]);
+  }
+
+  function editTheme(theme: GlscopeTheme) {
+    setThemes({ ...themes, [themeName]: theme });
+    applyTheme(theme);
+  }
+
+  function resetTheme() {
+    editTheme({ ...(dark ? darkTheme : lightTheme) });
   }
 
   function changeWindow(text: string) {
@@ -271,11 +418,13 @@ export default function App() {
           />
         </div>
         <InfoLine info={info} />
-        <Chart
-          background={dark ? DARK_BACKGROUND : LIGHT_BACKGROUND}
-          capacity={capacity}
-          windowRef={windowRef}
-          scopeRef={scopeRef}
+        <Chart capacity={capacity} themeRef={themeRef} windowRef={windowRef} scopeRef={scopeRef} />
+        <ThemePanel
+          name={themeName}
+          theme={themes[themeName]}
+          error={themeError}
+          onChange={editTheme}
+          onReset={resetTheme}
         />
       </div>
     </div>

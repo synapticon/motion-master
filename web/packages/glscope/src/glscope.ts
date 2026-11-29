@@ -1,10 +1,14 @@
 import { parseHexColor, type Rgba } from './color.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
+import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
 /** The settings of a chart, given once to the constructor. */
 export interface GlscopeOptions {
-  /** The colour of the plot area behind the traces, as a CSS hex colour. `#ffffff` when not set. */
-  background?: string;
+  /**
+   * Every colour that is not a trace, and the font. `lightTheme` when not set. `setTheme` changes
+   * it later.
+   */
+  theme?: GlscopeTheme;
   /** The colour of the trace, as a CSS hex colour. `#000000` when not set. */
   color?: string;
   /** The visible range of y, as the smallest and the largest value. [-1, 1] when not set. */
@@ -54,9 +58,6 @@ function checkWindow(window: number): number {
  * - `top` and `right` keep the border off the edge of the canvas.
  */
 const PLOT_MARGIN = { left: 64, right: 10, top: 10, bottom: 26 };
-
-/** The colour of the border around the plot area. A theme replaces it later. */
-const BORDER_COLOR = '#cccccc';
 
 /** A rectangle in device pixels, measured from the top left corner of the canvas. */
 interface PixelRect {
@@ -196,9 +197,9 @@ export class Glscope {
    * through it. It is `null` after `destroy`.
    */
   private gl: WebGL2RenderingContext | null;
-  /** The colour of the plot area behind the traces, parsed into four numbers from 0 to 1. */
-  private readonly background: Rgba;
-  /** The colour of the trace, parsed into the form WebGL takes. */
+  /** Every colour that is not a trace, and the font. */
+  private theme: GlscopeTheme;
+  /** The colour of the trace as configured, parsed into the form WebGL takes. */
   private readonly color: Rgba;
   /** The visible range of y, as the smallest and the largest value. */
   private readonly yRange: [number, number];
@@ -282,7 +283,7 @@ export class Glscope {
    */
   constructor(container: HTMLElement, options: GlscopeOptions = {}) {
     // The options are checked before anything is created, so a bad option leaves nothing behind.
-    this.background = parseHexColor(options.background ?? '#ffffff');
+    this.theme = checkTheme(options.theme ?? lightTheme);
     this.color = parseHexColor(options.color ?? '#000000');
     this.yRange = options.yRange ?? [-1, 1];
     this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
@@ -417,9 +418,10 @@ export class Glscope {
     /** The 2D context of the axes canvas. */
     const context = this.axesContext;
     context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
-    context.fillStyle = `rgba(${this.background.map((c, i) => (i < 3 ? c * 255 : c)).join(', ')})`;
+    // The Canvas 2D API reads a CSS colour, so the hex colours of the theme go in as they are.
+    context.fillStyle = this.theme.plotBackground;
     context.fillRect(plot.left, plot.top, plot.width, plot.height);
-    context.strokeStyle = BORDER_COLOR;
+    context.strokeStyle = this.theme.border;
     context.lineWidth = 1;
     // A line of 1 device pixel is sharp only when it runs through the middle of a pixel. The
     // border lies one pixel outside the plot area, so it never covers a trace.
@@ -570,6 +572,17 @@ export class Glscope {
   }
 
   /**
+   * Changes the theme, and draws in the next frame. No data is uploaded again.
+   *
+   * @param theme The new theme, such as `darkTheme`, or `{ ...darkTheme, grid: '#333333' }`.
+   * @throws When a value of the theme is not valid. The theme then stays as it was.
+   */
+  setTheme(theme: GlscopeTheme): void {
+    this.theme = checkTheme(theme);
+    this.requestDraw();
+  }
+
+  /**
    * Asks the browser to call `draw` once, just before it paints the next frame. A request while
    * one is pending does nothing, so any number of changes in one frame cost one draw. A frame
    * comes at the rate of the screen, often 60 per second. The browser sends no frames to a tab in
@@ -628,7 +641,8 @@ export class Glscope {
     // The visible range, shifted by the same origin as the points.
     gl.uniform2f(this.uMin, firstX - x0, this.yRange[0] - y0);
     gl.uniform2f(this.uMax, lastX - x0, this.yRange[1] - y0);
-    gl.uniform4f(this.uColor, ...this.color);
+    // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
+    gl.uniform4f(this.uColor, ...boostColor(this.color, this.theme.boost));
     gl.bindVertexArray(this.vertexArray);
     /** The slot of the oldest row. Fixed data always starts at slot 0. */
     const start = this.live ? this.ring.oldestSlot : 0;

@@ -6,6 +6,7 @@ import {
   lightTheme,
   siTickFormat,
   type GlscopeDataInfo,
+  type GlscopeLayout,
   type GlscopeScale,
   type GlscopeTheme,
   type GlscopeTrace,
@@ -52,17 +53,41 @@ function scaleName(index: number): string {
   return `Scale ${index + 1}`;
 }
 
+/** The largest number of groups, and of lanes by hand, the demo offers. */
+const MAX_GROUPS = 8;
+
+/** The layouts the demo offers, with the label of each. */
+const LAYOUTS: [GlscopeLayout, string][] = [
+  ['one', 'One plot'],
+  ['group', 'A lane per group'],
+  ['scale', 'A lane per scale'],
+  ['manual', 'Lanes by hand'],
+];
+
 /**
- * The traces of the demo: trace n shows column n, in its own colour, on scale n modulo the number
- * of scales. Each trace is the generator shifted in phase, so the traces lie side by side.
+ * How the demo spreads its traces: how many there are, and over how many scales, groups and lanes.
  */
-function demoTraces(count: number, scaleCount: number): GlscopeTrace[] {
-  return Array.from({ length: count }, (_, index) => ({
+interface TraceShape {
+  count: number;
+  scales: number;
+  groups: number;
+  lanes: number;
+}
+
+/**
+ * The traces of the demo: trace n shows column n, in its own colour, on scale n, in group n and in
+ * lane n, each modulo its count. Each trace is the generator shifted in phase, so the traces lie
+ * side by side.
+ */
+function demoTraces(shape: TraceShape): GlscopeTrace[] {
+  return Array.from({ length: shape.count }, (_, index) => ({
     column: index + 1,
     label: `Trace ${index + 1}`,
     color: TRACE_COLORS[index % TRACE_COLORS.length],
-    unit: SCALE_UNITS[index % scaleCount],
-    scale: scaleName(index % scaleCount),
+    unit: SCALE_UNITS[index % shape.scales],
+    scale: scaleName(index % shape.scales),
+    group: `Group ${(index % shape.groups) + 1}`,
+    lane: `Lane ${(index % shape.lanes) + 1}`,
   }));
 }
 
@@ -490,6 +515,7 @@ function Chart({
   reductionRef,
   tracesRef,
   scalesRef,
+  layoutRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -499,6 +525,7 @@ function Chart({
   reductionRef: RefObject<boolean>;
   tracesRef: RefObject<GlscopeTrace[]>;
   scalesRef: RefObject<Record<string, GlscopeScale>>;
+  layoutRef: RefObject<GlscopeLayout>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -518,6 +545,7 @@ function Chart({
       theme: themeRef.current,
       traces: tracesRef.current,
       scales: scalesRef.current,
+      layout: layoutRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -528,7 +556,17 @@ function Chart({
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [capacity, reductionRef, scalesRef, scopeRef, themeRef, tracesRef, windowRef, yFormatRef]);
+  }, [
+    capacity,
+    layoutRef,
+    reductionRef,
+    scalesRef,
+    scopeRef,
+    themeRef,
+    tracesRef,
+    windowRef,
+    yFormatRef,
+  ]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -551,7 +589,13 @@ export default function App() {
   const startRef = useRef(0);
   // The number of traces as typed, and the traces of the chart.
   const [traceCountText, setTraceCountText] = useState('1');
-  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(1, 1));
+  // How the traces spread, and the traces of the chart.
+  const shapeRef = useRef<TraceShape>({ count: 1, scales: 1, groups: 1, lanes: 1 });
+  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(shapeRef.current));
+  const [groupCountText, setGroupCountText] = useState('1');
+  const [laneCountText, setLaneCountText] = useState('1');
+  const [layout, setLayout] = useState<GlscopeLayout>('one');
+  const layoutRef = useRef<GlscopeLayout>('one');
   // The generator settings as typed, and the last good settings, which the live timer reads.
   const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
   const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
@@ -685,9 +729,30 @@ export default function App() {
     if (count === undefined || count > MAX_TRACES || count === tracesRef.current.length) {
       return;
     }
-    tracesRef.current = demoTraces(count, scaleCountRef.current);
-    scopeRef.current?.setTraces(tracesRef.current);
+    reshapeTraces({ count });
     clearData();
+  }
+
+  /** Gives the traces a new shape, and the chart the new traces. No data changes. */
+  function reshapeTraces(change: Partial<TraceShape>) {
+    shapeRef.current = { ...shapeRef.current, ...change };
+    tracesRef.current = demoTraces(shapeRef.current);
+    scopeRef.current?.setTraces(tracesRef.current);
+  }
+
+  /** Takes a typed count of groups or of lanes by hand, from 1 to `MAX_GROUPS`. */
+  function changeSpread(field: 'groups' | 'lanes', text: string) {
+    (field === 'groups' ? setGroupCountText : setLaneCountText)(text);
+    const count = positiveInteger(text);
+    if (count !== undefined && count <= MAX_GROUPS) {
+      reshapeTraces({ [field]: count });
+    }
+  }
+
+  function changeLayout(next: GlscopeLayout) {
+    setLayout(next);
+    layoutRef.current = next;
+    scopeRef.current?.setLayout(next);
   }
 
   /**
@@ -720,8 +785,7 @@ export default function App() {
     }
     if (count !== scaleCountRef.current) {
       scaleCountRef.current = count;
-      tracesRef.current = demoTraces(tracesRef.current.length, count);
-      scopeRef.current?.setTraces(tracesRef.current);
+      reshapeTraces({ scales: count });
     }
   }
 
@@ -826,6 +890,30 @@ export default function App() {
           />
         </div>
         <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-xs text-grey-600">
+            Layout
+            <select
+              className={`${INPUT} w-[168px]`}
+              value={layout}
+              onChange={(event) => changeLayout(event.target.value as GlscopeLayout)}
+            >
+              {LAYOUTS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <NumberField
+            label={`Groups (1 to ${MAX_GROUPS})`}
+            value={groupCountText}
+            onChange={(text) => changeSpread('groups', text)}
+          />
+          <NumberField
+            label={`Lanes by hand (1 to ${MAX_GROUPS})`}
+            value={laneCountText}
+            onChange={(text) => changeSpread('lanes', text)}
+          />
           <NumberField
             label={`Scales (1 to ${MAX_SCALES})`}
             value={scaleCountText}
@@ -889,6 +977,7 @@ export default function App() {
           themeRef={themeRef}
           windowRef={windowRef}
           scalesRef={scalesRef}
+          layoutRef={layoutRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />

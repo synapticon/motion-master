@@ -2,7 +2,13 @@
 // readout and two measurement cursors. The package knows columns, traces, scales and lanes, and
 // nothing about where the data comes from.
 export { Glscope } from './glscope.ts';
-export type { GlscopeDataInfo, GlscopeOptions, GlscopeScale, GlscopeTrace } from './glscope.ts';
+export type {
+  GlscopeDataInfo,
+  GlscopeLayout,
+  GlscopeOptions,
+  GlscopeScale,
+  GlscopeTrace,
+} from './glscope.ts';
 export { darkTheme, lightTheme } from './theme.ts';
 export type { GlscopeTheme } from './theme.ts';
 export { fullTickFormat, siTickFormat } from './format.ts';

@@ -14,6 +14,8 @@ export interface GlscopeOptions {
   theme?: GlscopeTheme;
   /** The traces to draw. None when not set: the chart then draws only the axes. */
   traces?: GlscopeTrace[];
+  /** The rule that gives each trace a lane. `'one'` when not set. `setLayout` changes it later. */
+  layout?: GlscopeLayout;
   /**
    * The scales, by name, in the order their axes stack. A trace names its scale. One scale `y`
    * from -1 to 1 on the left when not set. `setScales` and `setScaleRange` change them later.
@@ -60,6 +62,38 @@ export interface GlscopeTrace {
    * not exist draws nothing.
    */
   scale?: string;
+  /**
+   * A free name the trace belongs to, such as the name of a drive. The layout `'group'` gives each
+   * group a lane. The chart gives it no other meaning.
+   */
+  group?: string;
+  /** The lane of the trace in the layout `'manual'`. Traces with the same name share a lane. */
+  lane?: string;
+}
+
+/**
+ * The rule that gives each trace a lane. Lanes stack from top to bottom and share the x axis.
+ *
+ * - `'one'`: every trace in one lane.
+ * - `'group'`: a lane per `group` of the traces.
+ * - `'scale'`: a lane per scale.
+ * - `'manual'`: a lane per `lane` of the traces, set by hand.
+ */
+export type GlscopeLayout = 'one' | 'group' | 'scale' | 'manual';
+
+/** The layouts, for the check. */
+const LAYOUTS: readonly GlscopeLayout[] = ['one', 'group', 'scale', 'manual'];
+
+/**
+ * Checks a layout.
+ *
+ * @throws When the layout is not one of the four.
+ */
+function checkLayout(layout: GlscopeLayout): GlscopeLayout {
+  if (!LAYOUTS.includes(layout)) {
+    throw new Error(`glscope has no layout ${String(layout)}, only ${LAYOUTS.join(', ')}`);
+  }
+  return layout;
 }
 
 /** A y range with its axis. Several traces can share one scale, and so one range. */
@@ -194,6 +228,18 @@ const EDGE = 10;
 const UNIT_ROOM = 24;
 /** The room below the plot for the x axis, in CSS pixels. */
 const X_AXIS_HEIGHT = 26;
+/** The gap between two lanes, in CSS pixels, when the lower lane shows no unit. */
+const LANE_GAP = 12;
+
+/** One lane: its rectangle, its scales and its traces. */
+interface Lane {
+  /** The rectangle of the lane in device pixels. All lanes share its left edge and width. */
+  rect: PixelRect;
+  /** The scales its traces use, in the order of the configuration. Each gets an axis here. */
+  scales: string[];
+  /** The indices of its traces in the list of traces. */
+  traces: number[];
+}
 
 /** A rectangle in device pixels, measured from the top left corner of the canvas. */
 interface PixelRect {
@@ -414,6 +460,8 @@ export class Glscope {
   private traceColors: Rgba[];
   /** The scales by name, in the order their axes stack. */
   private scales: Map<string, Required<GlscopeScale>>;
+  /** The rule that gives each trace a lane. */
+  private layout: GlscopeLayout;
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
 
@@ -534,6 +582,7 @@ export class Glscope {
     this.theme = checkTheme(options.theme ?? lightTheme);
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(options.traces ?? []));
     this.scales = checkScales(options.scales ?? DEFAULT_SCALES);
+    this.layout = checkLayout(options.layout ?? 'one');
     this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
@@ -730,14 +779,18 @@ export class Glscope {
   }
 
   /**
-   * The names of the scales whose axes stand on one side, in the order they stack outward.
+   * The names of the scales of a lane whose axes stand on one side, in the order they stack
+   * outward.
    *
+   * @param lane The scales of the lane.
    * @param side The side.
    */
-  private axesOn(side: 'left' | 'right'): string[] {
-    return [...this.scales]
-      .filter(([, scale]) => scale.axis && scale.side === side)
-      .map(([name]) => name);
+  private axesOn(lane: string[], side: 'left' | 'right'): string[] {
+    return lane.filter((name) => {
+      /** The scale. */
+      const scale = this.scales.get(name)!;
+      return scale.axis && scale.side === side;
+    });
   }
 
   /**
@@ -757,43 +810,108 @@ export class Glscope {
   }
 
   /**
-   * The plot area: the canvas without the margins for the axes, in device pixels. The traces are
-   * drawn inside it. Each visible axis takes `AXIS_WIDTH` on its side.
+   * The key that puts a trace in a lane under the current layout. Traces with one key share a lane.
+   *
+   * @param trace The trace.
    */
-  private plotRect(): PixelRect {
-    /** The number of device pixels per CSS pixel. */
-    const ratio = this.pixelRatio;
-    /** The room of one side in CSS pixels: one axis width per axis, or the edge without one. */
-    const room = (side: 'left' | 'right') => {
-      /** The number of axes on the side. */
-      const count = this.axesOn(side).length;
-      return count > 0 ? count * AXIS_WIDTH : EDGE;
-    };
-    /** Whether any visible axis shows a unit above the plot. */
-    const units = [...this.axesOn('left'), ...this.axesOn('right')].some(
-      (name) => this.unitOf(name) !== '',
-    );
-    /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
-    const left = Math.round(room('left') * ratio);
-    /** The top edge, rounded the same way. */
-    const top = Math.round((units ? UNIT_ROOM : EDGE) * ratio);
-    return {
-      left,
-      top,
-      width: Math.max(0, this.canvas.width - left - Math.round(room('right') * ratio)),
-      height: Math.max(0, this.canvas.height - top - Math.round(X_AXIS_HEIGHT * ratio)),
-    };
+  private laneKey(trace: GlscopeTrace): string {
+    switch (this.layout) {
+      case 'one':
+        return '';
+      case 'group':
+        return trace.group ?? '';
+      case 'scale':
+        return this.scaleName(trace);
+      case 'manual':
+        return trace.lane ?? '';
+    }
   }
 
   /**
-   * Draws the axes canvas, behind the traces: the plot background, the grid, the border, the y
-   * axes on their sides and the x axis at the bottom. Outside the plot area the canvas stays
-   * transparent, so the page shows through.
+   * Lays out the lanes: which traces and scales each holds, and where it lies, as in step 14c of
+   * the learning plan. Lanes stack from top to bottom in the order their first trace appears, with
+   * equal heights. Every lane has the same left edge and width, so the x axis fits all of them:
+   * each side is as wide as the lane with the most axes there needs.
    *
-   * @param plot The plot area in device pixels.
-   * @param view The visible range, or `null` when there is no data to give the axes a range.
+   * @returns The lanes, at least one. Without traces, one lane shows every scale.
    */
-  private drawAxes(plot: PixelRect, view: View | null): void {
+  private lanes(): Lane[] {
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The traces of each lane, by key, in the order the keys first appear. */
+    const byKey = new Map<string, number[]>();
+    this.traces.forEach((trace, index) => {
+      if (!this.scales.has(this.scaleName(trace))) {
+        // A trace whose scale does not exist draws nothing, so it gets no lane.
+        return;
+      }
+      /** The key of the trace's lane. */
+      const key = this.laneKey(trace);
+      byKey.set(key, [...(byKey.get(key) ?? []), index]);
+    });
+    /** The traces of each lane. */
+    const laneTraces = byKey.size > 0 ? [...byKey.values()] : [[]];
+    /** The scales of each lane, in the order of the configuration. */
+    const laneScales = laneTraces.map((indices) => {
+      if (indices.length === 0) {
+        return [...this.scales.keys()];
+      }
+      /** The names of the scales the lane's traces use. */
+      const used = new Set(indices.map((index) => this.scaleName(this.traces[index])));
+      return [...this.scales.keys()].filter((name) => used.has(name));
+    });
+
+    /** The room of one side in CSS pixels: one axis width per axis, or the edge without one. */
+    const room = (side: 'left' | 'right') => {
+      /** The most axes any lane has on the side. */
+      const count = Math.max(...laneScales.map((names) => this.axesOn(names, side).length));
+      return count > 0 ? count * AXIS_WIDTH : EDGE;
+    };
+    /** Whether a lane shows a unit above it, so the room above it must hold a line of text. */
+    const showsUnit = (names: string[]) =>
+      [...this.axesOn(names, 'left'), ...this.axesOn(names, 'right')].some(
+        (name) => this.unitOf(name) !== '',
+      );
+    /**
+     * The room above each lane in device pixels: the top edge for the first lane, a gap for the
+     * others, and room for a line of text above a lane that shows a unit.
+     */
+    const above = laneScales.map((names, index) =>
+      Math.round((showsUnit(names) ? UNIT_ROOM : index === 0 ? EDGE : LANE_GAP) * ratio),
+    );
+    /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
+    const left = Math.round(room('left') * ratio);
+    /** The width shared by every lane. */
+    const width = Math.max(0, this.canvas.width - left - Math.round(room('right') * ratio));
+    /** The bottom edge of the last lane. */
+    const bottom = this.canvas.height - Math.round(X_AXIS_HEIGHT * ratio);
+    /** The height of every lane but the last, which takes what is left after rounding. */
+    const even = Math.max(
+      0,
+      Math.floor((bottom - above.reduce((sum, gap) => sum + gap, 0)) / laneTraces.length),
+    );
+    /** The top edge of the next lane. */
+    let top = 0;
+    return laneTraces.map((traces, index) => {
+      top += above[index];
+      /** The height of this lane. */
+      const height = index === laneTraces.length - 1 ? Math.max(0, bottom - top) : even;
+      /** The rectangle of this lane. */
+      const rect = { left, top, width, height };
+      top += height;
+      return { rect, scales: laneScales[index], traces };
+    });
+  }
+
+  /**
+   * Draws the axes canvas, behind the traces: per lane its background, grid, border and y axes,
+   * and the x axis once under the last lane. Outside the lanes the canvas stays transparent, so
+   * the page shows through.
+   *
+   * @param lanes The lanes.
+   * @param view The visible x, or `null` when there is no data to give the axes a range.
+   */
+  private drawAxes(lanes: Lane[], view: View | null): void {
     /** The 2D context of the axes canvas. */
     const context = this.axesContext;
     /** The number of device pixels per CSS pixel. Every size below is in CSS pixels times it. */
@@ -802,72 +920,86 @@ export class Glscope {
     const theme = this.theme;
     context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
     context.lineWidth = 1;
-    // The Canvas 2D API reads a CSS colour, so the hex colours of the theme go in as they are.
-    context.fillStyle = theme.plotBackground;
-    context.fillRect(plot.left, plot.top, plot.width, plot.height);
+    /** The x ticks: about one per `X_LABEL_ROOM` CSS pixels. All lanes share them. */
+    const xTicks =
+      view === null
+        ? null
+        : ticks(view.xMin, view.xMax, lanes[0].rect.width / (X_LABEL_ROOM * ratio));
 
-    if (view !== null && plot.width > 0 && plot.height > 0) {
-      /** The x ticks: about one per `X_LABEL_ROOM` CSS pixels. */
-      const xTicks = ticks(view.xMin, view.xMax, plot.width / (X_LABEL_ROOM * ratio));
-      /** The number of y ticks that fit: about one per `Y_LABEL_ROOM` CSS pixels. */
-      const yTickCount = plot.height / (Y_LABEL_ROOM * ratio);
-      /** The first scale. The horizontal grid lines follow it. */
-      const firstScale = this.scales.values().next().value!;
+    for (const lane of lanes) {
+      /** The rectangle of the lane. */
+      const rect = lane.rect;
+      // The Canvas 2D API reads a CSS colour, so the hex colours of the theme go in as they are.
+      context.fillStyle = theme.plotBackground;
+      context.fillRect(rect.left, rect.top, rect.width, rect.height);
+      if (view !== null && xTicks !== null && rect.width > 0 && rect.height > 0) {
+        /** The number of y ticks that fit: about one per `Y_LABEL_ROOM` CSS pixels. */
+        const yTickCount = rect.height / (Y_LABEL_ROOM * ratio);
+        /** The first scale of the lane. Its horizontal grid lines are drawn. */
+        const firstScale = lane.scales.length > 0 ? this.scales.get(lane.scales[0])! : null;
 
-      // The grid: a vertical line at each x tick, and a horizontal line at each tick of the first
-      // scale. One scale only, because the ticks of two scales rarely line up. The grid lies on
-      // this canvas, behind the traces, so it never covers one.
-      context.strokeStyle = theme.grid;
-      context.beginPath();
-      for (const value of xTicks.values) {
-        /** The x of the line, in the middle of a pixel. */
-        const x = crisp(xToPixel(value, view, plot));
-        context.moveTo(x, plot.top);
-        context.lineTo(x, plot.top + plot.height);
-      }
-      for (const value of ticks(...firstScale.range, yTickCount).values) {
-        /** The y of the line, in the middle of a pixel. */
-        const y = crisp(yToPixel(value, firstScale.range, plot));
-        context.moveTo(plot.left, y);
-        context.lineTo(plot.left + plot.width, y);
-      }
-      context.stroke();
+        // The grid: a vertical line at each x tick, and a horizontal line at each tick of the
+        // first scale of the lane. One scale only, because the ticks of two scales rarely line up.
+        // The grid lies on this canvas, behind the traces, so it never covers one.
+        context.strokeStyle = theme.grid;
+        context.beginPath();
+        for (const value of xTicks.values) {
+          /** The x of the line, in the middle of a pixel. */
+          const x = crisp(xToPixel(value, view, rect));
+          context.moveTo(x, rect.top);
+          context.lineTo(x, rect.top + rect.height);
+        }
+        if (firstScale !== null) {
+          for (const value of ticks(...firstScale.range, yTickCount).values) {
+            /** The y of the line, in the middle of a pixel. */
+            const y = crisp(yToPixel(value, firstScale.range, rect));
+            context.moveTo(rect.left, y);
+            context.lineTo(rect.left + rect.width, y);
+          }
+        }
+        context.stroke();
 
-      context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
-      for (const side of ['left', 'right'] as const) {
-        this.axesOn(side).forEach((name, place) =>
-          this.drawYAxis(name, side, place, plot, yTickCount),
-        );
-      }
-
-      // The x axis, below the border, with a tick and a time at each x tick.
-      /** The y of the bottom edge of the plot area, where the ticks start. */
-      const bottom = plot.top + plot.height;
-      context.strokeStyle = context.fillStyle = theme.axisText;
-      context.textAlign = 'center';
-      context.textBaseline = 'top';
-      context.beginPath();
-      for (const value of xTicks.values) {
-        /** The x of the tick, in the middle of a pixel. */
-        const x = crisp(xToPixel(value, view, plot));
-        context.moveTo(x, bottom);
-        context.lineTo(x, bottom + TICK_LENGTH * ratio);
-        /** The label of the tick. */
-        const label = formatTime(value, xTicks.step);
-        /** Half the width of the label, which is centred on its tick. */
-        const half = context.measureText(label).width / 2;
-        // A label near an edge of the canvas would be cut off, so it is left out. The tick stays.
-        if (x - half >= 0 && x + half <= this.axesCanvas.width) {
-          context.fillText(label, x, bottom + (LABEL_GAP + 1) * ratio);
+        context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
+        for (const side of ['left', 'right'] as const) {
+          this.axesOn(lane.scales, side).forEach((name, place) =>
+            this.drawYAxis(name, side, place, rect, yTickCount),
+          );
         }
       }
-      context.stroke();
+      // The border, after the grid, so the grid does not cover it. It lies one pixel outside the
+      // lane, so it never covers a trace.
+      context.strokeStyle = theme.border;
+      context.strokeRect(rect.left - 0.5, rect.top - 0.5, rect.width + 1, rect.height + 1);
     }
 
-    // The border, last, so the grid does not cover it. It lies one pixel outside the plot area,
-    // so it never covers a trace.
-    context.strokeStyle = theme.border;
-    context.strokeRect(plot.left - 0.5, plot.top - 0.5, plot.width + 1, plot.height + 1);
+    if (view === null || xTicks === null) {
+      return;
+    }
+    // The x axis, once, below the last lane, with a tick and a time at each x tick.
+    /** The last lane. */
+    const last = lanes[lanes.length - 1].rect;
+    /** The y of the bottom edge of the last lane, where the ticks start. */
+    const bottom = last.top + last.height;
+    context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
+    context.strokeStyle = context.fillStyle = theme.axisText;
+    context.textAlign = 'center';
+    context.textBaseline = 'top';
+    context.beginPath();
+    for (const value of xTicks.values) {
+      /** The x of the tick, in the middle of a pixel. */
+      const x = crisp(xToPixel(value, view, last));
+      context.moveTo(x, bottom);
+      context.lineTo(x, bottom + TICK_LENGTH * ratio);
+      /** The label of the tick. */
+      const label = formatTime(value, xTicks.step);
+      /** Half the width of the label, which is centred on its tick. */
+      const half = context.measureText(label).width / 2;
+      // A label near an edge of the canvas would be cut off, so it is left out. The tick stays.
+      if (x - half >= 0 && x + half <= this.axesCanvas.width) {
+        context.fillText(label, x, bottom + (LABEL_GAP + 1) * ratio);
+      }
+    }
+    context.stroke();
   }
 
   /**
@@ -1217,6 +1349,18 @@ export class Glscope {
   }
 
   /**
+   * Changes the rule that gives each trace a lane, and draws in the next frame. No data moves:
+   * each trace keeps its scale and its range.
+   *
+   * @param layout The new layout.
+   * @throws When the layout is not one of the four. The layout then stays as it was.
+   */
+  setLayout(layout: GlscopeLayout): void {
+    this.layout = checkLayout(layout);
+    this.requestDraw();
+  }
+
+  /**
    * Changes every scale, and draws in the next frame. The data stays. A trace whose scale no
    * longer exists draws nothing.
    *
@@ -1296,21 +1440,16 @@ export class Glscope {
     if (gl === null) {
       return;
     }
-    /** The plot area in device pixels, measured from the top left corner. */
-    const plot = this.plotRect();
-    /** The visible range. Both layers use this one value, so the grid and the trace agree. */
+    /** The lanes, with their rectangles in device pixels, measured from the top left corner. */
+    const lanes = this.lanes();
+    /** The visible x. Both layers use this one value, so the grid and the traces agree. */
     const view = this.view();
-    this.drawAxes(plot, view);
+    this.drawAxes(lanes, view);
     this.drawOverlay();
     // The traces canvas clears to transparent, so the axes canvas behind shows through wherever
     // no trace is.
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    // The viewport maps clip space onto a rectangle of the drawing buffer: here, the plot area. A
-    // line outside clip space is cut at the edge of the viewport, so a trace never draws into the
-    // margin. WebGL counts y from the bottom edge, while the 2D canvas counts it from the top, so
-    // the bottom of the plot area is the canvas height minus its top and its height.
-    gl.viewport(plot.left, this.canvas.height - plot.top - plot.height, plot.width, plot.height);
 
     if (view === null) {
       this.lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
@@ -1327,26 +1466,38 @@ export class Glscope {
      * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
      * column, they paint the same picture with far fewer points.
      */
-    const reduce = this.reduction && visibleRows > 2 * plot.width;
+    const reduce = this.reduction && visibleRows > 2 * lanes[0].rect.width;
     /** The number of points the GPU draws, summed over the traces. */
     let drawnPoints = 0;
     /** The number of data columns, x included. */
     const columns = this.columnCount();
     gl.useProgram(this.program);
 
-    this.traces.forEach((trace, index) => {
-      /** The scale of the trace. */
-      const scale = this.scales.get(this.scaleName(trace));
-      if (trace.column >= columns || scale === undefined) {
-        // The data has no such column, or there is no such scale, so the trace draws nothing.
-        return;
+    for (const lane of lanes) {
+      /** The rectangle of the lane. */
+      const rect = lane.rect;
+      // The viewport maps clip space onto a rectangle of the drawing buffer: here, the lane. A
+      // line outside clip space is cut at the edge of the viewport, so a trace never draws into
+      // the margin or into another lane. WebGL counts y from the bottom edge, while the 2D canvas
+      // counts it from the top, so the bottom of the lane is the canvas height minus its top and
+      // its height.
+      gl.viewport(rect.left, this.canvas.height - rect.top - rect.height, rect.width, rect.height);
+      for (const index of lane.traces) {
+        /** The trace. */
+        const trace = this.traces[index];
+        if (trace.column >= columns) {
+          // The data has no such column, so the trace draws nothing.
+          continue;
+        }
+        /** The range of the trace's scale, the same in every lane that shows the scale. */
+        const range = this.scales.get(this.scaleName(trace))!.range;
+        // The theme's boost moves the trace colour toward white or black, for contrast.
+        gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
+        drawnPoints += reduce
+          ? this.drawReduced(gl, trace.column, span, view, range, rect)
+          : this.drawEveryRow(gl, trace.column, span, view, range);
       }
-      // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
-      gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
-      drawnPoints += reduce
-        ? this.drawReduced(gl, trace.column, span, view, scale.range, plot)
-        : this.drawEveryRow(gl, trace.column, span, view, scale.range);
-    });
+    }
     this.lastDraw = { visibleRows, drawnPoints, reduced: reduce };
   }
 

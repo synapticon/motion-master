@@ -16,13 +16,37 @@ function sine(row: number): number {
   return Math.sin((2 * Math.PI * row) / PERIOD);
 }
 
-// Fixed data: a sine of 1000 rows, 4 periods over 1000 ms.
-const FIXED_ROWS = 1000;
+// Fixed data: 5 minutes at 1 kHz, a sine of 1 s period with a little noise, and one spike of a
+// single row. With the reduction on, the spike must still show, because it is the largest value
+// of its pixel column.
+const FIXED_ROWS = 300_000;
+const FIXED_PERIOD = 1000;
+const FIXED_NOISE = 0.05;
+const SPIKE_ROW = 137_000;
+const SPIKE_VALUE = 3;
+
+/**
+ * Returns a generator of numbers from 0 to 1 that gives the same numbers on every load, so two
+ * screenshots of the fixed data can be compared pixel by pixel.
+ */
+function repeatableRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    // A linear congruential generator with the constants of Numerical Recipes.
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
 const fixedX = new Float64Array(FIXED_ROWS);
 const fixedY = new Float64Array(FIXED_ROWS);
-for (let i = 0; i < FIXED_ROWS; i++) {
-  fixedX[i] = i;
-  fixedY[i] = sine(i);
+{
+  const random = repeatableRandom(1);
+  for (let i = 0; i < FIXED_ROWS; i++) {
+    fixedX[i] = i;
+    fixedY[i] = Math.sin((2 * Math.PI * i) / FIXED_PERIOD) + FIXED_NOISE * (2 * random() - 1);
+  }
+  fixedY[SPIKE_ROW] = SPIKE_VALUE;
 }
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');

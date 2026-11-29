@@ -127,4 +127,29 @@ describe('ColumnRing', () => {
   it.each([0, -1, 1.5])('refuses %d columns', (columnCount) => {
     expect(() => new ColumnRing(columnCount, 3)).toThrow(/at least 1 column/);
   });
+
+  it('returns the slot of the first kept row, and moves the oldest slot when full', () => {
+    const ring = new ColumnRing(1, 4);
+    expect(ring.append([[0, 1, 2]])).toBe(0);
+    expect(ring.oldestSlot).toBe(0);
+    expect(ring.append([[3, 4]])).toBe(3);
+    expect(ring.oldestSlot).toBe(1);
+    expect(ring.append([[5]])).toBe(1);
+    expect(ring.oldestSlot).toBe(2);
+  });
+
+  it('returns the slot of the first kept row of an append larger than the capacity', () => {
+    const ring = new ColumnRing(1, 3);
+    ring.append([[1]]);
+    // Rows 2 and 3 would be replaced in the same append, so they are skipped, and row 4 is the
+    // first kept row. It goes to the slot after the newest row, slot 1. Row 6 then wraps to slot 0.
+    expect(ring.append([[2, 3, 4, 5, 6]])).toBe(1);
+    expect(ring.oldestSlot).toBe(1);
+    expect(ring.value(0, 0)).toBe(4);
+  });
+
+  it('returns no slot for an append of no rows', () => {
+    const ring = new ColumnRing(1, 3);
+    expect(ring.append([[]])).toBeUndefined();
+  });
 });

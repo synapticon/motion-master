@@ -50,16 +50,23 @@ export class ColumnRing {
     return this.count;
   }
 
+  /** The slot of the oldest row: its index into the storage of each column. */
+  get oldestSlot(): number {
+    return this.start;
+  }
+
   /**
    * Adds rows at the end. When the ring is full, each new row replaces the oldest row. When more
    * rows arrive than the ring holds, only the newest `capacity` rows stay.
    *
    * @param columns The new rows, given as one array per column, in the order of the columns. All
    *   arrays have the same length, which is the number of new rows.
+   * @returns The slot of the first new row that stays in the ring, or `undefined` when there are
+   *   no new rows. The rows after it follow in the next slots, and wrap to slot 0 at the end.
    * @throws When the number of arrays is not the number of columns, or when the arrays differ in
    *   length.
    */
-  append(columns: readonly ArrayLike<number>[]): void {
+  append(columns: readonly ArrayLike<number>[]): number | undefined {
     if (columns.length !== this.columns.length) {
       throw new Error(`glscope needs ${this.columns.length} columns, not ${columns.length}`);
     }
@@ -73,6 +80,8 @@ export class ColumnRing {
     // Rows that would be replaced in this same append are skipped, so each slot is written once.
     /** The index of the first new row that stays in the ring. */
     const first = Math.max(0, rows - this.capacity);
+    /** The slot that the first kept row goes to. */
+    const firstSlot = rows > 0 ? (this.start + this.count) % this.capacity : undefined;
     for (let row = first; row < rows; row++) {
       /** The slot after the newest row: free while the ring is not full, the oldest row when it is. */
       const slot = (this.start + this.count) % this.capacity;
@@ -85,6 +94,7 @@ export class ColumnRing {
         this.start = (this.start + 1) % this.capacity;
       }
     }
+    return firstSlot;
   }
 
   /** Removes every row. The capacity and the number of columns stay. */

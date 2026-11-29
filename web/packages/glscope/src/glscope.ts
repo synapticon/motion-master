@@ -1,4 +1,5 @@
 import { parseHexColor, type Rgba } from './color.ts';
+import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 
 /** The settings of a chart, given once to the constructor. */
 export interface GlscopeOptions {
@@ -8,7 +9,12 @@ export interface GlscopeOptions {
   color?: string;
   /** The visible range of y, as the smallest and the largest value. [-1, 1] when not set. */
   yRange?: [number, number];
+  /** The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set. */
+  capacity?: number;
 }
+
+/** The number of bytes of one point on the GPU: x and y, each a 32-bit float of 4 bytes. */
+const BYTES_PER_POINT = 8;
 
 /**
  * The source of the vertex shader, in GLSL ES 3.00, the shader language of WebGL2.
@@ -112,6 +118,9 @@ function linkProgram(gl: WebGL2RenderingContext): WebGLProgram {
  *
  * The chart holds one WebGL2 context for its whole life. Every GPU resource belongs to that
  * context, so the resources end with it.
+ *
+ * The chart shows either fixed data, which `setData` sets at once, or live data, which `append`
+ * adds row by row. Live data goes into a ring that keeps the newest rows.
  */
 export class Glscope {
   /**
@@ -128,7 +137,11 @@ export class Glscope {
 
   /** The linked shader program that draws the trace. */
   private readonly program: WebGLProgram;
-  /** The GPU buffer that holds the points of the trace, as 32-bit float pairs (x, y). */
+  /**
+   * The GPU buffer that holds the points of the trace, as 32-bit float pairs (x, y). For fixed data
+   * it holds one point per row. For live data it mirrors the ring slot by slot, with one extra
+   * slot at the end that holds a copy of slot 0. See `draw` for why.
+   */
   private readonly buffer: WebGLBuffer;
   /**
    * The vertex array: the recorded setup of how the attribute `a_point` reads `buffer`. Binding it
@@ -145,12 +158,17 @@ export class Glscope {
   /** Where the uniform `u_color` lives in the program. */
   private readonly uColor: WebGLUniformLocation | null;
 
-  /** The x column on the CPU, in full precision. The draw reads the visible x range from it. */
-  private x: Float64Array = new Float64Array(0);
+  /** Whether the chart shows live data from the ring, or fixed data from `setData`. */
+  private live = false;
+  /** The live data: column 0 is x, column 1 is the trace. */
+  private readonly ring: ColumnRing;
+  /** The x column of the fixed data on the CPU, in full precision. */
+  private fixedX: Float64Array = new Float64Array(0);
   /**
    * The point, as x and y, that the uploaded data is relative to. The GPU computes in 32-bit
    * floats, which keep about 7 digits, so a large value such as a time in µs keeps its small steps
-   * only near 0.
+   * only near 0. For live data, the origin is the x of the first row after the ring was empty. It
+   * stays there while x grows, so after a long run the small steps of x get lost again.
    */
   private origin: [number, number] = [0, 0];
 
@@ -169,8 +187,8 @@ export class Glscope {
    * @param canvas The canvas to draw on. A canvas gives out one context for its whole life, so a
    *   canvas whose chart was destroyed cannot hold a new chart.
    * @param options The settings of the chart.
-   * @throws When the browser has no WebGL2, when a colour is not a hex colour, or when a shader
-   *   does not compile.
+   * @throws When the browser has no WebGL2, when an option is not valid, or when a shader does not
+   *   compile.
    */
   constructor(canvas: HTMLCanvasElement, options: GlscopeOptions = {}) {
     // The options are checked before the context is taken, because a canvas gives out its context
@@ -178,6 +196,7 @@ export class Glscope {
     this.background = parseHexColor(options.background ?? '#ffffff');
     this.color = parseHexColor(options.color ?? '#000000');
     this.yRange = options.yRange ?? [-1, 1];
+    this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
 
     /** The WebGL2 context, or `null` when the browser or the canvas has none. */
     const gl = canvas.getContext('webgl2');
@@ -246,8 +265,34 @@ export class Glscope {
   }
 
   /**
-   * Sets the data: an x column and one trace column of the same length. The x column must be
-   * sorted. The chart keeps the x column and uploads the points to the GPU.
+   * Turns rows into points relative to the origin, as x, y, x, y, … in 32-bit floats: the form the
+   * GPU buffer holds.
+   *
+   * @param x The x column of the rows.
+   * @param y The trace column of the rows.
+   * @param from The index of the first row to convert.
+   * @param to The index after the last row to convert.
+   * @returns Two floats per row.
+   */
+  private toPoints(
+    x: ArrayLike<number>,
+    y: ArrayLike<number>,
+    from: number,
+    to: number,
+  ): Float32Array {
+    /** The points, two floats per row. */
+    const points = new Float32Array((to - from) * 2);
+    for (let i = from; i < to; i++) {
+      points[(i - from) * 2] = x[i] - this.origin[0];
+      points[(i - from) * 2 + 1] = y[i] - this.origin[1];
+    }
+    return points;
+  }
+
+  /**
+   * Sets fixed data: an x column and one trace column of the same length. The x column must be
+   * sorted. The chart keeps the x column, uploads the points to the GPU, and draws. Fixed data
+   * replaces any live data, and the ring is emptied.
    *
    * @param x The x value of each row.
    * @param y The value of the trace in each row.
@@ -257,22 +302,76 @@ export class Glscope {
     if (x.length !== y.length) {
       throw new Error(`glscope needs columns of one length, not ${x.length} and ${y.length}`);
     }
-    this.x = x;
+    this.live = false;
+    this.ring.clear();
+    this.fixedX = x;
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     if (gl === null) {
       return;
     }
     this.origin = [x.length > 0 ? x[0] : 0, (this.yRange[0] + this.yRange[1]) / 2];
-    /** The points relative to the origin, as x, y, x, y, … in 32-bit floats. */
-    const points = new Float32Array(x.length * 2);
-    for (let i = 0; i < x.length; i++) {
-      points[i * 2] = x[i] - this.origin[0];
-      points[i * 2 + 1] = y[i] - this.origin[1];
-    }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    // STATIC_DRAW tells the driver that the data is written once and drawn many times.
-    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+    // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW tells
+    // the driver that the data is written once and drawn many times.
+    gl.bufferData(gl.ARRAY_BUFFER, this.toPoints(x, y, 0, x.length), gl.STATIC_DRAW);
+    this.draw();
+  }
+
+  /**
+   * Adds live rows and draws. The first append after fixed data empties the chart and starts the
+   * ring. When the ring is full, each new row replaces the oldest row.
+   *
+   * @param x The x value of each new row. x must not decrease from one row to the next.
+   * @param y The value of the trace in each new row.
+   * @throws When the two columns differ in length.
+   */
+  append(x: ArrayLike<number>, y: ArrayLike<number>): void {
+    if (x.length !== y.length) {
+      throw new Error(`glscope needs columns of one length, not ${x.length} and ${y.length}`);
+    }
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    /** The number of rows the ring holds. */
+    const capacity = this.ring.capacity;
+    gl?.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    if (!this.live) {
+      this.live = true;
+      this.fixedX = new Float64Array(0);
+      // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
+      // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
+      // are written again and again.
+      gl?.bufferData(gl.ARRAY_BUFFER, (capacity + 1) * BYTES_PER_POINT, gl.DYNAMIC_DRAW);
+    }
+    /** The index of the first new row that stays in the ring. Older new rows are replaced at once. */
+    const first = Math.max(0, x.length - capacity);
+    if (this.ring.length === 0 && first < x.length) {
+      this.origin = [x[first], (this.yRange[0] + this.yRange[1]) / 2];
+    }
+    /** The slot that the first kept row goes to. */
+    const slot = this.ring.append([x, y]);
+    if (gl === null || slot === undefined) {
+      return;
+    }
+    /** The kept rows as points, in the order they arrived. */
+    const points = this.toPoints(x, y, first, x.length);
+    /** The number of kept rows. */
+    const rows = x.length - first;
+    /** The number of kept rows that fit before the end of the buffer. */
+    const beforeEnd = Math.min(rows, capacity - slot);
+    // bufferSubData writes into part of the buffer and leaves the rest as it is.
+    gl.bufferSubData(gl.ARRAY_BUFFER, slot * BYTES_PER_POINT, points, 0, beforeEnd * 2);
+    if (beforeEnd < rows) {
+      // The rest wraps around to slot 0.
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, beforeEnd * 2, (rows - beforeEnd) * 2);
+    }
+    // The extra slot at the end holds a copy of slot 0, so it is written whenever slot 0 is.
+    if (slot === 0 || beforeEnd < rows) {
+      /** The index into `points` of the point that went to slot 0. */
+      const atSlot0 = slot === 0 ? 0 : beforeEnd;
+      gl.bufferSubData(gl.ARRAY_BUFFER, capacity * BYTES_PER_POINT, points, atSlot0 * 2, 2);
+    }
+    this.draw();
   }
 
   /** Draws the chart: clears the canvas, then draws the trace. After `destroy`, it draws nothing. */
@@ -286,27 +385,44 @@ export class Glscope {
     gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
     gl.clearColor(...this.background);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (this.x.length < 2) {
+
+    /** The number of rows to draw. */
+    const rows = this.live ? this.ring.length : this.fixedX.length;
+    if (rows < 2) {
       return;
     }
+    /** The x of the oldest row. */
+    const firstX = this.live ? this.ring.value(0, 0)! : this.fixedX[0];
+    /** The x of the newest row. */
+    const lastX = this.live ? this.ring.value(0, rows - 1)! : this.fixedX[rows - 1];
     /** The origin of the uploaded points, in x and in y. */
     const [x0, y0] = this.origin;
     gl.useProgram(this.program);
     // The visible range, shifted by the same origin as the points.
-    gl.uniform2f(this.uMin, this.x[0] - x0, this.yRange[0] - y0);
-    gl.uniform2f(this.uMax, this.x[this.x.length - 1] - x0, this.yRange[1] - y0);
+    gl.uniform2f(this.uMin, firstX - x0, this.yRange[0] - y0);
+    gl.uniform2f(this.uMax, lastX - x0, this.yRange[1] - y0);
     gl.uniform4f(this.uColor, ...this.color);
     gl.bindVertexArray(this.vertexArray);
-    // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
-    gl.drawArrays(gl.LINE_STRIP, 0, this.x.length);
+    /** The slot of the oldest row. Fixed data always starts at slot 0. */
+    const start = this.live ? this.ring.oldestSlot : 0;
+    if (start === 0) {
+      // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
+      gl.drawArrays(gl.LINE_STRIP, 0, rows);
+    } else {
+      // A full ring whose oldest row is not in slot 0. The rows run from `start` to the end of the
+      // ring, then on from slot 0 to `start - 1`. Two draw calls draw the two parts. The first part
+      // goes one slot past the end, to the copy of slot 0, so that it ends where the second part
+      // starts and the line has no gap.
+      gl.drawArrays(gl.LINE_STRIP, start, this.ring.capacity - start + 1);
+      gl.drawArrays(gl.LINE_STRIP, 0, start);
+    }
     gl.bindVertexArray(null);
   }
 
   /**
    * Stops watching the size of the canvas, frees the GPU resources and releases the WebGL2
-   * context. A page allows only a few live
-   * contexts, so a page that opens and closes charts runs out of them unless each chart gives its
-   * context back.
+   * context. A page allows only a few live contexts, so a page that opens and closes charts runs
+   * out of them unless each chart gives its context back.
    */
   destroy(): void {
     /** The context, or `null` when the chart is already destroyed. */

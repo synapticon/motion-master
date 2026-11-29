@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { Glscope, type Rgba } from 'glscope';
+import { Glscope } from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
 
-const LIGHT_BACKGROUND: Rgba = [1, 1, 1, 1];
-// grey-900 of the Synapticon theme, #191817.
-const DARK_BACKGROUND: Rgba = [0x19 / 255, 0x18 / 255, 0x17 / 255, 1];
+const LIGHT_BACKGROUND = '#ffffff';
+// grey-900 of the Synapticon theme.
+const DARK_BACKGROUND = '#191817';
+
+// ocean of the Synapticon theme.
+const TRACE_COLOR = '#00849b';
+
+// A sine of 1000 points: 4 periods over 1000 ms.
+const SAMPLES = 1000;
+const x = new Float64Array(SAMPLES);
+const y = new Float64Array(SAMPLES);
+for (let i = 0; i < SAMPLES; i++) {
+  x[i] = i;
+  y[i] = Math.sin((2 * Math.PI * i) / 250);
+}
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -13,7 +25,7 @@ const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
  * context for life: after `destroy`, the same canvas gives back the lost context, and React in
  * strict mode runs the effect twice in development.
  */
-function Chart({ background }: { background: Rgba }) {
+function Chart({ background }: { background: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,7 +35,8 @@ function Chart({ background }: { background: Rgba }) {
     }
     const canvas = document.createElement('canvas');
     container.append(canvas);
-    const scope = new Glscope(canvas, { background });
+    const scope = new Glscope(canvas, { background, color: TRACE_COLOR, yRange: [-1.2, 1.2] });
+    scope.setData(x, y);
     scope.draw();
     return () => {
       scope.destroy();

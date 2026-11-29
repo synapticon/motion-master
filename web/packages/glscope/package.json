@@ -20,7 +20,8 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck:tests": "tsc -p tests/tsconfig.json"
   },
   "publishConfig": {
     "access": "public",

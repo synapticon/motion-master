@@ -2,4 +2,4 @@
 // readout and two measurement cursors. The package knows columns, traces, scales and lanes, and
 // nothing about where the data comes from.
 export { Glscope } from './glscope.ts';
-export type { GlscopeOptions, Rgba } from './glscope.ts';
+export type { GlscopeOptions } from './glscope.ts';

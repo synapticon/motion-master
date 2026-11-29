@@ -1,4 +1,5 @@
 // glscope draws time-series data with WebGL2: many traces, live or recorded, with zoom, a hover
 // readout and two measurement cursors. The package knows columns, traces, scales and lanes, and
 // nothing about where the data comes from.
-export {};
+export { Glscope } from './glscope.ts';
+export type { GlscopeOptions, Rgba } from './glscope.ts';

@@ -31,6 +31,7 @@ for f in \
   "$ROOT/package.json" \
   "$ROOT/web/apps/console/package.json" \
   "$ROOT/web/apps/example/package.json" \
+  "$ROOT/web/packages/glscope/package.json" \
   "$ROOT/web/packages/motion-master-client/package.json" \
   "$ROOT/web/packages/ui/package.json"; do
   sed -i "s/\"version\": \"${OLD_ESC}\"/\"version\": \"${NEW_VERSION}\"/" "$f"
@@ -68,6 +69,7 @@ for f in \
   "$ROOT/package.json" \
   "$ROOT/web/apps/console/package.json" \
   "$ROOT/web/apps/example/package.json" \
+  "$ROOT/web/packages/glscope/package.json" \
   "$ROOT/web/packages/motion-master-client/package.json" \
   "$ROOT/web/packages/ui/package.json" \
   "$ROOT/clients/python/pyproject.toml" \

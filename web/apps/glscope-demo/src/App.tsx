@@ -34,17 +34,25 @@ function Chart({ background }: { background: string }) {
       return;
     }
     const canvas = document.createElement('canvas');
+    // The canvas fills the box. The chart sizes its drawing buffer to match.
+    canvas.className = 'block h-full w-full';
     container.append(canvas);
     const scope = new Glscope(canvas, { background, color: TRACE_COLOR, yRange: [-1.2, 1.2] });
+    // The chart draws as soon as it knows the size of the canvas, and again on every resize.
     scope.setData(x, y);
-    scope.draw();
     return () => {
       scope.destroy();
       canvas.remove();
     };
   }, [background]);
 
-  return <div ref={containerRef} className="border border-grey-700 w-fit" />;
+  // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
+  return (
+    <div
+      ref={containerRef}
+      className="h-[400px] min-h-24 w-full min-w-48 resize overflow-hidden border border-grey-700"
+    />
+  );
 }
 
 export default function App() {

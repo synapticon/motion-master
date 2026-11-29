@@ -154,6 +154,14 @@ export class Glscope {
    */
   private origin: [number, number] = [0, 0];
 
+  /** The canvas the chart draws on. The chart sets the size of its drawing buffer. */
+  private readonly canvas: HTMLCanvasElement;
+  /**
+   * Watches the size of the canvas on the page. When the size changes, the chart sizes the drawing
+   * buffer to match and draws again.
+   */
+  private readonly resizeObserver: ResizeObserver;
+
   /**
    * Creates a chart on a canvas. It takes the WebGL2 context of the canvas and creates the shader
    * program, the buffer and the vertex array.
@@ -195,6 +203,46 @@ export class Glscope {
     // 2 floats per point, not normalised, packed with no gap (stride 0), starting at byte 0.
     gl.vertexAttribPointer(aPoint, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
+
+    this.canvas = canvas;
+    this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
+    // The box 'device-pixel-content-box' reports the size in device pixels, exact to the pixel.
+    // A browser without it, such as Safari, throws, and the chart watches the CSS size instead.
+    try {
+      this.resizeObserver.observe(canvas, { box: 'device-pixel-content-box' });
+    } catch {
+      this.resizeObserver.observe(canvas, { box: 'content-box' });
+    }
+  }
+
+  /**
+   * Sizes the drawing buffer to the size of the canvas on the page, in device pixels, and draws
+   * again. A canvas has two sizes: its size on the page in CSS pixels, and the size of its drawing
+   * buffer in pixels that WebGL draws into. When they differ, the browser scales the buffer, and a
+   * line turns soft. A screen with a pixel ratio above 1 has more device pixels than CSS pixels.
+   *
+   * @param entry What the observer reports: the new size of the canvas.
+   */
+  private resize(entry: ResizeObserverEntry): void {
+    /** The width of the canvas in device pixels. */
+    let width: number;
+    /** The height of the canvas in device pixels. */
+    let height: number;
+    if (entry.devicePixelContentBoxSize !== undefined) {
+      width = entry.devicePixelContentBoxSize[0].inlineSize;
+      height = entry.devicePixelContentBoxSize[0].blockSize;
+    } else {
+      // In CSS pixels, so the size is a guess that can be off by one device pixel.
+      width = Math.round(entry.contentBoxSize[0].inlineSize * window.devicePixelRatio);
+      height = Math.round(entry.contentBoxSize[0].blockSize * window.devicePixelRatio);
+    }
+    if (width === this.canvas.width && height === this.canvas.height) {
+      return;
+    }
+    // Setting the size clears the drawing buffer, so the chart must draw again.
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.draw();
   }
 
   /**
@@ -255,7 +303,8 @@ export class Glscope {
   }
 
   /**
-   * Frees the GPU resources and releases the WebGL2 context. A page allows only a few live
+   * Stops watching the size of the canvas, frees the GPU resources and releases the WebGL2
+   * context. A page allows only a few live
    * contexts, so a page that opens and closes charts runs out of them unless each chart gives its
    * context back.
    */
@@ -265,6 +314,7 @@ export class Glscope {
     if (gl === null) {
       return;
     }
+    this.resizeObserver.disconnect();
     gl.deleteVertexArray(this.vertexArray);
     gl.deleteBuffer(this.buffer);
     gl.deleteProgram(this.program);

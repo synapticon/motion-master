@@ -85,19 +85,32 @@ function InfoLine({ info }: { info: Info | null }) {
     return <p className="text-sm text-grey-600">Empty</p>;
   }
   const range = `x from ${count(info.firstX)} to ${count(info.lastX)} ms`;
+  // What the last draw did: how many rows were visible, and how many points the GPU drew.
+  const drawn = (
+    <>
+      {count(info.visibleRows)} visible rows · {count(info.drawnPoints)} points drawn,{' '}
+      {info.reduced ? 'min and max per pixel column' : 'every row'}
+    </>
+  );
   if (!info.live) {
     return (
-      <p className="text-sm text-grey-600">
-        Fixed · {count(info.rows)} rows · {range}
-      </p>
+      <div className="text-sm text-grey-600">
+        <p>
+          Fixed · {count(info.rows)} rows · {range}
+        </p>
+        <p>{drawn}</p>
+      </div>
     );
   }
   const share = Math.round((100 * info.rows) / info.capacity);
   return (
-    <p className="text-sm text-grey-600">
-      Live · {count(info.rows)} of {count(info.capacity)} rows ({share} %) · {range} ·{' '}
-      {count(info.sent)} rows sent, {count(info.sent - info.rows)} dropped
-    </p>
+    <div className="text-sm text-grey-600">
+      <p>
+        Live · {count(info.rows)} of {count(info.capacity)} rows ({share} %) · {range} ·{' '}
+        {count(info.sent)} rows sent, {count(info.sent - info.rows)} dropped
+      </p>
+      <p>{drawn}</p>
+    </div>
   );
 }
 
@@ -237,11 +250,13 @@ function positiveInteger(text: string): number | undefined {
  */
 function Chart({
   capacity,
+  reductionRef,
   themeRef,
   windowRef,
   scopeRef,
 }: {
   capacity: number;
+  reductionRef: RefObject<boolean>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
   scopeRef: RefObject<Glscope | null>;
@@ -254,21 +269,22 @@ function Chart({
       return;
     }
     // The chart creates its canvases inside the box, fills it, and removes them in destroy.
-    // The theme and the window come from refs, so that a change goes through setTheme or
-    // setWindow and does not rebuild the chart.
+    // The theme, the window and the reduction come from refs, so that a change goes through
+    // setTheme, setWindow or setReduction and does not rebuild the chart.
     const scope = new Glscope(container, {
       theme: themeRef.current,
       color: TRACE_COLOR,
       yRange: [-1.2, 1.2],
       capacity,
       window: windowRef.current,
+      reduction: reductionRef.current,
     });
     scopeRef.current = scope;
     return () => {
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [capacity, scopeRef, themeRef, windowRef]);
+  }, [capacity, reductionRef, scopeRef, themeRef, windowRef]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -293,6 +309,8 @@ export default function App() {
   // The theme the chart uses, for a chart that is built later, such as after a new capacity.
   const themeRef = useRef<GlscopeTheme>(themes[themeName]);
   const [themeError, setThemeError] = useState<string | null>(null);
+  const [reduction, setReduction] = useState(true);
+  const reductionRef = useRef(true);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
   useEffect(() => {
@@ -384,6 +402,12 @@ export default function App() {
     sentRef.current = 0;
   }
 
+  function switchReduction() {
+    reductionRef.current = !reduction;
+    setReduction(!reduction);
+    scopeRef.current?.setReduction(!reduction);
+  }
+
   function showFixed() {
     setRunning(false);
     sentRef.current = 0;
@@ -409,6 +433,10 @@ export default function App() {
           <Button className={CONTROL} onClick={showFixed}>
             Fixed data
           </Button>
+          {/* A fixed width, so the controls after it do not move when the label changes. */}
+          <Button className={`${CONTROL} w-[168px]`} onClick={switchReduction}>
+            Reduction: {reduction ? 'on' : 'off'}
+          </Button>
           <NumberField label="Window (ms)" value={windowText} onChange={changeWindow} />
           <NumberField
             label="Capacity (rows)"
@@ -418,7 +446,13 @@ export default function App() {
           />
         </div>
         <InfoLine info={info} />
-        <Chart capacity={capacity} themeRef={themeRef} windowRef={windowRef} scopeRef={scopeRef} />
+        <Chart
+          capacity={capacity}
+          reductionRef={reductionRef}
+          themeRef={themeRef}
+          windowRef={windowRef}
+          scopeRef={scopeRef}
+        />
         <ThemePanel
           name={themeName}
           theme={themes[themeName]}

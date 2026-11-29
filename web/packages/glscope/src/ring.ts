@@ -101,7 +101,9 @@ export class ColumnRing {
     /** The slot that the first kept row goes to. */
     const firstSlot = rows > 0 ? (this.start + this.count) % this.capacity : undefined;
     for (let row = first; row < rows; row++) {
-      /** The slot after the newest row: free while the ring is not full, the oldest row when it is. */
+      /**
+       * The slot after the newest row: free while the ring is not full, the oldest row when it is.
+       */
       const slot = (this.start + this.count) % this.capacity;
       for (let c = 0; c < this.columns.length; c++) {
         this.columns[c][slot] = columns[c][row];

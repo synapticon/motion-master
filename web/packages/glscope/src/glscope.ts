@@ -1,5 +1,6 @@
 import { parseHexColor, toCssColor, type Rgba } from './color.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
+import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
@@ -14,13 +15,21 @@ export interface GlscopeOptions {
   color?: string;
   /** The visible range of y, as the smallest and the largest value. [-1, 1] when not set. */
   yRange?: [number, number];
-  /** The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set. */
+  /**
+   * The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set.
+   */
   capacity?: number;
   /**
    * The visible span of x for live data, in the unit of x, such as 5000 for 5 s when x is in ms.
    * The span ends at the newest row. 5000 when not set.
    */
   window?: number;
+  /**
+   * Whether to draw the min and max of each pixel column instead of every row, when more than 2
+   * rows fall on one pixel column. The picture stays the same and the GPU draws far fewer points.
+   * On when not set. `setReduction` changes it later.
+   */
+  reduction?: boolean;
 }
 
 /** What the chart holds, as `Glscope.dataInfo` reports it. */
@@ -35,6 +44,12 @@ export interface GlscopeDataInfo {
   firstX: number | undefined;
   /** The x of the newest row, or `undefined` when the chart holds no rows. */
   lastX: number | undefined;
+  /** The number of rows inside the visible x, as the last draw counted them. */
+  visibleRows: number;
+  /** The number of points the GPU drew in the last draw. */
+  drawnPoints: number;
+  /** Whether the last draw drew the min and max of each pixel column. */
+  reduced: boolean;
 }
 
 /**
@@ -292,6 +307,20 @@ export class Glscope {
    */
   private readonly vertexArray: WebGLVertexArrayObject;
   /**
+   * The GPU buffer for the reduced points of a draw: the min and max of each pixel column. It is
+   * written again in every draw that reduces, so it is small: at most 2 points per pixel column.
+   */
+  private readonly reducedBuffer: WebGLBuffer;
+  /** The vertex array that reads `reducedBuffer`, set up the same way as `vertexArray`. */
+  private readonly reducedVertexArray: WebGLVertexArrayObject;
+  /** The number of points `reducedBuffer` has room for. It grows when the plot grows. */
+  private reducedRoom = 0;
+  /**
+   * The reduced points on the CPU, before the upload. They are kept between draws, so a draw
+   * allocates nothing.
+   */
+  private reducedPoints = new Float32Array(0);
+  /**
    * Where the uniform `u_min` lives in the program. A uniform is set through its location. The
    * location is `null` when the linker removed a uniform that the shader does not use.
    */
@@ -310,10 +339,16 @@ export class Glscope {
    * is what `cancelAnimationFrame` takes.
    */
   private frame: number | null = null;
+  /** Whether to draw the min and max of each pixel column when the rows are dense. */
+  private reduction: boolean;
+  /** What the last draw counted and drew, for `dataInfo`. */
+  private lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
   /** The live data: column 0 is x, column 1 is the trace. */
   private readonly ring: ColumnRing;
   /** The x column of the fixed data on the CPU, in full precision. */
   private fixedX: Float64Array = new Float64Array(0);
+  /** The trace column of the fixed data on the CPU, in full precision. The reduction reads it. */
+  private fixedY: Float64Array = new Float64Array(0);
   /**
    * The point, as x and y, that the uploaded data is relative to. The GPU computes in 32-bit
    * floats, which keep about 7 digits, so a large value such as a time in µs keeps its small steps
@@ -362,6 +397,7 @@ export class Glscope {
     this.yRange = options.yRange ?? [-1, 1];
     this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
     this.window = checkWindow(options.window ?? 5000);
+    this.reduction = options.reduction ?? true;
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -399,16 +435,24 @@ export class Glscope {
 
     // The vertex array records how the attribute a_point reads the buffer: two floats per point,
     // one after the other. Everything between the two bindVertexArray calls goes into the record.
-    this.buffer = gl.createBuffer();
-    this.vertexArray = gl.createVertexArray();
-    gl.bindVertexArray(this.vertexArray);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     /** The number that the linker gave the attribute `a_point`. */
     const aPoint = gl.getAttribLocation(this.program, 'a_point');
-    gl.enableVertexAttribArray(aPoint);
-    // 2 floats per point, not normalised, packed with no gap (stride 0), starting at byte 0.
-    gl.vertexAttribPointer(aPoint, 2, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
+    /** Creates a vertex array that reads one buffer of points. */
+    const pointsVertexArray = (buffer: WebGLBuffer) => {
+      /** The new vertex array. */
+      const vertexArray = gl.createVertexArray();
+      gl.bindVertexArray(vertexArray);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(aPoint);
+      // 2 floats per point, not normalised, packed with no gap (stride 0), starting at byte 0.
+      gl.vertexAttribPointer(aPoint, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      return vertexArray;
+    };
+    this.buffer = gl.createBuffer();
+    this.vertexArray = pointsVertexArray(this.buffer);
+    this.reducedBuffer = gl.createBuffer();
+    this.reducedVertexArray = pointsVertexArray(this.reducedBuffer);
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -657,6 +701,7 @@ export class Glscope {
     this.live = false;
     this.ring.clear();
     this.fixedX = x;
+    this.fixedY = y;
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     if (gl === null) {
@@ -671,8 +716,8 @@ export class Glscope {
   }
 
   /**
-   * Adds live rows, and draws them in the next frame. The first append after fixed data empties the chart and starts the
-   * ring. When the ring is full, each new row replaces the oldest row.
+   * Adds live rows, and draws them in the next frame. The first append after fixed data empties
+   * the chart and starts the ring. When the ring is full, each new row replaces the oldest row.
    *
    * @param x The x value of each new row. x must not decrease from one row to the next.
    * @param y The value of the trace in each new row.
@@ -690,12 +735,15 @@ export class Glscope {
     if (!this.live) {
       this.live = true;
       this.fixedX = new Float64Array(0);
+      this.fixedY = new Float64Array(0);
       // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
       // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
       // are written again and again.
       gl?.bufferData(gl.ARRAY_BUFFER, (capacity + 1) * BYTES_PER_POINT, gl.DYNAMIC_DRAW);
     }
-    /** The index of the first new row that stays in the ring. Older new rows are replaced at once. */
+    /**
+     * The index of the first new row that stays in the ring. Older new rows are replaced at once.
+     */
     const first = Math.max(0, x.length - capacity);
     if (this.ring.length === 0 && first < x.length) {
       this.origin = [x[first], (this.yRange[0] + this.yRange[1]) / 2];
@@ -737,7 +785,18 @@ export class Glscope {
       firstX: rows === 0 ? undefined : this.live ? this.ring.value(0, 0) : this.fixedX[0],
       lastX:
         rows === 0 ? undefined : this.live ? this.ring.value(0, rows - 1) : this.fixedX[rows - 1],
+      ...this.lastDraw,
     };
+  }
+
+  /**
+   * Turns the min and max per pixel column on or off, and draws in the next frame.
+   *
+   * @param on Whether to reduce dense rows to the min and max of each pixel column.
+   */
+  setReduction(on: boolean): void {
+    this.reduction = on;
+    this.requestDraw();
   }
 
   /**
@@ -805,19 +864,73 @@ export class Glscope {
     gl.viewport(plot.left, this.canvas.height - plot.top - plot.height, plot.width, plot.height);
 
     if (view === null) {
+      this.lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
       return;
     }
     /** The number of rows to draw. */
     const rows = this.live ? this.ring.length : this.fixedX.length;
+    /** The storage of the x column. */
+    const xStorage = this.live ? this.ring.storage(0) : this.fixedX;
+    /** The storage of the trace column. */
+    const yStorage = this.live ? this.ring.storage(1) : this.fixedY;
+    /** Where the rows lie in the storage. */
+    const span: RowSpan = this.live
+      ? { start: this.ring.oldestSlot, count: rows, capacity: this.ring.capacity }
+      : { start: 0, count: rows, capacity: rows };
+    /** The number of rows inside the visible x. Two binary searches count them. */
+    const visibleRows =
+      lowerBound(xStorage, span, view.xMax) - lowerBound(xStorage, span, view.xMin);
+    gl.useProgram(this.program);
+    // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
+    gl.uniform4f(this.uColor, ...boostColor(this.color, this.theme.boost));
+
+    if (this.reduction && visibleRows > 2 * plot.width) {
+      // More than 2 rows fall on one pixel column, so the min and max of each column paint the
+      // same picture with far fewer points. The points are relative to the left edge of the view,
+      // which moves with the view, so x keeps its small steps after a long live run.
+      /** The point the reduced points are relative to. */
+      const origin: [number, number] = [view.xMin, this.origin[1]];
+      /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
+      const room = 2 * plot.width + 4;
+      if (this.reducedPoints.length < room * 2) {
+        this.reducedPoints = new Float32Array(room * 2);
+      }
+      /** The number of points the reduction wrote. */
+      const points = reduceMinMax(
+        xStorage,
+        yStorage,
+        span,
+        view.xMin,
+        view.xMax,
+        plot.width,
+        origin,
+        this.reducedPoints,
+      );
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+      if (this.reducedRoom < room) {
+        // The buffer grows only when the plot grows. STREAM_DRAW tells the driver that the data is
+        // written once and drawn once.
+        gl.bufferData(gl.ARRAY_BUFFER, room * BYTES_PER_POINT, gl.STREAM_DRAW);
+        this.reducedRoom = room;
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.reducedPoints, 0, points * 2);
+      gl.uniform2f(this.uMin, 0, view.yMin - origin[1]);
+      gl.uniform2f(this.uMax, view.xMax - view.xMin, view.yMax - origin[1]);
+      gl.bindVertexArray(this.reducedVertexArray);
+      gl.drawArrays(gl.LINE_STRIP, 0, points);
+      gl.bindVertexArray(null);
+      this.lastDraw = { visibleRows, drawnPoints: points, reduced: true };
+      return;
+    }
+
+    // Every row, from the buffer that holds all of them. Nothing is uploaded.
+    this.lastDraw = { visibleRows, drawnPoints: rows, reduced: false };
     /** The origin of the uploaded points, in x and in y. */
     const [x0, y0] = this.origin;
-    gl.useProgram(this.program);
     // The visible range, shifted by the same origin as the points. Points outside it fall outside
     // clip space, and the GPU cuts them away.
     gl.uniform2f(this.uMin, view.xMin - x0, view.yMin - y0);
     gl.uniform2f(this.uMax, view.xMax - x0, view.yMax - y0);
-    // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
-    gl.uniform4f(this.uColor, ...boostColor(this.color, this.theme.boost));
     gl.bindVertexArray(this.vertexArray);
     /** The slot of the oldest row. Fixed data always starts at slot 0. */
     const start = this.live ? this.ring.oldestSlot : 0;
@@ -837,8 +950,9 @@ export class Glscope {
 
   /**
    * Stops watching the size of the canvas, removes the canvases from the container, cancels a
-   * pending frame, frees the GPU resources and releases the WebGL2 context. A page allows only a few live contexts, so a page that opens and closes charts runs
-   * out of them unless each chart gives its context back.
+   * pending frame, frees the GPU resources and releases the WebGL2 context. A page allows only a
+   * few live contexts, so a page that opens and closes charts runs out of them unless each chart
+   * gives its context back.
    */
   destroy(): void {
     /** The context, or `null` when the chart is already destroyed. */
@@ -854,6 +968,8 @@ export class Glscope {
     }
     gl.deleteVertexArray(this.vertexArray);
     gl.deleteBuffer(this.buffer);
+    gl.deleteVertexArray(this.reducedVertexArray);
+    gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.gl = null;

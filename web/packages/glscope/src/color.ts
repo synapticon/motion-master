@@ -45,5 +45,7 @@ export function parseHexColor(hex: string): Rgba {
  * @returns The colour as `rgba(r, g, b, a)`, with red, green and blue from 0 to 255.
  */
 export function toCssColor(color: Rgba): string {
-  return `rgba(${Math.round(color[0] * 255)}, ${Math.round(color[1] * 255)}, ${Math.round(color[2] * 255)}, ${color[3]})`;
+  /** Red, green and blue from 0 to 255. */
+  const [red, green, blue] = color.slice(0, 3).map((channel) => Math.round(channel * 255));
+  return `rgba(${red}, ${green}, ${blue}, ${color[3]})`;
 }

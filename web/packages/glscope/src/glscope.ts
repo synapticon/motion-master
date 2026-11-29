@@ -15,10 +15,10 @@ export interface GlscopeOptions {
   /** The traces to draw. None when not set: the chart then draws only the axes. */
   traces?: GlscopeTrace[];
   /**
-   * The visible range of y, as the smallest and the largest value. [-1, 1] when not set.
-   * `setYRange` changes it later.
+   * The scales, by name, in the order their axes stack. A trace names its scale. One scale `y`
+   * from -1 to 1 on the left when not set. `setScales` and `setScaleRange` change them later.
    */
-  yRange?: [number, number];
+  scales?: Record<string, GlscopeScale>;
   /**
    * Writes the labels of the y axis. `siTickFormat` when not set, which gives the whole axis one
    * SI prefix, such as 0.5M, 1.0M. `fullTickFormat` writes the full number. A page can pass its
@@ -55,6 +55,55 @@ export interface GlscopeTrace {
   unit?: string;
   /** The colour of the line, as a CSS hex colour. */
   color: string;
+  /**
+   * The name of the scale the trace is drawn on. The first scale when not set. A scale that does
+   * not exist draws nothing.
+   */
+  scale?: string;
+}
+
+/** A y range with its axis. Several traces can share one scale, and so one range. */
+export interface GlscopeScale {
+  /** The side of the plot its axis stands on. Axes on one side stack outward. */
+  side: 'left' | 'right';
+  /** The visible range, as the value at the bottom and the value at the top of the plot. */
+  range: [number, number];
+  /** Whether its axis is drawn. Drawn when not set. */
+  axis?: boolean;
+}
+
+/** The scales when the page sets none. */
+const DEFAULT_SCALES: Record<string, GlscopeScale> = { y: { side: 'left', range: [-1, 1] } };
+
+/**
+ * Checks scales, so that a bad scale fails when the page sets it, not later in a draw.
+ *
+ * @param scales The scales the page gave, by name.
+ * @returns A copy of each scale in a map, in the order of the page, with `axis` filled in.
+ * @throws When there is no scale, when a side is not `left` or `right`, or when a range is not
+ *   valid. The message names the scale.
+ */
+function checkScales(scales: Record<string, GlscopeScale>): Map<string, Required<GlscopeScale>> {
+  /** The checked scales. */
+  const checked = new Map<string, Required<GlscopeScale>>();
+  for (const [name, scale] of Object.entries(scales)) {
+    if (scale.side !== 'left' && scale.side !== 'right') {
+      throw new Error(`glscope scale ${name} needs the side left or right, not ${scale.side}`);
+    }
+    try {
+      checked.set(name, {
+        side: scale.side,
+        range: checkRange(scale.range),
+        axis: scale.axis ?? true,
+      });
+    } catch (error) {
+      throw new Error(`glscope scale ${name}: ${(error as Error).message}`, { cause: error });
+    }
+  }
+  if (checked.size === 0) {
+    throw new Error('glscope needs at least one scale');
+  }
+  return checked;
 }
 
 /**
@@ -108,19 +157,17 @@ export interface GlscopeDataInfo {
 }
 
 /**
- * Checks a visible range of y.
+ * Checks a visible range of a scale.
  *
  * @param range The smallest and the largest value.
  * @returns A copy of the range, so a later change to the page's array does not reach the chart.
  * @throws When a value is not finite, or when the largest is not larger than the smallest.
  */
-function checkYRange(range: [number, number]): [number, number] {
+function checkRange(range: [number, number]): [number, number] {
   /** The smallest and the largest value. */
   const [min, max] = range;
   if (!Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) {
-    throw new Error(
-      `glscope needs a y range whose max is larger than its min, not ${min} to ${max}`,
-    );
+    throw new Error(`glscope needs a range whose max is larger than its min, not ${min} to ${max}`);
   }
   return [min, max];
 }
@@ -139,14 +186,14 @@ function checkWindow(window: number): number {
   return window;
 }
 
-/**
- * The room around the plot area, in CSS pixels. The traces stay inside the plot area.
- *
- * - `left` holds one y axis: its line, its ticks and its numbers.
- * - `bottom` holds the x axis.
- * - `top` and `right` keep the border off the edge of the canvas.
- */
-const PLOT_MARGIN = { left: 64, right: 10, top: 10, bottom: 26 };
+/** The width of one y axis, in CSS pixels: its line, its ticks and its numbers. */
+const AXIS_WIDTH = 64;
+/** The room on a side without an axis, and above the plot, in CSS pixels. */
+const EDGE = 10;
+/** The room above the plot when an axis shows its unit there, in CSS pixels. */
+const UNIT_ROOM = 24;
+/** The room below the plot for the x axis, in CSS pixels. */
+const X_AXIS_HEIGHT = 26;
 
 /** A rectangle in device pixels, measured from the top left corner of the canvas. */
 interface PixelRect {
@@ -175,10 +222,6 @@ interface View {
   xMin: number;
   /** The x at the right edge of the plot area. */
   xMax: number;
-  /** The y at the bottom edge of the plot area. */
-  yMin: number;
-  /** The y at the top edge of the plot area. */
-  yMax: number;
 }
 
 /**
@@ -200,12 +243,12 @@ function xToPixel(x: number, view: View, plot: PixelRect): number {
  * A larger y lies higher, so nearer to the top, where the 2D canvas counts from.
  *
  * @param y The value.
- * @param view The visible range.
+ * @param range The visible range of its scale, bottom and top.
  * @param plot The plot area in device pixels.
  * @returns The distance from the top edge of the canvas, in device pixels.
  */
-function yToPixel(y: number, view: View, plot: PixelRect): number {
-  return plot.top + (plot.height * (view.yMax - y)) / (view.yMax - view.yMin);
+function yToPixel(y: number, range: [number, number], plot: PixelRect): number {
+  return plot.top + (plot.height * (range[1] - y)) / (range[1] - range[0]);
 }
 
 /**
@@ -369,8 +412,8 @@ export class Glscope {
   private traces: GlscopeTrace[];
   /** The colour of each trace, parsed into the form WebGL takes, in the order of `traces`. */
   private traceColors: Rgba[];
-  /** The visible range of y, as the smallest and the largest value. */
-  private yRange: [number, number];
+  /** The scales by name, in the order their axes stack. */
+  private scales: Map<string, Required<GlscopeScale>>;
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
 
@@ -444,12 +487,14 @@ export class Glscope {
   /** The columns of the fixed data on the CPU, in full precision. Column 0 is x. */
   private fixedColumns: Float64Array[] = [];
   /**
-   * The point, as x and y, that the uploaded data is relative to. The GPU computes in 32-bit
-   * floats, which keep about 7 digits, so a large value such as a time in µs keeps its small steps
-   * only near 0. For live data, the origin is the x of the first row after the ring was empty. It
-   * stays there while x grows, so after a long run the small steps of x get lost again.
+   * The value each uploaded column is relative to, one per column, x first. The GPU computes in
+   * 32-bit floats, which keep about 7 digits, so a large value such as a time in µs or a position
+   * of a billion counts keeps its small steps only near 0. Each origin is the first value of its
+   * column, so every column starts near 0. For live data, it is the first row after the ring was
+   * empty. It stays there while the values move, so after a long run the small steps of x get lost
+   * again in the drawing of every row. The reduced drawing does not use it.
    */
-  private origin: [number, number] = [0, 0];
+  private columnOrigins: number[] = [];
 
   /**
    * The element the chart creates inside the container. It holds the three canvases, one over the
@@ -488,7 +533,7 @@ export class Glscope {
     // The options are checked before anything is created, so a bad option leaves nothing behind.
     this.theme = checkTheme(options.theme ?? lightTheme);
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(options.traces ?? []));
-    this.yRange = checkYRange(options.yRange ?? [-1, 1]);
+    this.scales = checkScales(options.scales ?? DEFAULT_SCALES);
     this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
@@ -676,27 +721,73 @@ export class Glscope {
   }
 
   /**
-   * The plot area: the canvas without the margin for the axis labels, in device pixels. The traces
-   * are drawn inside it.
+   * The name of the scale a trace is drawn on: the one it names, or the first scale.
+   *
+   * @param trace The trace.
+   */
+  private scaleName(trace: GlscopeTrace): string {
+    return trace.scale ?? this.scales.keys().next().value!;
+  }
+
+  /**
+   * The names of the scales whose axes stand on one side, in the order they stack outward.
+   *
+   * @param side The side.
+   */
+  private axesOn(side: 'left' | 'right'): string[] {
+    return [...this.scales]
+      .filter(([, scale]) => scale.axis && scale.side === side)
+      .map(([name]) => name);
+  }
+
+  /**
+   * The unit an axis shows: the unit of its traces when they all have the same one, and nothing
+   * when they differ or have none.
+   *
+   * @param name The name of the scale.
+   */
+  private unitOf(name: string): string {
+    /** The units of the traces on the scale, each once. */
+    const units = new Set(
+      this.traces
+        .filter((trace) => this.scaleName(trace) === name)
+        .map((trace) => trace.unit ?? ''),
+    );
+    return units.size === 1 ? [...units][0] : '';
+  }
+
+  /**
+   * The plot area: the canvas without the margins for the axes, in device pixels. The traces are
+   * drawn inside it. Each visible axis takes `AXIS_WIDTH` on its side.
    */
   private plotRect(): PixelRect {
     /** The number of device pixels per CSS pixel. */
     const ratio = this.pixelRatio;
+    /** The room of one side in CSS pixels: one axis width per axis, or the edge without one. */
+    const room = (side: 'left' | 'right') => {
+      /** The number of axes on the side. */
+      const count = this.axesOn(side).length;
+      return count > 0 ? count * AXIS_WIDTH : EDGE;
+    };
+    /** Whether any visible axis shows a unit above the plot. */
+    const units = [...this.axesOn('left'), ...this.axesOn('right')].some(
+      (name) => this.unitOf(name) !== '',
+    );
     /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
-    const left = Math.round(PLOT_MARGIN.left * ratio);
+    const left = Math.round(room('left') * ratio);
     /** The top edge, rounded the same way. */
-    const top = Math.round(PLOT_MARGIN.top * ratio);
+    const top = Math.round((units ? UNIT_ROOM : EDGE) * ratio);
     return {
       left,
       top,
-      width: Math.max(0, this.canvas.width - left - Math.round(PLOT_MARGIN.right * ratio)),
-      height: Math.max(0, this.canvas.height - top - Math.round(PLOT_MARGIN.bottom * ratio)),
+      width: Math.max(0, this.canvas.width - left - Math.round(room('right') * ratio)),
+      height: Math.max(0, this.canvas.height - top - Math.round(X_AXIS_HEIGHT * ratio)),
     };
   }
 
   /**
    * Draws the axes canvas, behind the traces: the plot background, the grid, the border, the y
-   * axis on the left and the x axis at the bottom. Outside the plot area the canvas stays
+   * axes on their sides and the x axis at the bottom. Outside the plot area the canvas stays
    * transparent, so the page shows through.
    *
    * @param plot The plot area in device pixels.
@@ -718,10 +809,13 @@ export class Glscope {
     if (view !== null && plot.width > 0 && plot.height > 0) {
       /** The x ticks: about one per `X_LABEL_ROOM` CSS pixels. */
       const xTicks = ticks(view.xMin, view.xMax, plot.width / (X_LABEL_ROOM * ratio));
-      /** The y ticks: about one per `Y_LABEL_ROOM` CSS pixels. */
-      const yTicks = ticks(view.yMin, view.yMax, plot.height / (Y_LABEL_ROOM * ratio));
+      /** The number of y ticks that fit: about one per `Y_LABEL_ROOM` CSS pixels. */
+      const yTickCount = plot.height / (Y_LABEL_ROOM * ratio);
+      /** The first scale. The horizontal grid lines follow it. */
+      const firstScale = this.scales.values().next().value!;
 
-      // The grid: a vertical line at each x tick and a horizontal line at each y tick. It lies on
+      // The grid: a vertical line at each x tick, and a horizontal line at each tick of the first
+      // scale. One scale only, because the ticks of two scales rarely line up. The grid lies on
       // this canvas, behind the traces, so it never covers one.
       context.strokeStyle = theme.grid;
       context.beginPath();
@@ -731,42 +825,18 @@ export class Glscope {
         context.moveTo(x, plot.top);
         context.lineTo(x, plot.top + plot.height);
       }
-      for (const value of yTicks.values) {
+      for (const value of ticks(...firstScale.range, yTickCount).values) {
         /** The y of the line, in the middle of a pixel. */
-        const y = crisp(yToPixel(value, view, plot));
+        const y = crisp(yToPixel(value, firstScale.range, plot));
         context.moveTo(plot.left, y);
         context.lineTo(plot.left + plot.width, y);
       }
       context.stroke();
 
       context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
-
-      // The y axis, left of the border. It takes the colour of its first trace, so a reader can
-      // tell which axis belongs to which line. Without a trace it takes the axis colour of the
-      // theme. Ticks and numbers point away from the plot.
-      /** The x of the axis line: one pixel left of the border, so the two do not overlap. */
-      const axisX = crisp(plot.left - 2);
-      context.strokeStyle = context.fillStyle =
-        this.traceColors.length > 0
-          ? toCssColor(boostColor(this.traceColors[0], theme.boost))
-          : theme.axisText;
-      context.beginPath();
-      context.moveTo(axisX, plot.top);
-      context.lineTo(axisX, plot.top + plot.height);
-      for (const value of yTicks.values) {
-        /** The y of the tick, in the middle of a pixel. */
-        const y = crisp(yToPixel(value, view, plot));
-        context.moveTo(axisX, y);
-        context.lineTo(axisX - TICK_LENGTH * ratio, y);
-      }
-      context.stroke();
-      context.textAlign = 'right';
-      context.textBaseline = 'middle';
-      for (const value of yTicks.values) {
-        context.fillText(
-          this.yTickFormat(value, yTicks),
-          axisX - LABEL_GAP * ratio,
-          yToPixel(value, view, plot),
+      for (const side of ['left', 'right'] as const) {
+        this.axesOn(side).forEach((name, place) =>
+          this.drawYAxis(name, side, place, plot, yTickCount),
         );
       }
 
@@ -801,8 +871,83 @@ export class Glscope {
   }
 
   /**
-   * The visible range of the data. Live data shows the window that ends at the newest row. Fixed
-   * data shows every row. y shows the configured range.
+   * Draws one y axis on the axes canvas: its line, ticks, numbers, and its unit above the plot.
+   * It takes the colour of the first trace on its scale, so a reader can tell which axis belongs to
+   * which line. Without a trace it takes the axis colour of the theme. Ticks and numbers point away
+   * from the plot.
+   *
+   * @param name The name of the scale.
+   * @param side The side of the axis.
+   * @param place The place of the axis on its side: 0 next to the plot, 1 outside it, and so on.
+   * @param plot The plot area in device pixels.
+   * @param tickCount About how many ticks fit.
+   */
+  private drawYAxis(
+    name: string,
+    side: 'left' | 'right',
+    place: number,
+    plot: PixelRect,
+    tickCount: number,
+  ): void {
+    /** The 2D context of the axes canvas. */
+    const context = this.axesContext;
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The range of the scale. */
+    const range = this.scales.get(name)!.range;
+    /** The ticks of the scale. */
+    const yTicks = ticks(...range, tickCount);
+    /** The distance of this axis from the plot, in device pixels. */
+    const offset = Math.round(place * AXIS_WIDTH * ratio);
+    // The axis line lies one pixel outside the border, so the two do not overlap.
+    /** The x of the axis line. */
+    const axisX = crisp(
+      side === 'left' ? plot.left - 2 - offset : plot.left + plot.width + 1 + offset,
+    );
+    /** The direction away from the plot: -1 to the left, 1 to the right. */
+    const away = side === 'left' ? -1 : 1;
+    /** The first trace on the scale, whose colour the axis takes. */
+    const first = this.traces.findIndex((trace) => this.scaleName(trace) === name);
+    context.strokeStyle = context.fillStyle =
+      first >= 0
+        ? toCssColor(boostColor(this.traceColors[first], this.theme.boost))
+        : this.theme.axisText;
+    context.beginPath();
+    context.moveTo(axisX, plot.top);
+    context.lineTo(axisX, plot.top + plot.height);
+    for (const value of yTicks.values) {
+      /** The y of the tick, in the middle of a pixel. */
+      const y = crisp(yToPixel(value, range, plot));
+      context.moveTo(axisX, y);
+      context.lineTo(axisX + away * TICK_LENGTH * ratio, y);
+    }
+    context.stroke();
+    context.textAlign = side === 'left' ? 'right' : 'left';
+    context.textBaseline = 'middle';
+    for (const value of yTicks.values) {
+      context.fillText(
+        this.yTickFormat(value, yTicks),
+        axisX + away * LABEL_GAP * ratio,
+        yToPixel(value, range, plot),
+      );
+    }
+    /** The unit of the axis, or an empty string. */
+    const unit = this.unitOf(name);
+    if (unit !== '') {
+      context.textBaseline = 'bottom';
+      // The top tick label is centred on the top edge, so half of it reaches above the plot. The
+      // unit sits above that half.
+      context.fillText(
+        unit,
+        axisX + away * LABEL_GAP * ratio,
+        plot.top - (this.theme.fontSize / 2 + 3) * ratio,
+      );
+    }
+  }
+
+  /**
+   * The visible x of the data. Live data shows the window that ends at the newest row. Fixed data
+   * shows every row. Each scale holds its own y range.
    *
    * @returns The range, or `null` when the chart holds fewer than 2 rows, which give no x range.
    */
@@ -819,8 +964,6 @@ export class Glscope {
     return {
       xMin: this.live ? xMax - this.window : x[span.start],
       xMax,
-      yMin: this.yRange[0],
-      yMax: this.yRange[1],
     };
   }
 
@@ -830,6 +973,19 @@ export class Glscope {
    */
   private drawOverlay(): void {
     this.overlayContext.clearRect(0, 0, this.overlay.width, this.overlay.height);
+  }
+
+  /**
+   * The value a column is uploaded relative to: its value at a row, or 0 when that value is not a
+   * finite number, such as `NaN`.
+   *
+   * @param column The column.
+   * @param row The row whose value becomes the origin.
+   */
+  private static originOf(column: ArrayLike<number>, row: number): number {
+    /** The value at the row. */
+    const value = column[row];
+    return Number.isFinite(value) ? value : 0;
   }
 
   /**
@@ -926,9 +1082,7 @@ export class Glscope {
     if (gl === null) {
       return;
     }
-    /** The x column. */
-    const x = columns[0];
-    this.origin = [x.length > 0 ? x[0] : 0, (this.yRange[0] + this.yRange[1]) / 2];
+    this.columnOrigins = columns.map((column) => Glscope.originOf(column, 0));
     this.prepareColumns(gl, columns.length);
     columns.forEach((column, index) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[index]);
@@ -936,7 +1090,7 @@ export class Glscope {
       // tells the driver that the data is written once and drawn many times.
       gl.bufferData(
         gl.ARRAY_BUFFER,
-        Glscope.toFloats(column, 0, column.length, this.origin[index === 0 ? 0 : 1]),
+        Glscope.toFloats(column, 0, column.length, this.columnOrigins[index]),
         gl.STATIC_DRAW,
       );
     });
@@ -985,7 +1139,7 @@ export class Glscope {
      */
     const first = Math.max(0, rows - this.capacity);
     if (this.ring.length === 0 && first < rows) {
-      this.origin = [columns[0][first], (this.yRange[0] + this.yRange[1]) / 2];
+      this.columnOrigins = columns.map((column) => Glscope.originOf(column, first));
     }
     /** The slot that the first kept row goes to. */
     const slot = this.ring.append(columns);
@@ -997,7 +1151,7 @@ export class Glscope {
       this.writeRingSlots(
         gl,
         this.columnBuffers[index],
-        Glscope.toFloats(column, first, rows, this.origin[index === 0 ? 0 : 1]),
+        Glscope.toFloats(column, first, rows, this.columnOrigins[index]),
         slot,
       );
     });
@@ -1043,15 +1197,34 @@ export class Glscope {
   }
 
   /**
-   * Changes the visible range of y, and draws in the next frame. The data stays.
+   * Changes the visible range of one scale, in every lane that shows it, and draws in the next
+   * frame. The data stays.
    *
+   * @param name The name of the scale.
    * @param min The value at the bottom of the plot.
    * @param max The value at the top of the plot.
-   * @throws When a value is not finite, or when `max` is not larger than `min`. The range then
-   *   stays as it was.
+   * @throws When the scale does not exist, when a value is not finite, or when `max` is not larger
+   *   than `min`. The range then stays as it was.
    */
-  setYRange(min: number, max: number): void {
-    this.yRange = checkYRange([min, max]);
+  setScaleRange(name: string, min: number, max: number): void {
+    /** The scale. */
+    const scale = this.scales.get(name);
+    if (scale === undefined) {
+      throw new Error(`glscope has no scale ${name}`);
+    }
+    scale.range = checkRange([min, max]);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes every scale, and draws in the next frame. The data stays. A trace whose scale no
+   * longer exists draws nothing.
+   *
+   * @param scales The new scales, by name, in the order their axes stack.
+   * @throws When a scale is not valid. The scales then stay as they were.
+   */
+  setScales(scales: Record<string, GlscopeScale>): void {
+    this.scales = checkScales(scales);
     this.requestDraw();
   }
 
@@ -1162,15 +1335,17 @@ export class Glscope {
     gl.useProgram(this.program);
 
     this.traces.forEach((trace, index) => {
-      if (trace.column >= columns) {
-        // The data has no such column, so the trace draws nothing.
+      /** The scale of the trace. */
+      const scale = this.scales.get(this.scaleName(trace));
+      if (trace.column >= columns || scale === undefined) {
+        // The data has no such column, or there is no such scale, so the trace draws nothing.
         return;
       }
       // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
       gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
       drawnPoints += reduce
-        ? this.drawReduced(gl, trace.column, span, view, plot)
-        : this.drawEveryRow(gl, trace.column, span, view);
+        ? this.drawReduced(gl, trace.column, span, view, scale.range, plot)
+        : this.drawEveryRow(gl, trace.column, span, view, scale.range);
     });
     this.lastDraw = { visibleRows, drawnPoints, reduced: reduce };
   }
@@ -1188,10 +1363,11 @@ export class Glscope {
     column: number,
     span: RowSpan,
     view: View,
+    range: [number, number],
     plot: PixelRect,
   ): number {
     /** The point the reduced points are relative to. */
-    const origin: [number, number] = [view.xMin, (view.yMin + view.yMax) / 2];
+    const origin: [number, number] = [view.xMin, (range[0] + range[1]) / 2];
     /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
     const room = 2 * plot.width + 4;
     if (this.reducedPoints.length < room * 2) {
@@ -1218,8 +1394,8 @@ export class Glscope {
     // Every trace writes the same small buffer in turn. The GPU finishes one draw call before the
     // next write reaches it, so one buffer serves every trace.
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.reducedPoints, 0, points * 2);
-    gl.uniform2f(this.uMin, 0, view.yMin - origin[1]);
-    gl.uniform2f(this.uMax, view.xMax - view.xMin, view.yMax - origin[1]);
+    gl.uniform2f(this.uMin, 0, range[0] - origin[1]);
+    gl.uniform2f(this.uMax, view.xMax - view.xMin, range[1] - origin[1]);
     gl.bindVertexArray(this.reducedVertexArray);
     gl.drawArrays(gl.LINE_STRIP, 0, points);
     gl.bindVertexArray(null);
@@ -1236,13 +1412,16 @@ export class Glscope {
     column: number,
     span: RowSpan,
     view: View,
+    range: [number, number],
   ): number {
-    /** The origin of the uploaded points, in x and in y. */
-    const [x0, y0] = this.origin;
-    // The visible range, shifted by the same origin as the points. Points outside it fall outside
+    /** The origin of the uploaded x column. */
+    const x0 = this.columnOrigins[0];
+    /** The origin of the uploaded trace column. */
+    const y0 = this.columnOrigins[column];
+    // The visible range, shifted by the same origins as the points. Points outside it fall outside
     // clip space, and the GPU cuts them away.
-    gl.uniform2f(this.uMin, view.xMin - x0, view.yMin - y0);
-    gl.uniform2f(this.uMax, view.xMax - x0, view.yMax - y0);
+    gl.uniform2f(this.uMin, view.xMin - x0, range[0] - y0);
+    gl.uniform2f(this.uMax, view.xMax - x0, range[1] - y0);
     gl.bindVertexArray(this.columnVertexArrays[column]);
     if (span.start === 0) {
       // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.

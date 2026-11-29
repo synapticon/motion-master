@@ -6,6 +6,7 @@ import {
   lightTheme,
   siTickFormat,
   type GlscopeDataInfo,
+  type GlscopeScale,
   type GlscopeTheme,
   type GlscopeTrace,
   type TickFormat,
@@ -40,16 +41,66 @@ const TRACE_COLORS = [
  */
 const MAX_TRACES = 64;
 
+/** The largest number of scales the demo offers. */
+const MAX_SCALES = 4;
+
+/** The unit of the traces on scale n of the demo, from 0, so each axis shows a unit. */
+const SCALE_UNITS = ['V', 'A', 'rpm', 'inc'];
+
+/** The name of scale n of the demo, from 0. */
+function scaleName(index: number): string {
+  return `Scale ${index + 1}`;
+}
+
 /**
- * The traces of the demo: trace n shows column n, in its own colour. Each trace is the generator
- * shifted in phase, so the traces lie side by side.
+ * The traces of the demo: trace n shows column n, in its own colour, on scale n modulo the number
+ * of scales. Each trace is the generator shifted in phase, so the traces lie side by side.
  */
-function demoTraces(count: number): GlscopeTrace[] {
+function demoTraces(count: number, scaleCount: number): GlscopeTrace[] {
   return Array.from({ length: count }, (_, index) => ({
     column: index + 1,
     label: `Trace ${index + 1}`,
     color: TRACE_COLORS[index % TRACE_COLORS.length],
+    unit: SCALE_UNITS[index % scaleCount],
+    scale: scaleName(index % scaleCount),
   }));
+}
+
+/** One scale as the scale panel holds it: the side, the range as typed, and the axis switch. */
+interface ScaleRow {
+  side: 'left' | 'right';
+  minText: string;
+  maxText: string;
+  axis: boolean;
+}
+
+/** The scale rows at start: the sides alternate, so axes appear on both sides. */
+const DEFAULT_SCALE_ROWS: ScaleRow[] = Array.from({ length: MAX_SCALES }, (_, index) => ({
+  side: index % 2 === 0 ? 'left' : 'right',
+  minText: '-1.2',
+  maxText: '1.2',
+  axis: true,
+}));
+
+/**
+ * Turns the first `count` scale rows into scales for the chart.
+ *
+ * @throws When a range field is empty. The chart checks the rest.
+ */
+function toScales(rows: ScaleRow[], count: number): Record<string, GlscopeScale> {
+  /** The scales, by name. */
+  const scales: Record<string, GlscopeScale> = {};
+  rows.slice(0, count).forEach((row, index) => {
+    if (row.minText.trim() === '' || row.maxText.trim() === '') {
+      throw new Error(`Enter a min and a max for ${scaleName(index)}`);
+    }
+    scales[scaleName(index)] = {
+      side: row.side,
+      range: [Number(row.minText), Number(row.maxText)],
+      axis: row.axis,
+    };
+  });
+  return scales;
 }
 
 /**
@@ -438,16 +489,16 @@ function Chart({
   capacity,
   reductionRef,
   tracesRef,
+  scalesRef,
   themeRef,
   windowRef,
-  yRangeRef,
   yFormatRef,
   scopeRef,
 }: {
   capacity: number;
   reductionRef: RefObject<boolean>;
   tracesRef: RefObject<GlscopeTrace[]>;
-  yRangeRef: RefObject<[number, number]>;
+  scalesRef: RefObject<Record<string, GlscopeScale>>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -466,7 +517,7 @@ function Chart({
     const scope = new Glscope(container, {
       theme: themeRef.current,
       traces: tracesRef.current,
-      yRange: yRangeRef.current,
+      scales: scalesRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -477,7 +528,7 @@ function Chart({
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [capacity, reductionRef, scopeRef, themeRef, tracesRef, windowRef, yFormatRef, yRangeRef]);
+  }, [capacity, reductionRef, scalesRef, scopeRef, themeRef, tracesRef, windowRef, yFormatRef]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -500,7 +551,7 @@ export default function App() {
   const startRef = useRef(0);
   // The number of traces as typed, and the traces of the chart.
   const [traceCountText, setTraceCountText] = useState('1');
-  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(1));
+  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(1, 1));
   // The generator settings as typed, and the last good settings, which the live timer reads.
   const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
   const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
@@ -515,10 +566,12 @@ export default function App() {
   const [reduction, setReduction] = useState(true);
   const reductionRef = useRef(true);
   // The y range as typed, and the last valid range.
-  const [yMinText, setYMinText] = useState('-1.2');
-  const [yMaxText, setYMaxText] = useState('1.2');
-  const yRangeRef = useRef<[number, number]>([-1.2, 1.2]);
-  const [yRangeError, setYRangeError] = useState<string | null>(null);
+  // The scales as typed, how many of them are used, and the scales of the chart.
+  const [scaleRows, setScaleRows] = useState(DEFAULT_SCALE_ROWS);
+  const [scaleCountText, setScaleCountText] = useState('1');
+  const scaleCountRef = useRef(1);
+  const scalesRef = useRef(toScales(DEFAULT_SCALE_ROWS, 1));
+  const [scaleError, setScaleError] = useState<string | null>(null);
   const [yFormatName, setYFormatName] = useState('SI prefix');
   const yFormatRef = useRef<TickFormat>(Y_FORMATS['SI prefix']);
 
@@ -632,7 +685,7 @@ export default function App() {
     if (count === undefined || count > MAX_TRACES || count === tracesRef.current.length) {
       return;
     }
-    tracesRef.current = demoTraces(count);
+    tracesRef.current = demoTraces(count, scaleCountRef.current);
     scopeRef.current?.setTraces(tracesRef.current);
     clearData();
   }
@@ -650,27 +703,46 @@ export default function App() {
     }
   }
 
-  /** Gives the typed y range to the chart. A bad range shows the chart's message. */
-  function changeYRange(minText: string, maxText: string) {
-    setYMinText(minText);
-    setYMaxText(maxText);
-    const min = Number(minText);
-    const max = Number(maxText);
+  /**
+   * Gives the scale rows to the chart, and moves the traces onto the scales in use. A bad value
+   * shows its message and keeps the chart's scales.
+   */
+  function applyScales(rows: ScaleRow[], count: number) {
+    setScaleRows(rows);
     try {
-      if (minText.trim() === '' || maxText.trim() === '') {
-        throw new Error('Enter a number in y min and in y max');
-      }
-      scopeRef.current?.setYRange(min, max);
-      yRangeRef.current = [min, max];
-      setYRangeError(null);
+      const scales = toScales(rows, count);
+      scopeRef.current?.setScales(scales);
+      scalesRef.current = scales;
+      setScaleError(null);
     } catch (error) {
-      setYRangeError((error as Error).message);
+      setScaleError((error as Error).message);
+      return;
+    }
+    if (count !== scaleCountRef.current) {
+      scaleCountRef.current = count;
+      tracesRef.current = demoTraces(tracesRef.current.length, count);
+      scopeRef.current?.setTraces(tracesRef.current);
+    }
+  }
+
+  function changeScaleRow(index: number, change: Partial<ScaleRow>) {
+    applyScales(
+      scaleRows.map((row, place) => (place === index ? { ...row, ...change } : row)),
+      scaleCountRef.current,
+    );
+  }
+
+  function changeScaleCount(text: string) {
+    setScaleCountText(text);
+    const count = positiveInteger(text);
+    if (count !== undefined && count <= MAX_SCALES) {
+      applyScales(scaleRows, count);
     }
   }
 
   /**
-   * Sets y min and y max to the range of the data, widened by the noise and by 5 % on each side,
-   * so the line stays off the edge. Spikes are left out: they would squeeze the signal flat.
+   * Sets every scale to the range of the data, widened by the noise and by 5 % on each side, so
+   * the line stays off the edge. Spikes are left out: they would squeeze the signal flat.
    */
   function fitYRange() {
     const settings = settingsRef.current;
@@ -679,7 +751,14 @@ export default function App() {
     const margin = (noise / 2 + 0.05) * range;
     // toPrecision drops the float noise of the sum, such as 1.1500000000000001.
     const round = (value: number) => String(Number(value.toPrecision(6)));
-    changeYRange(round(settings.min - margin), round(settings.max + margin));
+    applyScales(
+      scaleRows.map((row) => ({
+        ...row,
+        minText: round(settings.min - margin),
+        maxText: round(settings.max + margin),
+      })),
+      scaleCountRef.current,
+    );
   }
 
   function changeYFormat(name: string) {
@@ -747,15 +826,10 @@ export default function App() {
           />
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <ValueField
-            label="y min"
-            value={yMinText}
-            onChange={(text) => changeYRange(text, yMaxText)}
-          />
-          <ValueField
-            label="y max"
-            value={yMaxText}
-            onChange={(text) => changeYRange(yMinText, text)}
+          <NumberField
+            label={`Scales (1 to ${MAX_SCALES})`}
+            value={scaleCountText}
+            onChange={changeScaleCount}
           />
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             y labels
@@ -769,8 +843,44 @@ export default function App() {
               ))}
             </select>
           </label>
-          {yRangeError !== null && <p className="text-sm text-status-bad">{yRangeError}</p>}
         </div>
+        {scaleRows.slice(0, scaleCountRef.current).map((row, index) => (
+          <div key={index} className="flex flex-wrap items-end gap-3">
+            <span className="flex h-[38px] w-[72px] items-center text-sm">{scaleName(index)}</span>
+            <label className="flex flex-col gap-1 text-xs text-grey-600">
+              Side
+              <select
+                className={INPUT}
+                value={row.side}
+                onChange={(event) =>
+                  changeScaleRow(index, { side: event.target.value as 'left' | 'right' })
+                }
+              >
+                <option>left</option>
+                <option>right</option>
+              </select>
+            </label>
+            <ValueField
+              label="Min"
+              value={row.minText}
+              onChange={(text) => changeScaleRow(index, { minText: text })}
+            />
+            <ValueField
+              label="Max"
+              value={row.maxText}
+              onChange={(text) => changeScaleRow(index, { maxText: text })}
+            />
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={row.axis}
+                onChange={(event) => changeScaleRow(index, { axis: event.target.checked })}
+              />
+              Axis visible
+            </label>
+          </div>
+        ))}
+        {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
         <InfoLine info={info} />
         <Chart
           capacity={capacity}
@@ -778,7 +888,7 @@ export default function App() {
           tracesRef={tracesRef}
           themeRef={themeRef}
           windowRef={windowRef}
-          yRangeRef={yRangeRef}
+          scalesRef={scalesRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />

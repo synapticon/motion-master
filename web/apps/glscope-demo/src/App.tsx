@@ -112,10 +112,8 @@ function positiveInteger(text: string): number | undefined {
 }
 
 /**
- * Holds one chart, and puts it into `scopeRef` so that the controls can reach it. The effect makes
- * a new canvas for each chart, because a canvas keeps its context for life: after `destroy`, the
- * same canvas gives back the lost context, and React in strict mode runs the effect twice in
- * development.
+ * Holds one chart, and puts it into `scopeRef` so that the controls can reach it. The chart makes
+ * new canvases each time, so React in strict mode can build it, destroy it and build it again.
  */
 function Chart({
   background,
@@ -135,11 +133,8 @@ function Chart({
     if (container === null) {
       return;
     }
-    const canvas = document.createElement('canvas');
-    // The canvas fills the box. The chart sizes its drawing buffer to match.
-    canvas.className = 'block h-full w-full';
-    container.append(canvas);
-    const scope = new Glscope(canvas, {
+    // The chart creates its canvases inside the box, fills it, and removes them in destroy.
+    const scope = new Glscope(container, {
       background,
       color: TRACE_COLOR,
       yRange: [-1.2, 1.2],
@@ -151,7 +146,6 @@ function Chart({
     return () => {
       scopeRef.current = null;
       scope.destroy();
-      canvas.remove();
     };
   }, [background, capacity, scopeRef, windowRef]);
 

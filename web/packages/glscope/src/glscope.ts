@@ -3,7 +3,7 @@ import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 
 /** The settings of a chart, given once to the constructor. */
 export interface GlscopeOptions {
-  /** The colour of the canvas behind the traces, as a CSS hex colour. `#ffffff` when not set. */
+  /** The colour of the plot area behind the traces, as a CSS hex colour. `#ffffff` when not set. */
   background?: string;
   /** The colour of the trace, as a CSS hex colour. `#000000` when not set. */
   color?: string;
@@ -46,6 +46,30 @@ function checkWindow(window: number): number {
   return window;
 }
 
+/**
+ * The room around the plot area, in CSS pixels. The traces stay inside the plot area.
+ *
+ * - `left` holds one y axis: its line, its ticks and its numbers.
+ * - `bottom` holds the x axis.
+ * - `top` and `right` keep the border off the edge of the canvas.
+ */
+const PLOT_MARGIN = { left: 64, right: 10, top: 10, bottom: 26 };
+
+/** The colour of the border around the plot area. A theme replaces it later. */
+const BORDER_COLOR = '#cccccc';
+
+/** A rectangle in device pixels, measured from the top left corner of the canvas. */
+interface PixelRect {
+  /** The distance of the left edge from the left edge of the canvas. */
+  left: number;
+  /** The distance of the top edge from the top edge of the canvas. */
+  top: number;
+  /** The width. */
+  width: number;
+  /** The height. */
+  height: number;
+}
+
 /** The number of bytes of one point on the GPU: x and y, each a 32-bit float of 4 bytes. */
 const BYTES_PER_POINT = 8;
 
@@ -54,7 +78,7 @@ const BYTES_PER_POINT = 8;
  *
  * The GPU runs it once per point. It moves the point from data units, relative to the origin,
  * into clip space, where the visible area spans -1 to 1 on both axes. A point outside that span is
- * outside the canvas, and the GPU cuts the line at the edge.
+ * outside the viewport, and the GPU cuts the line at its edge.
  *
  * - `a_point` is an attribute: a value that changes per point. It reads x and y from the buffer.
  * - `u_min` and `u_max` are uniforms: values that are the same for every point of one draw call.
@@ -147,7 +171,18 @@ function linkProgram(gl: WebGL2RenderingContext): WebGLProgram {
 }
 
 /**
- * A chart on one canvas. It draws with WebGL2.
+ * A chart inside a container element. It draws on three canvases of the same size, one over the
+ * other:
+ *
+ * 1. Behind, the axes canvas: the plot background, the border, the grid, the axes and their text,
+ *    drawn with the Canvas 2D API, because WebGL has no text. The grid lies under the traces.
+ * 2. In the middle, the traces canvas: the traces, drawn with WebGL2. It is transparent where no
+ *    trace is, so the axes canvas shows through.
+ * 3. In front, the overlay: the marks that follow the mouse, such as the hover line and the
+ *    cursors. A mouse move redraws only this canvas, not the traces and not the text.
+ *
+ * The chart puts the canvases into the container, and removes them in `destroy`. The container
+ * sets the size of the chart.
  *
  * The chart holds one WebGL2 context for its whole life. Every GPU resource belongs to that
  * context, so the resources end with it.
@@ -161,7 +196,7 @@ export class Glscope {
    * through it. It is `null` after `destroy`.
    */
   private gl: WebGL2RenderingContext | null;
-  /** The colour that `draw` clears the canvas to, parsed into the form WebGL takes. */
+  /** The colour of the plot area behind the traces, parsed into four numbers from 0 to 1. */
   private readonly background: Rgba;
   /** The colour of the trace, parsed into the form WebGL takes. */
   private readonly color: Rgba;
@@ -212,39 +247,75 @@ export class Glscope {
    */
   private origin: [number, number] = [0, 0];
 
-  /** The canvas the chart draws on. The chart sets the size of its drawing buffer. */
-  private readonly canvas: HTMLCanvasElement;
   /**
-   * Watches the size of the canvas on the page. When the size changes, the chart sizes the drawing
-   * buffer to match and draws again.
+   * The element the chart creates inside the container. It holds the three canvases, one over the
+   * other, and fills the container. It will take the mouse and the keys for every canvas.
+   */
+  private readonly root: HTMLDivElement;
+  /** The canvas behind: the plot background, the border, the grid, the axes and their text. */
+  private readonly axesCanvas: HTMLCanvasElement;
+  /** The 2D context of `axesCanvas`. */
+  private readonly axesContext: CanvasRenderingContext2D;
+  /** The canvas in the middle, which WebGL draws the traces on. */
+  private readonly canvas: HTMLCanvasElement;
+  /** The canvas in front, for the marks that follow the mouse. */
+  private readonly overlay: HTMLCanvasElement;
+  /** The 2D context of `overlay`. */
+  private readonly overlayContext: CanvasRenderingContext2D;
+  /** The number of device pixels per CSS pixel, as the last resize measured it. */
+  private pixelRatio = 1;
+  /**
+   * Watches the size of the WebGL canvas on the page. When the size changes, the chart sizes the
+   * drawing buffers of both canvases to match and draws again.
    */
   private readonly resizeObserver: ResizeObserver;
 
   /**
-   * Creates a chart on a canvas. It takes the WebGL2 context of the canvas and creates the shader
-   * program, the buffer and the vertex array.
+   * Creates a chart inside a container. It creates both canvases, takes their contexts, and
+   * creates the shader program, the buffer and the vertex array.
    *
-   * @param canvas The canvas to draw on. A canvas gives out one context for its whole life, so a
-   *   canvas whose chart was destroyed cannot hold a new chart.
+   * @param container The element to put the chart into. The chart fills it, so the container needs
+   *   a size, for example from CSS.
    * @param options The settings of the chart.
    * @throws When the browser has no WebGL2, when an option is not valid, or when a shader does not
    *   compile.
    */
-  constructor(canvas: HTMLCanvasElement, options: GlscopeOptions = {}) {
-    // The options are checked before the context is taken, because a canvas gives out its context
-    // only once. A bad option then leaves the canvas free for a corrected chart.
+  constructor(container: HTMLElement, options: GlscopeOptions = {}) {
+    // The options are checked before anything is created, so a bad option leaves nothing behind.
     this.background = parseHexColor(options.background ?? '#ffffff');
     this.color = parseHexColor(options.color ?? '#000000');
     this.yRange = options.yRange ?? [-1, 1];
     this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
     this.window = checkWindow(options.window ?? 5000);
 
-    /** The WebGL2 context, or `null` when the browser or the canvas has none. */
-    const gl = canvas.getContext('webgl2');
-    if (gl === null) {
-      throw new Error('glscope needs WebGL2, and this browser or canvas does not provide it');
+    // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
+    // is a block, which removes the gap that an inline element leaves below itself. The canvases
+    // let the mouse through, so the root takes every mouse event, whichever canvas is in front.
+    this.root = document.createElement('div');
+    this.root.style.cssText = 'position: relative; width: 100%; height: 100%;';
+    this.axesCanvas = document.createElement('canvas');
+    this.canvas = document.createElement('canvas');
+    this.overlay = document.createElement('canvas');
+    for (const layer of this.layers()) {
+      layer.style.cssText =
+        'position: absolute; inset: 0; width: 100%; height: 100%; display: block; ' +
+        'pointer-events: none;';
+    }
+    // Later children lie in front, so the order is axes, traces, overlay.
+    this.root.append(...this.layers());
+
+    /** The WebGL2 context, or `null` when the browser has none. */
+    const gl = this.canvas.getContext('webgl2');
+    /** The 2D context of the axes canvas. */
+    const axesContext = this.axesCanvas.getContext('2d');
+    /** The 2D context of the overlay. */
+    const overlayContext = this.overlay.getContext('2d');
+    if (gl === null || axesContext === null || overlayContext === null) {
+      throw new Error('glscope needs WebGL2 and Canvas 2D, and this browser does not provide them');
     }
     this.gl = gl;
+    this.axesContext = axesContext;
+    this.overlayContext = overlayContext;
 
     this.program = linkProgram(gl);
     this.uMin = gl.getUniformLocation(this.program, 'u_min');
@@ -264,14 +335,14 @@ export class Glscope {
     gl.vertexAttribPointer(aPoint, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
 
-    this.canvas = canvas;
+    container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
     // The box 'device-pixel-content-box' reports the size in device pixels, exact to the pixel.
     // A browser without it, such as Safari, throws, and the chart watches the CSS size instead.
     try {
-      this.resizeObserver.observe(canvas, { box: 'device-pixel-content-box' });
+      this.resizeObserver.observe(this.canvas, { box: 'device-pixel-content-box' });
     } catch {
-      this.resizeObserver.observe(canvas, { box: 'content-box' });
+      this.resizeObserver.observe(this.canvas, { box: 'content-box' });
     }
   }
 
@@ -296,13 +367,71 @@ export class Glscope {
       width = Math.round(entry.contentBoxSize[0].inlineSize * window.devicePixelRatio);
       height = Math.round(entry.contentBoxSize[0].blockSize * window.devicePixelRatio);
     }
+    /** The width of the canvas in CSS pixels. */
+    const cssWidth = entry.contentBoxSize[0].inlineSize;
+    this.pixelRatio = cssWidth > 0 ? width / cssWidth : window.devicePixelRatio;
     if (width === this.canvas.width && height === this.canvas.height) {
       return;
     }
-    // Setting the size clears the drawing buffer, so the chart must draw again.
-    this.canvas.width = width;
-    this.canvas.height = height;
+    // Setting the size clears the drawing buffer, so the chart must draw again. Every canvas gets
+    // the same size, so one device pixel is at the same place on all of them.
+    for (const layer of this.layers()) {
+      layer.width = width;
+      layer.height = height;
+    }
     this.draw();
+  }
+
+  /** The three canvases, from behind to in front. */
+  private layers(): HTMLCanvasElement[] {
+    return [this.axesCanvas, this.canvas, this.overlay];
+  }
+
+  /**
+   * The plot area: the canvas without the margin for the axis labels, in device pixels. The traces
+   * are drawn inside it.
+   */
+  private plotRect(): PixelRect {
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
+    const left = Math.round(PLOT_MARGIN.left * ratio);
+    /** The top edge, rounded the same way. */
+    const top = Math.round(PLOT_MARGIN.top * ratio);
+    return {
+      left,
+      top,
+      width: Math.max(0, this.canvas.width - left - Math.round(PLOT_MARGIN.right * ratio)),
+      height: Math.max(0, this.canvas.height - top - Math.round(PLOT_MARGIN.bottom * ratio)),
+    };
+  }
+
+  /**
+   * Draws the axes canvas, behind the traces: for now, the plot background and the border. The
+   * grid and the axes come next. Outside the plot area the canvas stays transparent, so the page
+   * shows through.
+   *
+   * @param plot The plot area in device pixels.
+   */
+  private drawAxes(plot: PixelRect): void {
+    /** The 2D context of the axes canvas. */
+    const context = this.axesContext;
+    context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
+    context.fillStyle = `rgba(${this.background.map((c, i) => (i < 3 ? c * 255 : c)).join(', ')})`;
+    context.fillRect(plot.left, plot.top, plot.width, plot.height);
+    context.strokeStyle = BORDER_COLOR;
+    context.lineWidth = 1;
+    // A line of 1 device pixel is sharp only when it runs through the middle of a pixel. The
+    // border lies one pixel outside the plot area, so it never covers a trace.
+    context.strokeRect(plot.left - 0.5, plot.top - 0.5, plot.width + 1, plot.height + 1);
+  }
+
+  /**
+   * Draws the overlay, in front of the traces. It holds nothing yet: the hover line and the
+   * cursors come in a later step. It is cleared, so it never shows an old mark.
+   */
+  private drawOverlay(): void {
+    this.overlayContext.clearRect(0, 0, this.overlay.width, this.overlay.height);
   }
 
   /**
@@ -466,10 +595,19 @@ export class Glscope {
     if (gl === null) {
       return;
     }
-    // The viewport maps clip space onto the pixels of the drawing buffer: here, all of them.
-    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
-    gl.clearColor(...this.background);
+    /** The plot area in device pixels, measured from the top left corner. */
+    const plot = this.plotRect();
+    this.drawAxes(plot);
+    this.drawOverlay();
+    // The traces canvas clears to transparent, so the axes canvas behind shows through wherever
+    // no trace is.
+    gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    // The viewport maps clip space onto a rectangle of the drawing buffer: here, the plot area. A
+    // line outside clip space is cut at the edge of the viewport, so a trace never draws into the
+    // margin. WebGL counts y from the bottom edge, while the 2D canvas counts it from the top, so
+    // the bottom of the plot area is the canvas height minus its top and its height.
+    gl.viewport(plot.left, this.canvas.height - plot.top - plot.height, plot.width, plot.height);
 
     /** The number of rows to draw. */
     const rows = this.live ? this.ring.length : this.fixedX.length;
@@ -509,8 +647,8 @@ export class Glscope {
   }
 
   /**
-   * Stops watching the size of the canvas, cancels a pending frame, frees the GPU resources and
-   * releases the WebGL2 context. A page allows only a few live contexts, so a page that opens and closes charts runs
+   * Stops watching the size of the canvas, removes the canvases from the container, cancels a
+   * pending frame, frees the GPU resources and releases the WebGL2 context. A page allows only a few live contexts, so a page that opens and closes charts runs
    * out of them unless each chart gives its context back.
    */
   destroy(): void {
@@ -520,6 +658,7 @@ export class Glscope {
       return;
     }
     this.resizeObserver.disconnect();
+    this.root.remove();
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
       this.frame = null;

@@ -31,6 +31,7 @@ for f in \
   "$ROOT/package.json" \
   "$ROOT/web/apps/console/package.json" \
   "$ROOT/web/apps/example/package.json" \
+  "$ROOT/web/apps/glscope-demo/package.json" \
   "$ROOT/web/packages/glscope/package.json" \
   "$ROOT/web/packages/motion-master-client/package.json" \
   "$ROOT/web/packages/ui/package.json"; do
@@ -69,6 +70,7 @@ for f in \
   "$ROOT/package.json" \
   "$ROOT/web/apps/console/package.json" \
   "$ROOT/web/apps/example/package.json" \
+  "$ROOT/web/apps/glscope-demo/package.json" \
   "$ROOT/web/packages/glscope/package.json" \
   "$ROOT/web/packages/motion-master-client/package.json" \
   "$ROOT/web/packages/ui/package.json" \

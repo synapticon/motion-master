@@ -10,59 +10,30 @@ import {
   type TickFormat,
 } from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
+import {
+  checkSettings,
+  DEFAULT_SETTINGS,
+  Generator,
+  USED_SETTINGS,
+  WAVEFORMS,
+  type GeneratorSettings,
+  type Waveform,
+} from './generator.ts';
 
 // ocean of the Synapticon theme.
 const TRACE_COLOR = '#00849b';
 
-// The live generator makes one row per ms, 1 kHz, and x is the time in ms since Run.
-// It runs on a timer, the way WebSocket messages arrive, and not in a frame of the browser.
+// The live generator runs on a timer, the way WebSocket messages arrive, and not in a frame of
+// the browser. Each tick sends every row that is due by then.
 const TICK_MS = 10;
-// One period of the sine, in rows.
-const PERIOD = 250;
-
-/** Returns the sine value at a row. */
-function sine(row: number): number {
-  return Math.sin((2 * Math.PI * row) / PERIOD);
-}
-
-// Fixed data: 5 minutes at 1 kHz, a sine of 1 s period with a little noise, and one spike of a
-// single row. With the reduction on, the spike must still show, because it is the largest value
-// of its pixel column.
-const FIXED_ROWS = 300_000;
-const FIXED_PERIOD = 1000;
-const FIXED_NOISE = 0.05;
-const SPIKE_ROW = 137_000;
-const SPIKE_VALUE = 3;
-
-/**
- * Returns a generator of numbers from 0 to 1 that gives the same numbers on every load, so two
- * screenshots of the fixed data can be compared pixel by pixel.
- */
-function repeatableRandom(seed: number): () => number {
-  let state = seed;
-  return () => {
-    // A linear congruential generator with the constants of Numerical Recipes.
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
-const fixedX = new Float64Array(FIXED_ROWS);
-const fixedY = new Float64Array(FIXED_ROWS);
-{
-  const random = repeatableRandom(1);
-  for (let i = 0; i < FIXED_ROWS; i++) {
-    fixedX[i] = i;
-    fixedY[i] = Math.sin((2 * Math.PI * i) / FIXED_PERIOD) + FIXED_NOISE * (2 * random() - 1);
-  }
-  fixedY[SPIKE_ROW] = SPIKE_VALUE;
-}
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 // Every control on a row has this height, so a button and an input line up.
 const CONTROL = 'h-[38px] inline-flex items-center justify-center';
 const INPUT = 'h-[38px] w-[128px] border border-grey-700 bg-transparent px-3 text-sm';
+// The hex field beside a colour picker: narrower, in a fixed-width font.
+const HEX_INPUT = 'h-[38px] w-[104px] border border-grey-700 bg-transparent px-2 font-mono text-sm';
 
 /** A number input with a label above it. */
 function NumberField({
@@ -96,7 +67,9 @@ function NumberField({
   );
 }
 
-/** How often the info line reads the chart, in ms. Often enough to follow, rare enough for React. */
+/**
+ * How often the info line reads the chart, in ms. Often enough to follow, rare enough for React.
+ */
 const INFO_MS = 250;
 
 /** Writes a number with a separator between thousands, such as 47,213. */
@@ -195,7 +168,7 @@ function ColorField({
         />
         <input
           type="text"
-          className="h-[38px] w-[104px] border border-grey-700 bg-transparent px-2 font-mono text-sm"
+          className={HEX_INPUT}
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -301,6 +274,93 @@ function ValueField({
   );
 }
 
+/** The number fields of the generator panel, with the label the panel shows for each. */
+const GENERATOR_FIELDS = [
+  ['min', 'Min'],
+  ['max', 'Max'],
+  ['periodMs', 'Period (ms)'],
+  ['phaseDeg', 'Phase (°)'],
+  ['noise', 'Noise (share of range)'],
+  ['spikeEverySeconds', 'Spike interval (s)'],
+  ['sampleRateHz', 'Sample rate (Hz)'],
+  ['fixedSeconds', 'Fixed duration (s)'],
+] as const;
+
+/** The number fields of the generator settings. */
+type GeneratorNumberField = (typeof GENERATOR_FIELDS)[number][0];
+
+/** The generator settings as typed: the waveform, and every number field as text. */
+type GeneratorTexts = { waveform: Waveform } & Record<GeneratorNumberField, string>;
+
+/** Writes generator settings as text, for the fields of the panel. */
+function toTexts(settings: GeneratorSettings): GeneratorTexts {
+  const texts = { waveform: settings.waveform } as GeneratorTexts;
+  for (const [field] of GENERATOR_FIELDS) {
+    texts[field] = String(settings[field]);
+  }
+  return texts;
+}
+
+/** Reads generator settings from the text of the panel. An empty field reads as not a number. */
+function fromTexts(texts: GeneratorTexts): GeneratorSettings {
+  const settings = { ...DEFAULT_SETTINGS, waveform: texts.waveform };
+  for (const [field] of GENERATOR_FIELDS) {
+    settings[field] = texts[field].trim() === '' ? NaN : Number(texts[field]);
+  }
+  return settings;
+}
+
+/**
+ * The generator panel: the waveform, the numbers that shape it, and a button that fits the y range
+ * of the chart to the range of the data.
+ */
+function GeneratorPanel({
+  texts,
+  error,
+  onChange,
+  onFitY,
+}: {
+  texts: GeneratorTexts;
+  error: string | null;
+  onChange: (texts: GeneratorTexts) => void;
+  onFitY: () => void;
+}) {
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="font-display text-sm uppercase">Data</h3>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Waveform
+          <select
+            className={INPUT}
+            value={texts.waveform}
+            onChange={(event) => onChange({ ...texts, waveform: event.target.value as Waveform })}
+          >
+            {WAVEFORMS.map((waveform) => (
+              <option key={waveform}>{waveform}</option>
+            ))}
+          </select>
+        </label>
+        {GENERATOR_FIELDS.filter(([field]) => USED_SETTINGS[texts.waveform].includes(field)).map(
+          ([field, label]) => (
+            <ValueField
+              key={field}
+              label={label}
+              value={texts[field]}
+              onChange={(value) => onChange({ ...texts, [field]: value })}
+            />
+          ),
+        )}
+        <Button className={CONTROL} onClick={onFitY}>
+          Fit y range to data
+        </Button>
+      </div>
+      {/* A bad value keeps the settings as they were. The message says why. */}
+      {error !== null && <p className="text-sm text-status-bad">{error}</p>}
+    </section>
+  );
+}
+
 /** Returns the text as a whole number larger than 0, or `undefined` when it is not one. */
 function positiveInteger(text: string): number | undefined {
   const value = Number(text);
@@ -367,9 +427,14 @@ export default function App() {
   const [dark, setDark] = useState(darkQuery.matches);
   const [running, setRunning] = useState(false);
   const scopeRef = useRef<Glscope | null>(null);
-  // The number of rows sent to the chart since live data started. It is also the x of the next
-  // row, in ms.
+  // The number of rows sent to the chart since live data started.
   const sentRef = useRef(0);
+  // The live generator. It remembers the time of its next row, so Stop and Run go on without a gap.
+  const generatorRef = useRef(new Generator());
+  // The generator settings as typed, and the last good settings, which the live timer reads.
+  const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
+  const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
+  const [generatorError, setGeneratorError] = useState<string | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
@@ -407,24 +472,21 @@ export default function App() {
     if (!running) {
       return;
     }
-    // The time at which row 0 was due. A resume after Stop moves it, so x goes on without a jump.
-    const start = performance.now() - sentRef.current;
+    // The page time at which the generator's time 0 lies. A resume after Stop moves it, so x goes
+    // on without a jump.
+    const start = performance.now() - generatorRef.current.timeMs;
     const timer = setInterval(() => {
       // Every row that is due by now. A slow timer, such as in a background tab, sends more rows
       // at once, and none is lost.
-      const due = Math.floor(performance.now() - start);
-      const from = sentRef.current;
-      if (due <= from) {
+      const { x, y } = generatorRef.current.generate(
+        settingsRef.current,
+        performance.now() - start,
+      );
+      if (x.length === 0) {
         return;
       }
-      const x = new Float64Array(due - from);
-      const y = new Float64Array(due - from);
-      for (let i = 0; i < x.length; i++) {
-        x[i] = from + i;
-        y[i] = sine(from + i);
-      }
       scopeRef.current?.append(x, y);
-      sentRef.current = due;
+      sentRef.current += x.length;
     }, TICK_MS);
     return () => clearInterval(timer);
   }, [running]);
@@ -474,7 +536,26 @@ export default function App() {
     }
     setCapacity(value);
     setRunning(false);
+    restartLive();
+  }
+
+  /** Starts live data again from time 0, for a chart that starts empty. */
+  function restartLive() {
+    generatorRef.current = new Generator();
     sentRef.current = 0;
+  }
+
+  /**
+   * Takes the typed generator settings when they are good. Live data uses them from the next row.
+   */
+  function changeGenerator(texts: GeneratorTexts) {
+    setGeneratorTexts(texts);
+    const settings = fromTexts(texts);
+    const error = checkSettings(settings);
+    setGeneratorError(error);
+    if (error === null) {
+      settingsRef.current = settings;
+    }
   }
 
   /** Gives the typed y range to the chart. A bad range shows the chart's message. */
@@ -495,6 +576,20 @@ export default function App() {
     }
   }
 
+  /**
+   * Sets y min and y max to the range of the data, widened by the noise and by 5 % on each side,
+   * so the line stays off the edge. Spikes are left out: they would squeeze the signal flat.
+   */
+  function fitYRange() {
+    const settings = settingsRef.current;
+    const range = settings.max - settings.min;
+    const noise = USED_SETTINGS[settings.waveform].includes('noise') ? settings.noise : 0;
+    const margin = (noise / 2 + 0.05) * range;
+    // toPrecision drops the float noise of the sum, such as 1.1500000000000001.
+    const round = (value: number) => String(Number(value.toPrecision(6)));
+    changeYRange(round(settings.min - margin), round(settings.max + margin));
+  }
+
   function changeYFormat(name: string) {
     setYFormatName(name);
     yFormatRef.current = Y_FORMATS[name];
@@ -509,8 +604,10 @@ export default function App() {
 
   function showFixed() {
     setRunning(false);
-    sentRef.current = 0;
-    scopeRef.current?.setData(fixedX, fixedY);
+    restartLive();
+    const settings = settingsRef.current;
+    const { x, y } = new Generator().generate(settings, settings.fixedSeconds * 1000);
+    scopeRef.current?.setData(x, y);
   }
 
   return (
@@ -578,6 +675,12 @@ export default function App() {
           yRangeRef={yRangeRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
+        />
+        <GeneratorPanel
+          texts={generatorTexts}
+          error={generatorError}
+          onChange={changeGenerator}
+          onFitY={fitYRange}
         />
         <ThemePanel
           name={themeName}

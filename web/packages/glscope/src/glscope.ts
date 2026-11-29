@@ -188,8 +188,10 @@ function formatTime(ms: number, step: number): string {
   return step >= 1000 ? `${number(ms / 1000)} s` : `${number(ms)} ms`;
 }
 
-/** The number of bytes of one point on the GPU: x and y, each a 32-bit float of 4 bytes. */
-const BYTES_PER_POINT = 8;
+/** The number of bytes of one value on the GPU: a 32-bit float. */
+const BYTES_PER_VALUE = 4;
+/** The number of bytes of one reduced point on the GPU: x and y, each a 32-bit float. */
+const BYTES_PER_POINT = 2 * BYTES_PER_VALUE;
 
 /**
  * The source of the vertex shader, in GLSL ES 3.00, the shader language of WebGL2.
@@ -198,18 +200,20 @@ const BYTES_PER_POINT = 8;
  * into clip space, where the visible area spans -1 to 1 on both axes. A point outside that span is
  * outside the viewport, and the GPU cuts the line at its edge.
  *
- * - `a_point` is an attribute: a value that changes per point. It reads x and y from the buffer.
+ * - `a_x` and `a_y` are attributes: values that change per point. Each reads one float per point
+ *   from its own buffer, so every trace can share one x buffer.
  * - `u_min` and `u_max` are uniforms: values that are the same for every point of one draw call.
  *   They hold the corner of the visible area at the bottom left and at the top right.
  * - `gl_Position` is the output: the position of the point in clip space. Its third value is the
  *   depth, which a 2D chart does not use, and its fourth must be 1 for a plain 2D point.
  */
 const VERTEX_SHADER_SOURCE = `#version 300 es
-in vec2 a_point;
+in float a_x;
+in float a_y;
 uniform vec2 u_min;
 uniform vec2 u_max;
 void main() {
-  gl_Position = vec4((a_point - u_min) / (u_max - u_min) * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position = vec4((vec2(a_x, a_y) - u_min) / (u_max - u_min) * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
 
@@ -326,14 +330,16 @@ export class Glscope {
   /** The linked shader program that draws the trace. */
   private readonly program: WebGLProgram;
   /**
-   * The GPU buffer that holds the points of the trace, as 32-bit float pairs (x, y). For fixed data
-   * it holds one point per row. For live data it mirrors the ring slot by slot, with one extra
-   * slot at the end that holds a copy of slot 0. See `draw` for why.
+   * The GPU buffer that holds x of every row, as 32-bit floats. Every trace reads its x from it.
+   * For fixed data it holds one value per row. For live data it mirrors the ring slot by slot,
+   * with one extra slot at the end that holds a copy of slot 0. See `draw` for why.
    */
-  private readonly buffer: WebGLBuffer;
+  private readonly xBuffer: WebGLBuffer;
+  /** The GPU buffer that holds the values of the trace, laid out the same way as `xBuffer`. */
+  private readonly yBuffer: WebGLBuffer;
   /**
-   * The vertex array: the recorded setup of how the attribute `a_point` reads `buffer`. Binding it
-   * restores that setup in one call.
+   * The vertex array: the recorded setup of where the attributes read their values. `a_x` reads
+   * `xBuffer` and `a_y` reads `yBuffer`. Binding it restores that setup in one call.
    */
   private readonly vertexArray: WebGLVertexArrayObject;
   /**
@@ -341,7 +347,11 @@ export class Glscope {
    * written again in every draw that reduces, so it is small: at most 2 points per pixel column.
    */
   private readonly reducedBuffer: WebGLBuffer;
-  /** The vertex array that reads `reducedBuffer`, set up the same way as `vertexArray`. */
+  /**
+   * The vertex array that reads `reducedBuffer`. The reduced points hold x and y together, because
+   * every trace reduces to different x values. So both attributes read the same buffer, 8 bytes
+   * per point: `a_x` from byte 0 and `a_y` from byte 4 of each point.
+   */
   private readonly reducedVertexArray: WebGLVertexArrayObject;
   /** The number of points `reducedBuffer` has room for. It grows when the plot grows. */
   private reducedRoom = 0;
@@ -464,26 +474,35 @@ export class Glscope {
     this.uMax = gl.getUniformLocation(this.program, 'u_max');
     this.uColor = gl.getUniformLocation(this.program, 'u_color');
 
-    // The vertex array records how the attribute a_point reads the buffer: two floats per point,
-    // one after the other. Everything between the two bindVertexArray calls goes into the record.
-    /** The number that the linker gave the attribute `a_point`. */
-    const aPoint = gl.getAttribLocation(this.program, 'a_point');
-    /** Creates a vertex array that reads one buffer of points. */
-    const pointsVertexArray = (buffer: WebGLBuffer) => {
-      /** The new vertex array. */
-      const vertexArray = gl.createVertexArray();
-      gl.bindVertexArray(vertexArray);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.enableVertexAttribArray(aPoint);
-      // 2 floats per point, not normalised, packed with no gap (stride 0), starting at byte 0.
-      gl.vertexAttribPointer(aPoint, 2, gl.FLOAT, false, 0, 0);
-      gl.bindVertexArray(null);
-      return vertexArray;
-    };
-    this.buffer = gl.createBuffer();
-    this.vertexArray = pointsVertexArray(this.buffer);
+    // A vertex array records where each attribute reads its values. Everything between the two
+    // bindVertexArray calls goes into the record. vertexAttribPointer takes the buffer that is
+    // bound at that moment, so each attribute can read from a different buffer.
+    /** The number that the linker gave the attribute `a_x`. */
+    const aX = gl.getAttribLocation(this.program, 'a_x');
+    /** The number that the linker gave the attribute `a_y`. */
+    const aY = gl.getAttribLocation(this.program, 'a_y');
+    this.xBuffer = gl.createBuffer();
+    this.yBuffer = gl.createBuffer();
+    this.vertexArray = gl.createVertexArray();
+    gl.bindVertexArray(this.vertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.xBuffer);
+    gl.enableVertexAttribArray(aX);
+    // 1 float per point, not normalised, packed with no gap (stride 0), starting at byte 0.
+    gl.vertexAttribPointer(aX, 1, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.yBuffer);
+    gl.enableVertexAttribArray(aY);
+    gl.vertexAttribPointer(aY, 1, gl.FLOAT, false, 0, 0);
     this.reducedBuffer = gl.createBuffer();
-    this.reducedVertexArray = pointsVertexArray(this.reducedBuffer);
+    this.reducedVertexArray = gl.createVertexArray();
+    gl.bindVertexArray(this.reducedVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+    gl.enableVertexAttribArray(aX);
+    gl.enableVertexAttribArray(aY);
+    // Both read 1 float of each 8-byte point: x at byte 0, y at byte 4. The stride is the distance
+    // from one point to the next.
+    gl.vertexAttribPointer(aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
+    gl.vertexAttribPointer(aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
+    gl.bindVertexArray(null);
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -689,28 +708,60 @@ export class Glscope {
   }
 
   /**
-   * Turns rows into points relative to the origin, as x, y, x, y, … in 32-bit floats: the form the
-   * GPU buffer holds.
+   * Turns part of a column into values relative to an origin, as 32-bit floats: the form a GPU
+   * buffer holds. The subtraction happens in full precision, before the conversion.
    *
-   * @param x The x column of the rows.
-   * @param y The trace column of the rows.
+   * @param column The column.
    * @param from The index of the first row to convert.
    * @param to The index after the last row to convert.
-   * @returns Two floats per row.
+   * @param origin The value to subtract.
+   * @returns One float per row.
    */
-  private toPoints(
-    x: ArrayLike<number>,
-    y: ArrayLike<number>,
+  private static toFloats(
+    column: ArrayLike<number>,
     from: number,
     to: number,
+    origin: number,
   ): Float32Array {
-    /** The points, two floats per row. */
-    const points = new Float32Array((to - from) * 2);
+    /** The values, one float per row. */
+    const values = new Float32Array(to - from);
     for (let i = from; i < to; i++) {
-      points[(i - from) * 2] = x[i] - this.origin[0];
-      points[(i - from) * 2 + 1] = y[i] - this.origin[1];
+      values[i - from] = column[i] - origin;
     }
-    return points;
+    return values;
+  }
+
+  /**
+   * Writes new rows of one column into its GPU ring buffer, at the slots the ring gave them.
+   *
+   * @param gl The context.
+   * @param buffer The GPU buffer of the column.
+   * @param values The new rows, as floats relative to the origin.
+   * @param slot The slot of the first new row.
+   */
+  private writeRingSlots(
+    gl: WebGL2RenderingContext,
+    buffer: WebGLBuffer,
+    values: Float32Array,
+    slot: number,
+  ): void {
+    /** The number of slots of the ring. */
+    const capacity = this.ring.capacity;
+    /** The number of new rows that fit before the end of the buffer. */
+    const beforeEnd = Math.min(values.length, capacity - slot);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    // bufferSubData writes into part of the buffer and leaves the rest as it is.
+    gl.bufferSubData(gl.ARRAY_BUFFER, slot * BYTES_PER_VALUE, values, 0, beforeEnd);
+    if (beforeEnd < values.length) {
+      // The rest wraps around to slot 0.
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, values, beforeEnd, values.length - beforeEnd);
+    }
+    // The extra slot at the end holds a copy of slot 0, so it is written whenever slot 0 is.
+    if (slot === 0 || beforeEnd < values.length) {
+      /** The index into `values` of the row that went to slot 0. */
+      const atSlot0 = slot === 0 ? 0 : beforeEnd;
+      gl.bufferSubData(gl.ARRAY_BUFFER, capacity * BYTES_PER_VALUE, values, atSlot0, 1);
+    }
   }
 
   /**
@@ -736,10 +787,20 @@ export class Glscope {
       return;
     }
     this.origin = [x.length > 0 ? x[0] : 0, (this.yRange[0] + this.yRange[1]) / 2];
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW tells
     // the driver that the data is written once and drawn many times.
-    gl.bufferData(gl.ARRAY_BUFFER, this.toPoints(x, y, 0, x.length), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.xBuffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      Glscope.toFloats(x, 0, x.length, this.origin[0]),
+      gl.STATIC_DRAW,
+    );
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.yBuffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      Glscope.toFloats(y, 0, y.length, this.origin[1]),
+      gl.STATIC_DRAW,
+    );
     this.requestDraw();
   }
 
@@ -759,7 +820,6 @@ export class Glscope {
     const gl = this.gl;
     /** The number of rows the ring holds. */
     const capacity = this.ring.capacity;
-    gl?.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     if (!this.live) {
       this.live = true;
       this.fixedX = new Float64Array(0);
@@ -767,7 +827,10 @@ export class Glscope {
       // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
       // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
       // are written again and again.
-      gl?.bufferData(gl.ARRAY_BUFFER, (capacity + 1) * BYTES_PER_POINT, gl.DYNAMIC_DRAW);
+      for (const buffer of [this.xBuffer, this.yBuffer]) {
+        gl?.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl?.bufferData(gl.ARRAY_BUFFER, (capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
+      }
     }
     /**
      * The index of the first new row that stays in the ring. Older new rows are replaced at once.
@@ -781,24 +844,19 @@ export class Glscope {
     if (gl === null || slot === undefined) {
       return;
     }
-    /** The kept rows as points, in the order they arrived. */
-    const points = this.toPoints(x, y, first, x.length);
-    /** The number of kept rows. */
-    const rows = x.length - first;
-    /** The number of kept rows that fit before the end of the buffer. */
-    const beforeEnd = Math.min(rows, capacity - slot);
-    // bufferSubData writes into part of the buffer and leaves the rest as it is.
-    gl.bufferSubData(gl.ARRAY_BUFFER, slot * BYTES_PER_POINT, points, 0, beforeEnd * 2);
-    if (beforeEnd < rows) {
-      // The rest wraps around to slot 0.
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, beforeEnd * 2, (rows - beforeEnd) * 2);
-    }
-    // The extra slot at the end holds a copy of slot 0, so it is written whenever slot 0 is.
-    if (slot === 0 || beforeEnd < rows) {
-      /** The index into `points` of the point that went to slot 0. */
-      const atSlot0 = slot === 0 ? 0 : beforeEnd;
-      gl.bufferSubData(gl.ARRAY_BUFFER, capacity * BYTES_PER_POINT, points, atSlot0 * 2, 2);
-    }
+    // Only the kept rows are uploaded, into the slots the ring gave them.
+    this.writeRingSlots(
+      gl,
+      this.xBuffer,
+      Glscope.toFloats(x, first, x.length, this.origin[0]),
+      slot,
+    );
+    this.writeRingSlots(
+      gl,
+      this.yBuffer,
+      Glscope.toFloats(y, first, y.length, this.origin[1]),
+      slot,
+    );
     this.requestDraw();
   }
 
@@ -1020,7 +1078,8 @@ export class Glscope {
       this.frame = null;
     }
     gl.deleteVertexArray(this.vertexArray);
-    gl.deleteBuffer(this.buffer);
+    gl.deleteBuffer(this.xBuffer);
+    gl.deleteBuffer(this.yBuffer);
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);

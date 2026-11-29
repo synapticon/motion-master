@@ -11,6 +11,39 @@ export interface GlscopeOptions {
   yRange?: [number, number];
   /** The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set. */
   capacity?: number;
+  /**
+   * The visible span of x for live data, in the unit of x, such as 5000 for 5 s when x is in ms.
+   * The span ends at the newest row. 5000 when not set.
+   */
+  window?: number;
+}
+
+/** What the chart holds, as `Glscope.dataInfo` reports it. */
+export interface GlscopeDataInfo {
+  /** Whether the chart shows live data from `append`, or fixed data from `setData`. */
+  live: boolean;
+  /** The number of rows the chart holds. */
+  rows: number;
+  /** The largest number of live rows the chart holds. Fixed data is not limited by it. */
+  capacity: number;
+  /** The x of the oldest row, or `undefined` when the chart holds no rows. */
+  firstX: number | undefined;
+  /** The x of the newest row, or `undefined` when the chart holds no rows. */
+  lastX: number | undefined;
+}
+
+/**
+ * Checks the visible span of x for live data.
+ *
+ * @param window The span, in the unit of x.
+ * @returns The same span.
+ * @throws When the span is not a finite number larger than 0.
+ */
+function checkWindow(window: number): number {
+  if (!(window > 0) || !Number.isFinite(window)) {
+    throw new Error(`glscope needs a window larger than 0, not ${window}`);
+  }
+  return window;
 }
 
 /** The number of bytes of one point on the GPU: x and y, each a 32-bit float of 4 bytes. */
@@ -160,6 +193,13 @@ export class Glscope {
 
   /** Whether the chart shows live data from the ring, or fixed data from `setData`. */
   private live = false;
+  /** The visible span of x for live data, in the unit of x. */
+  private window: number;
+  /**
+   * The id of the frame the chart asked the browser for, or `null` when it asked for none. The id
+   * is what `cancelAnimationFrame` takes.
+   */
+  private frame: number | null = null;
   /** The live data: column 0 is x, column 1 is the trace. */
   private readonly ring: ColumnRing;
   /** The x column of the fixed data on the CPU, in full precision. */
@@ -197,6 +237,7 @@ export class Glscope {
     this.color = parseHexColor(options.color ?? '#000000');
     this.yRange = options.yRange ?? [-1, 1];
     this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
+    this.window = checkWindow(options.window ?? 5000);
 
     /** The WebGL2 context, or `null` when the browser or the canvas has none. */
     const gl = canvas.getContext('webgl2');
@@ -291,8 +332,8 @@ export class Glscope {
 
   /**
    * Sets fixed data: an x column and one trace column of the same length. The x column must be
-   * sorted. The chart keeps the x column, uploads the points to the GPU, and draws. Fixed data
-   * replaces any live data, and the ring is emptied.
+   * sorted. The chart keeps the x column, uploads the points to the GPU, and draws them in the next
+   * frame. Fixed data replaces any live data, and the ring is emptied.
    *
    * @param x The x value of each row.
    * @param y The value of the trace in each row.
@@ -315,11 +356,11 @@ export class Glscope {
     // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW tells
     // the driver that the data is written once and drawn many times.
     gl.bufferData(gl.ARRAY_BUFFER, this.toPoints(x, y, 0, x.length), gl.STATIC_DRAW);
-    this.draw();
+    this.requestDraw();
   }
 
   /**
-   * Adds live rows and draws. The first append after fixed data empties the chart and starts the
+   * Adds live rows, and draws them in the next frame. The first append after fixed data empties the chart and starts the
    * ring. When the ring is full, each new row replaces the oldest row.
    *
    * @param x The x value of each new row. x must not decrease from one row to the next.
@@ -371,10 +412,54 @@ export class Glscope {
       const atSlot0 = slot === 0 ? 0 : beforeEnd;
       gl.bufferSubData(gl.ARRAY_BUFFER, capacity * BYTES_PER_POINT, points, atSlot0 * 2, 2);
     }
-    this.draw();
+    this.requestDraw();
   }
 
-  /** Draws the chart: clears the canvas, then draws the trace. After `destroy`, it draws nothing. */
+  /** What the chart holds now. Reading it is cheap, and it does not draw. */
+  get dataInfo(): GlscopeDataInfo {
+    /** The number of rows the chart holds. */
+    const rows = this.live ? this.ring.length : this.fixedX.length;
+    return {
+      live: this.live,
+      rows,
+      capacity: this.ring.capacity,
+      firstX: rows === 0 ? undefined : this.live ? this.ring.value(0, 0) : this.fixedX[0],
+      lastX:
+        rows === 0 ? undefined : this.live ? this.ring.value(0, rows - 1) : this.fixedX[rows - 1],
+    };
+  }
+
+  /**
+   * Changes the visible span of x for live data, and draws in the next frame. The data stays.
+   *
+   * @param window The span, in the unit of x, such as 5000 for 5 s when x is in ms.
+   * @throws When the span is not a finite number larger than 0. The window then stays as it was.
+   */
+  setWindow(window: number): void {
+    this.window = checkWindow(window);
+    this.requestDraw();
+  }
+
+  /**
+   * Asks the browser to call `draw` once, just before it paints the next frame. A request while
+   * one is pending does nothing, so any number of changes in one frame cost one draw. A frame
+   * comes at the rate of the screen, often 60 per second. The browser sends no frames to a tab in
+   * the background.
+   */
+  private requestDraw(): void {
+    if (this.frame !== null || this.gl === null) {
+      return;
+    }
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.draw();
+    });
+  }
+
+  /**
+   * Draws the chart at once: clears the canvas, then draws the trace. The chart calls it by itself
+   * after a change, so a page needs it rarely. After `destroy`, it draws nothing.
+   */
   draw(): void {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
@@ -391,10 +476,14 @@ export class Glscope {
     if (rows < 2) {
       return;
     }
-    /** The x of the oldest row. */
-    const firstX = this.live ? this.ring.value(0, 0)! : this.fixedX[0];
-    /** The x of the newest row. */
+    /** The x of the newest row: the right edge of the view. */
     const lastX = this.live ? this.ring.value(0, rows - 1)! : this.fixedX[rows - 1];
+    /**
+     * The left edge of the view. Live data shows the window that ends at the newest row. Fixed
+     * data shows every row. Points outside the view fall outside clip space, and the GPU cuts
+     * them away.
+     */
+    const firstX = this.live ? lastX - this.window : this.fixedX[0];
     /** The origin of the uploaded points, in x and in y. */
     const [x0, y0] = this.origin;
     gl.useProgram(this.program);
@@ -420,8 +509,8 @@ export class Glscope {
   }
 
   /**
-   * Stops watching the size of the canvas, frees the GPU resources and releases the WebGL2
-   * context. A page allows only a few live contexts, so a page that opens and closes charts runs
+   * Stops watching the size of the canvas, cancels a pending frame, frees the GPU resources and
+   * releases the WebGL2 context. A page allows only a few live contexts, so a page that opens and closes charts runs
    * out of them unless each chart gives its context back.
    */
   destroy(): void {
@@ -431,6 +520,10 @@ export class Glscope {
       return;
     }
     this.resizeObserver.disconnect();
+    if (this.frame !== null) {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
     gl.deleteVertexArray(this.vertexArray);
     gl.deleteBuffer(this.buffer);
     gl.deleteProgram(this.program);

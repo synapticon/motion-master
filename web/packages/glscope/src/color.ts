@@ -37,3 +37,13 @@ export function parseHexColor(hex: string): Rgba {
     channels.length === 4 ? channels[3] / 255 : 1,
   ];
 }
+
+/**
+ * Turns four numbers from 0 to 1 back into a CSS colour, the form the Canvas 2D API takes.
+ *
+ * @param color Red, green, blue and alpha, each from 0 to 1.
+ * @returns The colour as `rgba(r, g, b, a)`, with red, green and blue from 0 to 255.
+ */
+export function toCssColor(color: Rgba): string {
+  return `rgba(${Math.round(color[0] * 255)}, ${Math.round(color[1] * 255)}, ${Math.round(color[2] * 255)}, ${color[3]})`;
+}

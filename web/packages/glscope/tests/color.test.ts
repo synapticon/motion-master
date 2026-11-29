@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseHexColor } from '../src/color.ts';
+import { parseHexColor, toCssColor } from '../src/color.ts';
 
 describe('parseHexColor', () => {
   it('reads #rrggbb as an opaque colour', () => {
@@ -28,4 +28,15 @@ describe('parseHexColor', () => {
       expect(() => parseHexColor(text)).toThrow(/#rgb, #rgba, #rrggbb or #rrggbbaa/);
     },
   );
+});
+
+describe('toCssColor', () => {
+  it('writes red, green and blue from 0 to 255, and alpha from 0 to 1', () => {
+    expect(toCssColor([0, 0x84 / 255, 0x9b / 255, 1])).toBe('rgba(0, 132, 155, 1)');
+    expect(toCssColor([1, 0, 0, 0.5])).toBe('rgba(255, 0, 0, 0.5)');
+  });
+
+  it('gives back the colour that parseHexColor read', () => {
+    expect(toCssColor(parseHexColor('#e0004d'))).toBe('rgba(224, 0, 77, 1)');
+  });
 });

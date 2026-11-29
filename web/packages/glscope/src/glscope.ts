@@ -1,5 +1,6 @@
-import { parseHexColor, type Rgba } from './color.ts';
+import { parseHexColor, toCssColor, type Rgba } from './color.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
+import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
 /** The settings of a chart, given once to the constructor. */
@@ -69,6 +70,79 @@ interface PixelRect {
   width: number;
   /** The height. */
   height: number;
+}
+
+/** About how much room one x label needs, in CSS pixels. It sets how many x ticks fit. */
+const X_LABEL_ROOM = 90;
+/** About how much room one y label needs, in CSS pixels. It sets how many y ticks fit. */
+const Y_LABEL_ROOM = 40;
+/** The length of a tick mark on an axis, in CSS pixels. */
+const TICK_LENGTH = 4;
+/** The distance from an axis line to its numbers, in CSS pixels. */
+const LABEL_GAP = 6;
+
+/** The visible range of the data, in data units, at full precision. */
+interface View {
+  /** The x at the left edge of the plot area. */
+  xMin: number;
+  /** The x at the right edge of the plot area. */
+  xMax: number;
+  /** The y at the bottom edge of the plot area. */
+  yMin: number;
+  /** The y at the top edge of the plot area. */
+  yMax: number;
+}
+
+/**
+ * Turns an x value into a horizontal pixel position on a 2D canvas. It is the same mapping that
+ * the vertex shader and the viewport make on the GPU. If the two differed, a grid line and the
+ * trace would drift apart.
+ *
+ * @param x The value.
+ * @param view The visible range.
+ * @param plot The plot area in device pixels.
+ * @returns The distance from the left edge of the canvas, in device pixels.
+ */
+function xToPixel(x: number, view: View, plot: PixelRect): number {
+  return plot.left + (plot.width * (x - view.xMin)) / (view.xMax - view.xMin);
+}
+
+/**
+ * Turns a y value into a vertical pixel position on a 2D canvas, the same mapping as on the GPU.
+ * A larger y lies higher, so nearer to the top, where the 2D canvas counts from.
+ *
+ * @param y The value.
+ * @param view The visible range.
+ * @param plot The plot area in device pixels.
+ * @returns The distance from the top edge of the canvas, in device pixels.
+ */
+function yToPixel(y: number, view: View, plot: PixelRect): number {
+  return plot.top + (plot.height * (view.yMax - y)) / (view.yMax - view.yMin);
+}
+
+/**
+ * Moves a pixel position to the middle of its pixel. A line of 1 device pixel is sharp only when
+ * it runs through the middle of a pixel. Through the edge between two pixels, it is drawn half in
+ * each, and both turn grey.
+ *
+ * @param position A position in device pixels.
+ * @returns The middle of the pixel nearest to it.
+ */
+function crisp(position: number): number {
+  return Math.round(position) + 0.5;
+}
+
+/**
+ * Writes an x value as a time. Below a tick step of 1 s it writes ms, from 1 s on it writes s.
+ *
+ * @param ms The time in ms.
+ * @param step The tick step in ms.
+ * @returns The label, such as `250 ms` or `1.5 s`.
+ */
+function formatTime(ms: number, step: number): string {
+  /** Writes a number in the format of the browser's language, with up to 3 decimals. */
+  const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+  return step >= 1000 ? `${number(ms / 1000)} s` : `${number(ms)} ms`;
 }
 
 /** The number of bytes of one point on the GPU: x and y, each a 32-bit float of 4 bytes. */
@@ -408,24 +482,130 @@ export class Glscope {
   }
 
   /**
-   * Draws the axes canvas, behind the traces: for now, the plot background and the border. The
-   * grid and the axes come next. Outside the plot area the canvas stays transparent, so the page
-   * shows through.
+   * Draws the axes canvas, behind the traces: the plot background, the grid, the border, the y
+   * axis on the left and the x axis at the bottom. Outside the plot area the canvas stays
+   * transparent, so the page shows through.
    *
    * @param plot The plot area in device pixels.
+   * @param view The visible range, or `null` when there is no data to give the axes a range.
    */
-  private drawAxes(plot: PixelRect): void {
+  private drawAxes(plot: PixelRect, view: View | null): void {
     /** The 2D context of the axes canvas. */
     const context = this.axesContext;
+    /** The number of device pixels per CSS pixel. Every size below is in CSS pixels times it. */
+    const ratio = this.pixelRatio;
+    /** The theme. */
+    const theme = this.theme;
     context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
-    // The Canvas 2D API reads a CSS colour, so the hex colours of the theme go in as they are.
-    context.fillStyle = this.theme.plotBackground;
-    context.fillRect(plot.left, plot.top, plot.width, plot.height);
-    context.strokeStyle = this.theme.border;
     context.lineWidth = 1;
-    // A line of 1 device pixel is sharp only when it runs through the middle of a pixel. The
-    // border lies one pixel outside the plot area, so it never covers a trace.
+    // The Canvas 2D API reads a CSS colour, so the hex colours of the theme go in as they are.
+    context.fillStyle = theme.plotBackground;
+    context.fillRect(plot.left, plot.top, plot.width, plot.height);
+
+    if (view !== null && plot.width > 0 && plot.height > 0) {
+      /** The x ticks: about one per `X_LABEL_ROOM` CSS pixels. */
+      const xTicks = ticks(view.xMin, view.xMax, plot.width / (X_LABEL_ROOM * ratio));
+      /** The y ticks: about one per `Y_LABEL_ROOM` CSS pixels. */
+      const yTicks = ticks(view.yMin, view.yMax, plot.height / (Y_LABEL_ROOM * ratio));
+
+      // The grid: a vertical line at each x tick and a horizontal line at each y tick. It lies on
+      // this canvas, behind the traces, so it never covers one.
+      context.strokeStyle = theme.grid;
+      context.beginPath();
+      for (const value of xTicks.values) {
+        /** The x of the line, in the middle of a pixel. */
+        const x = crisp(xToPixel(value, view, plot));
+        context.moveTo(x, plot.top);
+        context.lineTo(x, plot.top + plot.height);
+      }
+      for (const value of yTicks.values) {
+        /** The y of the line, in the middle of a pixel. */
+        const y = crisp(yToPixel(value, view, plot));
+        context.moveTo(plot.left, y);
+        context.lineTo(plot.left + plot.width, y);
+      }
+      context.stroke();
+
+      context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
+
+      // The y axis, left of the border. It takes the colour of its trace, so a reader can tell
+      // which axis belongs to which line. Ticks and numbers point away from the plot.
+      /** The x of the axis line: one pixel left of the border, so the two do not overlap. */
+      const axisX = crisp(plot.left - 2);
+      context.strokeStyle = context.fillStyle = toCssColor(boostColor(this.color, theme.boost));
+      context.beginPath();
+      context.moveTo(axisX, plot.top);
+      context.lineTo(axisX, plot.top + plot.height);
+      for (const value of yTicks.values) {
+        /** The y of the tick, in the middle of a pixel. */
+        const y = crisp(yToPixel(value, view, plot));
+        context.moveTo(axisX, y);
+        context.lineTo(axisX - TICK_LENGTH * ratio, y);
+      }
+      context.stroke();
+      context.textAlign = 'right';
+      context.textBaseline = 'middle';
+      for (const value of yTicks.values) {
+        context.fillText(
+          value.toLocaleString(undefined, {
+            minimumFractionDigits: yTicks.decimals,
+            maximumFractionDigits: yTicks.decimals,
+          }),
+          axisX - LABEL_GAP * ratio,
+          yToPixel(value, view, plot),
+        );
+      }
+
+      // The x axis, below the border, with a tick and a time at each x tick.
+      /** The y of the bottom edge of the plot area, where the ticks start. */
+      const bottom = plot.top + plot.height;
+      context.strokeStyle = context.fillStyle = theme.axisText;
+      context.textAlign = 'center';
+      context.textBaseline = 'top';
+      context.beginPath();
+      for (const value of xTicks.values) {
+        /** The x of the tick, in the middle of a pixel. */
+        const x = crisp(xToPixel(value, view, plot));
+        context.moveTo(x, bottom);
+        context.lineTo(x, bottom + TICK_LENGTH * ratio);
+        /** The label of the tick. */
+        const label = formatTime(value, xTicks.step);
+        /** Half the width of the label, which is centred on its tick. */
+        const half = context.measureText(label).width / 2;
+        // A label near an edge of the canvas would be cut off, so it is left out. The tick stays.
+        if (x - half >= 0 && x + half <= this.axesCanvas.width) {
+          context.fillText(label, x, bottom + (LABEL_GAP + 1) * ratio);
+        }
+      }
+      context.stroke();
+    }
+
+    // The border, last, so the grid does not cover it. It lies one pixel outside the plot area,
+    // so it never covers a trace.
+    context.strokeStyle = theme.border;
     context.strokeRect(plot.left - 0.5, plot.top - 0.5, plot.width + 1, plot.height + 1);
+  }
+
+  /**
+   * The visible range of the data. Live data shows the window that ends at the newest row. Fixed
+   * data shows every row. y shows the configured range.
+   *
+   * @returns The range, or `null` when the chart holds fewer than 2 rows, which give no x range.
+   */
+  private view(): View | null {
+    /** The number of rows the chart holds. */
+    const rows = this.live ? this.ring.length : this.fixedX.length;
+    if (rows < 2) {
+      return null;
+    }
+    /** The x of the newest row: the right edge of the view. */
+    const xMax = this.live ? this.ring.value(0, rows - 1)! : this.fixedX[rows - 1];
+    return {
+      xMin: this.live ? xMax - this.window : this.fixedX[0],
+      xMax,
+      yMin: this.yRange[0],
+      yMax: this.yRange[1],
+    };
   }
 
   /**
@@ -610,7 +790,9 @@ export class Glscope {
     }
     /** The plot area in device pixels, measured from the top left corner. */
     const plot = this.plotRect();
-    this.drawAxes(plot);
+    /** The visible range. Both layers use this one value, so the grid and the trace agree. */
+    const view = this.view();
+    this.drawAxes(plot, view);
     this.drawOverlay();
     // The traces canvas clears to transparent, so the axes canvas behind shows through wherever
     // no trace is.
@@ -622,25 +804,18 @@ export class Glscope {
     // the bottom of the plot area is the canvas height minus its top and its height.
     gl.viewport(plot.left, this.canvas.height - plot.top - plot.height, plot.width, plot.height);
 
-    /** The number of rows to draw. */
-    const rows = this.live ? this.ring.length : this.fixedX.length;
-    if (rows < 2) {
+    if (view === null) {
       return;
     }
-    /** The x of the newest row: the right edge of the view. */
-    const lastX = this.live ? this.ring.value(0, rows - 1)! : this.fixedX[rows - 1];
-    /**
-     * The left edge of the view. Live data shows the window that ends at the newest row. Fixed
-     * data shows every row. Points outside the view fall outside clip space, and the GPU cuts
-     * them away.
-     */
-    const firstX = this.live ? lastX - this.window : this.fixedX[0];
+    /** The number of rows to draw. */
+    const rows = this.live ? this.ring.length : this.fixedX.length;
     /** The origin of the uploaded points, in x and in y. */
     const [x0, y0] = this.origin;
     gl.useProgram(this.program);
-    // The visible range, shifted by the same origin as the points.
-    gl.uniform2f(this.uMin, firstX - x0, this.yRange[0] - y0);
-    gl.uniform2f(this.uMax, lastX - x0, this.yRange[1] - y0);
+    // The visible range, shifted by the same origin as the points. Points outside it fall outside
+    // clip space, and the GPU cuts them away.
+    gl.uniform2f(this.uMin, view.xMin - x0, view.yMin - y0);
+    gl.uniform2f(this.uMax, view.xMax - x0, view.yMax - y0);
     // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
     gl.uniform4f(this.uColor, ...boostColor(this.color, this.theme.boost));
     gl.bindVertexArray(this.vertexArray);

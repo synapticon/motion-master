@@ -50,6 +50,24 @@ export class ColumnRing {
     return this.count;
   }
 
+  /**
+   * The storage of one column, slot by slot, for a reader that walks many rows, such as the
+   * reduction. Row 0 is in slot `oldestSlot`, and the rows wrap to slot 0 at `capacity`. The array
+   * is the ring's own, not a copy: a reader must not write to it, and must not keep it past the
+   * next append.
+   *
+   * @param column The index of the column.
+   * @throws When the column does not exist.
+   */
+  storage(column: number): Float64Array {
+    /** The storage, or `undefined` when the column does not exist. */
+    const source = this.columns[column];
+    if (source === undefined) {
+      throw new Error(`glscope has no column ${column}`);
+    }
+    return source;
+  }
+
   /** The slot of the oldest row: its index into the storage of each column. */
   get oldestSlot(): number {
     return this.start;

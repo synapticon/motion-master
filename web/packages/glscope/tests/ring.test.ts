@@ -152,4 +152,19 @@ describe('ColumnRing', () => {
     const ring = new ColumnRing(1, 3);
     expect(ring.append([[]])).toBeUndefined();
   });
+
+  it('gives the storage of a column, with row 0 at the oldest slot', () => {
+    // Two appends, so the ring wraps: row 1 goes to slot 0, rows 2 and 3 to slots 1 and 2, and
+    // row 4 wraps to slot 0. Row 2 is then the oldest row, in slot 1.
+    const ring = new ColumnRing(2, 3);
+    ring.append([[1], [11]]);
+    ring.append([
+      [2, 3, 4],
+      [12, 13, 14],
+    ]);
+    const storage = ring.storage(1);
+    expect(storage[ring.oldestSlot]).toBe(12);
+    expect([...storage]).toEqual([14, 12, 13]);
+    expect(() => ring.storage(2)).toThrow(/no column 2/);
+  });
 });

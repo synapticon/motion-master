@@ -12,8 +12,8 @@ export interface GlscopeOptions {
    * it later.
    */
   theme?: GlscopeTheme;
-  /** The colour of the trace, as a CSS hex colour. `#000000` when not set. */
-  color?: string;
+  /** The traces to draw. None when not set: the chart then draws only the axes. */
+  traces?: GlscopeTrace[];
   /**
    * The visible range of y, as the smallest and the largest value. [-1, 1] when not set.
    * `setYRange` changes it later.
@@ -42,6 +42,51 @@ export interface GlscopeOptions {
   reduction?: boolean;
 }
 
+/** One line on the chart, drawn from one column of the data. */
+export interface GlscopeTrace {
+  /**
+   * The index of the column the trace shows. Column 0 is x, so a trace shows column 1 or later. A
+   * column the data does not have draws nothing.
+   */
+  column: number;
+  /** The name of the trace, such as `Position actual`. */
+  label: string;
+  /** The unit of its values, such as `rpm`. A free string, not part of the label. */
+  unit?: string;
+  /** The colour of the line, as a CSS hex colour. */
+  color: string;
+}
+
+/**
+ * Checks traces, so that a bad trace fails when the page sets it, not later in a draw.
+ *
+ * @param traces The traces the page gave.
+ * @returns A copy of each trace, so a later change to the page's objects does not reach the chart,
+ *   and the colour of each trace parsed into the form WebGL takes.
+ * @throws When a column is not a whole number of at least 1, or when a colour is not a hex colour.
+ *   The message names the trace by its place in the list.
+ */
+function checkTraces(traces: readonly GlscopeTrace[]): {
+  traces: GlscopeTrace[];
+  colors: Rgba[];
+} {
+  /** The parsed colour of each trace. */
+  const colors = traces.map((trace, index) => {
+    if (!Number.isInteger(trace.column) || trace.column < 1) {
+      throw new Error(
+        `glscope trace ${index} needs a column of 1 or more, because column 0 is x, ` +
+          `not ${trace.column}`,
+      );
+    }
+    try {
+      return parseHexColor(trace.color);
+    } catch (error) {
+      throw new Error(`glscope trace ${index}: ${(error as Error).message}`, { cause: error });
+    }
+  });
+  return { traces: traces.map((trace) => ({ ...trace })), colors };
+}
+
 /** What the chart holds, as `Glscope.dataInfo` reports it. */
 export interface GlscopeDataInfo {
   /** Whether the chart shows live data from `append`, or fixed data from `setData`. */
@@ -63,13 +108,6 @@ export interface GlscopeDataInfo {
 }
 
 /**
- * Checks the visible span of x for live data.
- *
- * @param window The span, in the unit of x.
- * @returns The same span.
- * @throws When the span is not a finite number larger than 0.
- */
-/**
  * Checks a visible range of y.
  *
  * @param range The smallest and the largest value.
@@ -87,6 +125,13 @@ function checkYRange(range: [number, number]): [number, number] {
   return [min, max];
 }
 
+/**
+ * Checks the visible span of x for live data.
+ *
+ * @param window The span, in the unit of x.
+ * @returns The same span.
+ * @throws When the span is not a finite number larger than 0.
+ */
 function checkWindow(window: number): number {
   if (!(window > 0) || !Number.isFinite(window)) {
     throw new Error(`glscope needs a window larger than 0, not ${window}`);
@@ -320,28 +365,34 @@ export class Glscope {
   private gl: WebGL2RenderingContext | null;
   /** Every colour that is not a trace, and the font. */
   private theme: GlscopeTheme;
-  /** The colour of the trace as configured, parsed into the form WebGL takes. */
-  private readonly color: Rgba;
+  /** The traces, as the page gave them and the check copied them. */
+  private traces: GlscopeTrace[];
+  /** The colour of each trace, parsed into the form WebGL takes, in the order of `traces`. */
+  private traceColors: Rgba[];
   /** The visible range of y, as the smallest and the largest value. */
   private yRange: [number, number];
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
 
-  /** The linked shader program that draws the trace. */
+  /** The linked shader program that draws the traces. */
   private readonly program: WebGLProgram;
+  /** The number that the linker gave the attribute `a_x`. */
+  private readonly aX: number;
+  /** The number that the linker gave the attribute `a_y`. */
+  private readonly aY: number;
   /**
-   * The GPU buffer that holds x of every row, as 32-bit floats. Every trace reads its x from it.
-   * For fixed data it holds one value per row. For live data it mirrors the ring slot by slot,
-   * with one extra slot at the end that holds a copy of slot 0. See `draw` for why.
+   * One GPU buffer per data column, as 32-bit floats. Buffer 0 holds x, and every trace reads its
+   * x from it. For fixed data a buffer holds one value per row. For live data it mirrors the ring
+   * slot by slot, with one extra slot at the end that holds a copy of slot 0. See `draw` for why.
    */
-  private readonly xBuffer: WebGLBuffer;
-  /** The GPU buffer that holds the values of the trace, laid out the same way as `xBuffer`. */
-  private readonly yBuffer: WebGLBuffer;
+  private columnBuffers: WebGLBuffer[] = [];
   /**
-   * The vertex array: the recorded setup of where the attributes read their values. `a_x` reads
-   * `xBuffer` and `a_y` reads `yBuffer`. Binding it restores that setup in one call.
+   * One vertex array per data column, from column 1 on: the recorded setup of where the attributes
+   * read their values. `a_x` reads buffer 0 and `a_y` reads the buffer of the column. Binding it
+   * restores that setup in one call. Two traces of one column share it. Entry 0 is `null`, because
+   * x is no trace.
    */
-  private readonly vertexArray: WebGLVertexArrayObject;
+  private columnVertexArrays: (WebGLVertexArrayObject | null)[] = [];
   /**
    * The GPU buffer for the reduced points of a draw: the min and max of each pixel column. It is
    * written again in every draw that reduces, so it is small: at most 2 points per pixel column.
@@ -383,12 +434,15 @@ export class Glscope {
   private reduction: boolean;
   /** What the last draw counted and drew, for `dataInfo`. */
   private lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
-  /** The live data: column 0 is x, column 1 is the trace. */
-  private readonly ring: ColumnRing;
-  /** The x column of the fixed data on the CPU, in full precision. */
-  private fixedX: Float64Array = new Float64Array(0);
-  /** The trace column of the fixed data on the CPU, in full precision. The reduction reads it. */
-  private fixedY: Float64Array = new Float64Array(0);
+  /** The largest number of live rows. */
+  private readonly capacity: number;
+  /**
+   * The live data, column 0 is x. It is built at the first append after the chart was empty, with
+   * the number of columns of that append. `null` while there is no live data.
+   */
+  private ring: ColumnRing | null = null;
+  /** The columns of the fixed data on the CPU, in full precision. Column 0 is x. */
+  private fixedColumns: Float64Array[] = [];
   /**
    * The point, as x and y, that the uploaded data is relative to. The GPU computes in 32-bit
    * floats, which keep about 7 digits, so a large value such as a time in µs keeps its small steps
@@ -433,10 +487,13 @@ export class Glscope {
   constructor(container: HTMLElement, options: GlscopeOptions = {}) {
     // The options are checked before anything is created, so a bad option leaves nothing behind.
     this.theme = checkTheme(options.theme ?? lightTheme);
-    this.color = parseHexColor(options.color ?? '#000000');
+    ({ traces: this.traces, colors: this.traceColors } = checkTraces(options.traces ?? []));
     this.yRange = checkYRange(options.yRange ?? [-1, 1]);
     this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
-    this.ring = new ColumnRing(2, options.capacity ?? DEFAULT_RING_CAPACITY);
+    this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
+    if (!Number.isInteger(this.capacity) || this.capacity < 1) {
+      throw new Error(`glscope needs a capacity of at least 1 row, not ${this.capacity}`);
+    }
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
 
@@ -474,24 +531,14 @@ export class Glscope {
     this.uMax = gl.getUniformLocation(this.program, 'u_max');
     this.uColor = gl.getUniformLocation(this.program, 'u_color');
 
-    // A vertex array records where each attribute reads its values. Everything between the two
-    // bindVertexArray calls goes into the record. vertexAttribPointer takes the buffer that is
-    // bound at that moment, so each attribute can read from a different buffer.
+    this.aX = gl.getAttribLocation(this.program, 'a_x');
+    this.aY = gl.getAttribLocation(this.program, 'a_y');
     /** The number that the linker gave the attribute `a_x`. */
-    const aX = gl.getAttribLocation(this.program, 'a_x');
+    const aX = this.aX;
     /** The number that the linker gave the attribute `a_y`. */
-    const aY = gl.getAttribLocation(this.program, 'a_y');
-    this.xBuffer = gl.createBuffer();
-    this.yBuffer = gl.createBuffer();
-    this.vertexArray = gl.createVertexArray();
-    gl.bindVertexArray(this.vertexArray);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.xBuffer);
-    gl.enableVertexAttribArray(aX);
-    // 1 float per point, not normalised, packed with no gap (stride 0), starting at byte 0.
-    gl.vertexAttribPointer(aX, 1, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.yBuffer);
-    gl.enableVertexAttribArray(aY);
-    gl.vertexAttribPointer(aY, 1, gl.FLOAT, false, 0, 0);
+    const aY = this.aY;
+    // The buffers and vertex arrays of the data columns are made when data arrives, because only
+    // the data says how many columns there are. See `prepareColumns`.
     this.reducedBuffer = gl.createBuffer();
     this.reducedVertexArray = gl.createVertexArray();
     gl.bindVertexArray(this.reducedVertexArray);
@@ -549,6 +596,78 @@ export class Glscope {
       layer.height = height;
     }
     this.draw();
+  }
+
+  /** The number of rows the chart holds. */
+  private rowCount(): number {
+    return this.live ? (this.ring?.length ?? 0) : (this.fixedColumns[0]?.length ?? 0);
+  }
+
+  /** The number of data columns, x included. */
+  private columnCount(): number {
+    return this.live ? (this.ring?.columnCount ?? 0) : this.fixedColumns.length;
+  }
+
+  /**
+   * The storage of one column: the ring's own array for live data, the page's array for fixed data.
+   *
+   * @param column The index of the column. It must exist.
+   */
+  private columnStorage(column: number): Float64Array {
+    return this.live ? this.ring!.storage(column) : this.fixedColumns[column];
+  }
+
+  /** Where the rows lie in the storage of every column. */
+  private rowSpan(): RowSpan {
+    /** The number of rows. */
+    const count = this.rowCount();
+    return this.live
+      ? { start: this.ring!.oldestSlot, count, capacity: this.capacity }
+      : { start: 0, count, capacity: count };
+  }
+
+  /**
+   * Makes one GPU buffer per data column, and one vertex array per column from column 1 on. It
+   * keeps what exists, makes what is missing, and deletes what is left over.
+   *
+   * @param gl The context.
+   * @param count The number of data columns, x included.
+   */
+  private prepareColumns(gl: WebGL2RenderingContext, count: number): void {
+    while (this.columnBuffers.length > count) {
+      gl.deleteBuffer(this.columnBuffers.pop()!);
+      /** The vertex array of the column that goes. */
+      const vertexArray = this.columnVertexArrays.pop();
+      if (vertexArray) {
+        gl.deleteVertexArray(vertexArray);
+      }
+    }
+    while (this.columnBuffers.length < count) {
+      /** The index of the new column. */
+      const column = this.columnBuffers.length;
+      /** The buffer of the new column. */
+      const buffer = gl.createBuffer();
+      this.columnBuffers.push(buffer);
+      if (column === 0) {
+        this.columnVertexArrays.push(null);
+        continue;
+      }
+      // A vertex array records where each attribute reads its values. Everything between the two
+      // bindVertexArray calls goes into the record. vertexAttribPointer takes the buffer that is
+      // bound at that moment, so a_x reads buffer 0 and a_y reads the buffer of this column.
+      /** The vertex array of the new column. */
+      const vertexArray = gl.createVertexArray();
+      gl.bindVertexArray(vertexArray);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[0]);
+      gl.enableVertexAttribArray(this.aX);
+      // 1 float per point, not normalised, packed with no gap (stride 0), starting at byte 0.
+      gl.vertexAttribPointer(this.aX, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(this.aY);
+      gl.vertexAttribPointer(this.aY, 1, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      this.columnVertexArrays.push(vertexArray);
+    }
   }
 
   /** The three canvases, from behind to in front. */
@@ -622,11 +741,15 @@ export class Glscope {
 
       context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
 
-      // The y axis, left of the border. It takes the colour of its trace, so a reader can tell
-      // which axis belongs to which line. Ticks and numbers point away from the plot.
+      // The y axis, left of the border. It takes the colour of its first trace, so a reader can
+      // tell which axis belongs to which line. Without a trace it takes the axis colour of the
+      // theme. Ticks and numbers point away from the plot.
       /** The x of the axis line: one pixel left of the border, so the two do not overlap. */
       const axisX = crisp(plot.left - 2);
-      context.strokeStyle = context.fillStyle = toCssColor(boostColor(this.color, theme.boost));
+      context.strokeStyle = context.fillStyle =
+        this.traceColors.length > 0
+          ? toCssColor(boostColor(this.traceColors[0], theme.boost))
+          : theme.axisText;
       context.beginPath();
       context.moveTo(axisX, plot.top);
       context.lineTo(axisX, plot.top + plot.height);
@@ -684,15 +807,17 @@ export class Glscope {
    * @returns The range, or `null` when the chart holds fewer than 2 rows, which give no x range.
    */
   private view(): View | null {
-    /** The number of rows the chart holds. */
-    const rows = this.live ? this.ring.length : this.fixedX.length;
-    if (rows < 2) {
+    /** Where the rows lie. */
+    const span = this.rowSpan();
+    if (span.count < 2) {
       return null;
     }
+    /** The storage of the x column. */
+    const x = this.columnStorage(0);
     /** The x of the newest row: the right edge of the view. */
-    const xMax = this.live ? this.ring.value(0, rows - 1)! : this.fixedX[rows - 1];
+    const xMax = x[(span.start + span.count - 1) % span.capacity];
     return {
-      xMin: this.live ? xMax - this.window : this.fixedX[0],
+      xMin: this.live ? xMax - this.window : x[span.start],
       xMax,
       yMin: this.yRange[0],
       yMax: this.yRange[1],
@@ -746,7 +871,7 @@ export class Glscope {
     slot: number,
   ): void {
     /** The number of slots of the ring. */
-    const capacity = this.ring.capacity;
+    const capacity = this.capacity;
     /** The number of new rows that fit before the end of the buffer. */
     const beforeEnd = Math.min(values.length, capacity - slot);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -765,112 +890,154 @@ export class Glscope {
   }
 
   /**
-   * Sets fixed data: an x column and one trace column of the same length. The x column must be
-   * sorted. The chart keeps the x column, uploads the points to the GPU, and draws them in the next
-   * frame. Fixed data replaces any live data, and the ring is emptied.
+   * Checks the columns of new rows: at least the x column, and every column of one length.
    *
-   * @param x The x value of each row.
-   * @param y The value of the trace in each row.
-   * @throws When the two columns differ in length.
+   * @param columns The columns, x first.
+   * @throws When there is no column, or when the columns differ in length.
    */
-  setData(x: Float64Array, y: Float64Array): void {
-    if (x.length !== y.length) {
-      throw new Error(`glscope needs columns of one length, not ${x.length} and ${y.length}`);
+  private static checkColumns(columns: readonly ArrayLike<number>[]): void {
+    if (columns.length === 0) {
+      throw new Error('glscope needs at least the x column');
     }
+    for (const column of columns) {
+      if (column.length !== columns[0].length) {
+        throw new Error(
+          `glscope needs columns of one length, not ${columns[0].length} and ${column.length}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Sets fixed data: an x column and any number of other columns, all of the same length. The x
+   * column must be sorted. The chart keeps the columns, uploads them to the GPU, and draws them in
+   * the next frame. Fixed data replaces any live data.
+   *
+   * @param columns The columns: x first, then the columns the traces show.
+   * @throws When there is no column, or when the columns differ in length.
+   */
+  setData(columns: Float64Array[]): void {
+    Glscope.checkColumns(columns);
     this.live = false;
-    this.ring.clear();
-    this.fixedX = x;
-    this.fixedY = y;
+    this.ring = null;
+    this.fixedColumns = [...columns];
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     if (gl === null) {
       return;
     }
+    /** The x column. */
+    const x = columns[0];
     this.origin = [x.length > 0 ? x[0] : 0, (this.yRange[0] + this.yRange[1]) / 2];
-    // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW tells
-    // the driver that the data is written once and drawn many times.
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.xBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      Glscope.toFloats(x, 0, x.length, this.origin[0]),
-      gl.STATIC_DRAW,
-    );
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.yBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      Glscope.toFloats(y, 0, y.length, this.origin[1]),
-      gl.STATIC_DRAW,
-    );
+    this.prepareColumns(gl, columns.length);
+    columns.forEach((column, index) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[index]);
+      // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW
+      // tells the driver that the data is written once and drawn many times.
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        Glscope.toFloats(column, 0, column.length, this.origin[index === 0 ? 0 : 1]),
+        gl.STATIC_DRAW,
+      );
+    });
     this.requestDraw();
   }
 
   /**
-   * Adds live rows, and draws them in the next frame. The first append after fixed data empties
-   * the chart and starts the ring. When the ring is full, each new row replaces the oldest row.
+   * Adds live rows, and draws them in the next frame. The first append after fixed data, or after
+   * `clear`, starts the ring with the number of columns it brings. When the ring is full, each new
+   * row replaces the oldest row.
    *
-   * @param x The x value of each new row. x must not decrease from one row to the next.
-   * @param y The value of the trace in each new row.
-   * @throws When the two columns differ in length.
+   * @param columns The new rows, as one array per column: x first, then the columns the traces
+   *   show. x must not decrease from one row to the next.
+   * @throws When there is no column, when the columns differ in length, or when the number of
+   *   columns differs from that of the live data so far. `clear` allows a new number.
    */
-  append(x: ArrayLike<number>, y: ArrayLike<number>): void {
-    if (x.length !== y.length) {
-      throw new Error(`glscope needs columns of one length, not ${x.length} and ${y.length}`);
+  append(columns: readonly ArrayLike<number>[]): void {
+    Glscope.checkColumns(columns);
+    if (this.live && this.ring !== null && this.ring.columnCount !== columns.length) {
+      throw new Error(
+        `glscope holds live data of ${this.ring.columnCount} columns, not ${columns.length}. ` +
+          'Call clear first to change the number of columns.',
+      );
     }
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
-    /** The number of rows the ring holds. */
-    const capacity = this.ring.capacity;
-    if (!this.live) {
+    if (!this.live || this.ring === null) {
       this.live = true;
-      this.fixedX = new Float64Array(0);
-      this.fixedY = new Float64Array(0);
-      // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
-      // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
-      // are written again and again.
-      for (const buffer of [this.xBuffer, this.yBuffer]) {
-        gl?.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl?.bufferData(gl.ARRAY_BUFFER, (capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
+      this.fixedColumns = [];
+      this.ring = new ColumnRing(columns.length, this.capacity);
+      if (gl !== null) {
+        this.prepareColumns(gl, columns.length);
+        // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
+        // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
+        // are written again and again.
+        for (const buffer of this.columnBuffers) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, (this.capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
+        }
       }
     }
+    /** The number of new rows. */
+    const rows = columns[0].length;
     /**
      * The index of the first new row that stays in the ring. Older new rows are replaced at once.
      */
-    const first = Math.max(0, x.length - capacity);
-    if (this.ring.length === 0 && first < x.length) {
-      this.origin = [x[first], (this.yRange[0] + this.yRange[1]) / 2];
+    const first = Math.max(0, rows - this.capacity);
+    if (this.ring.length === 0 && first < rows) {
+      this.origin = [columns[0][first], (this.yRange[0] + this.yRange[1]) / 2];
     }
     /** The slot that the first kept row goes to. */
-    const slot = this.ring.append([x, y]);
+    const slot = this.ring.append(columns);
     if (gl === null || slot === undefined) {
       return;
     }
     // Only the kept rows are uploaded, into the slots the ring gave them.
-    this.writeRingSlots(
-      gl,
-      this.xBuffer,
-      Glscope.toFloats(x, first, x.length, this.origin[0]),
-      slot,
-    );
-    this.writeRingSlots(
-      gl,
-      this.yBuffer,
-      Glscope.toFloats(y, first, y.length, this.origin[1]),
-      slot,
-    );
+    columns.forEach((column, index) => {
+      this.writeRingSlots(
+        gl,
+        this.columnBuffers[index],
+        Glscope.toFloats(column, first, rows, this.origin[index === 0 ? 0 : 1]),
+        slot,
+      );
+    });
+    this.requestDraw();
+  }
+
+  /**
+   * Removes every row, live or fixed, and draws in the next frame. The traces, the ranges, the
+   * theme and every other setting stay. The next `append` may bring another number of columns.
+   */
+  clear(): void {
+    this.live = false;
+    this.ring = null;
+    this.fixedColumns = [];
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the traces, and draws in the next frame. No data is uploaded again.
+   *
+   * @param traces The new traces.
+   * @throws When a trace is not valid. The traces then stay as they were.
+   */
+  setTraces(traces: readonly GlscopeTrace[]): void {
+    ({ traces: this.traces, colors: this.traceColors } = checkTraces(traces));
     this.requestDraw();
   }
 
   /** What the chart holds now. Reading it is cheap, and it does not draw. */
   get dataInfo(): GlscopeDataInfo {
-    /** The number of rows the chart holds. */
-    const rows = this.live ? this.ring.length : this.fixedX.length;
+    /** Where the rows lie. */
+    const span = this.rowSpan();
+    /** The storage of the x column, when there are rows. */
+    const x = span.count > 0 ? this.columnStorage(0) : null;
     return {
       live: this.live,
-      rows,
-      capacity: this.ring.capacity,
-      firstX: rows === 0 ? undefined : this.live ? this.ring.value(0, 0) : this.fixedX[0],
-      lastX:
-        rows === 0 ? undefined : this.live ? this.ring.value(0, rows - 1) : this.fixedX[rows - 1],
+      rows: span.count,
+      capacity: this.capacity,
+      firstX: x === null ? undefined : x[span.start],
+      lastX: x === null ? undefined : x[(span.start + span.count - 1) % span.capacity],
       ...this.lastDraw,
     };
   }
@@ -947,7 +1114,7 @@ export class Glscope {
   }
 
   /**
-   * Draws the chart at once: clears the canvas, then draws the trace. The chart calls it by itself
+   * Draws the chart at once: clears the canvas, then draws the traces. The chart calls it by itself
    * after a change, so a page needs it rarely. After `destroy`, it draws nothing.
    */
   draw(): void {
@@ -976,87 +1143,120 @@ export class Glscope {
       this.lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
       return;
     }
-    /** The number of rows to draw. */
-    const rows = this.live ? this.ring.length : this.fixedX.length;
+    /** Where the rows lie in the storage of every column. */
+    const span = this.rowSpan();
     /** The storage of the x column. */
-    const xStorage = this.live ? this.ring.storage(0) : this.fixedX;
-    /** The storage of the trace column. */
-    const yStorage = this.live ? this.ring.storage(1) : this.fixedY;
-    /** Where the rows lie in the storage. */
-    const span: RowSpan = this.live
-      ? { start: this.ring.oldestSlot, count: rows, capacity: this.ring.capacity }
-      : { start: 0, count: rows, capacity: rows };
+    const xStorage = this.columnStorage(0);
     /** The number of rows inside the visible x. Two binary searches count them. */
     const visibleRows =
       lowerBound(xStorage, span, view.xMax) - lowerBound(xStorage, span, view.xMin);
+    /**
+     * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
+     * column, they paint the same picture with far fewer points.
+     */
+    const reduce = this.reduction && visibleRows > 2 * plot.width;
+    /** The number of points the GPU draws, summed over the traces. */
+    let drawnPoints = 0;
+    /** The number of data columns, x included. */
+    const columns = this.columnCount();
     gl.useProgram(this.program);
-    // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
-    gl.uniform4f(this.uColor, ...boostColor(this.color, this.theme.boost));
 
-    if (this.reduction && visibleRows > 2 * plot.width) {
-      // More than 2 rows fall on one pixel column, so the min and max of each column paint the
-      // same picture with far fewer points. The points are relative to the left edge of the view,
-      // which moves with the view, so x keeps its small steps after a long live run.
-      /** The point the reduced points are relative to. */
-      // y is relative to the middle of the visible y, so a y range far from 0, such as a position
-      // of a billion counts, keeps its small steps too.
-      const origin: [number, number] = [view.xMin, (view.yMin + view.yMax) / 2];
-      /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
-      const room = 2 * plot.width + 4;
-      if (this.reducedPoints.length < room * 2) {
-        this.reducedPoints = new Float32Array(room * 2);
+    this.traces.forEach((trace, index) => {
+      if (trace.column >= columns) {
+        // The data has no such column, so the trace draws nothing.
+        return;
       }
-      /** The number of points the reduction wrote. */
-      const points = reduceMinMax(
-        xStorage,
-        yStorage,
-        span,
-        view.xMin,
-        view.xMax,
-        plot.width,
-        origin,
-        this.reducedPoints,
-      );
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
-      if (this.reducedRoom < room) {
-        // The buffer grows only when the plot grows. STREAM_DRAW tells the driver that the data is
-        // written once and drawn once.
-        gl.bufferData(gl.ARRAY_BUFFER, room * BYTES_PER_POINT, gl.STREAM_DRAW);
-        this.reducedRoom = room;
-      }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.reducedPoints, 0, points * 2);
-      gl.uniform2f(this.uMin, 0, view.yMin - origin[1]);
-      gl.uniform2f(this.uMax, view.xMax - view.xMin, view.yMax - origin[1]);
-      gl.bindVertexArray(this.reducedVertexArray);
-      gl.drawArrays(gl.LINE_STRIP, 0, points);
-      gl.bindVertexArray(null);
-      this.lastDraw = { visibleRows, drawnPoints: points, reduced: true };
-      return;
+      // The theme's boost moves the trace colour toward white or black, for contrast on the plot.
+      gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
+      drawnPoints += reduce
+        ? this.drawReduced(gl, trace.column, span, view, plot)
+        : this.drawEveryRow(gl, trace.column, span, view);
+    });
+    this.lastDraw = { visibleRows, drawnPoints, reduced: reduce };
+  }
+
+  /**
+   * Draws one column as the min and max of each pixel column. The points are relative to the left
+   * edge of the view, which moves with the view, so x keeps its small steps after a long live run.
+   * y is relative to the middle of the visible y, so a y range far from 0, such as a position of a
+   * billion counts, keeps its small steps too.
+   *
+   * @returns The number of points drawn.
+   */
+  private drawReduced(
+    gl: WebGL2RenderingContext,
+    column: number,
+    span: RowSpan,
+    view: View,
+    plot: PixelRect,
+  ): number {
+    /** The point the reduced points are relative to. */
+    const origin: [number, number] = [view.xMin, (view.yMin + view.yMax) / 2];
+    /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
+    const room = 2 * plot.width + 4;
+    if (this.reducedPoints.length < room * 2) {
+      this.reducedPoints = new Float32Array(room * 2);
     }
+    /** The number of points the reduction wrote. */
+    const points = reduceMinMax(
+      this.columnStorage(0),
+      this.columnStorage(column),
+      span,
+      view.xMin,
+      view.xMax,
+      plot.width,
+      origin,
+      this.reducedPoints,
+    );
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+    if (this.reducedRoom < room) {
+      // The buffer grows only when the plot grows. STREAM_DRAW tells the driver that the data is
+      // written once and drawn once.
+      gl.bufferData(gl.ARRAY_BUFFER, room * BYTES_PER_POINT, gl.STREAM_DRAW);
+      this.reducedRoom = room;
+    }
+    // Every trace writes the same small buffer in turn. The GPU finishes one draw call before the
+    // next write reaches it, so one buffer serves every trace.
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.reducedPoints, 0, points * 2);
+    gl.uniform2f(this.uMin, 0, view.yMin - origin[1]);
+    gl.uniform2f(this.uMax, view.xMax - view.xMin, view.yMax - origin[1]);
+    gl.bindVertexArray(this.reducedVertexArray);
+    gl.drawArrays(gl.LINE_STRIP, 0, points);
+    gl.bindVertexArray(null);
+    return points;
+  }
 
-    // Every row, from the buffer that holds all of them. Nothing is uploaded.
-    this.lastDraw = { visibleRows, drawnPoints: rows, reduced: false };
+  /**
+   * Draws every row of one column, from the buffers that hold all of them. Nothing is uploaded.
+   *
+   * @returns The number of points drawn.
+   */
+  private drawEveryRow(
+    gl: WebGL2RenderingContext,
+    column: number,
+    span: RowSpan,
+    view: View,
+  ): number {
     /** The origin of the uploaded points, in x and in y. */
     const [x0, y0] = this.origin;
     // The visible range, shifted by the same origin as the points. Points outside it fall outside
     // clip space, and the GPU cuts them away.
     gl.uniform2f(this.uMin, view.xMin - x0, view.yMin - y0);
     gl.uniform2f(this.uMax, view.xMax - x0, view.yMax - y0);
-    gl.bindVertexArray(this.vertexArray);
-    /** The slot of the oldest row. Fixed data always starts at slot 0. */
-    const start = this.live ? this.ring.oldestSlot : 0;
-    if (start === 0) {
+    gl.bindVertexArray(this.columnVertexArrays[column]);
+    if (span.start === 0) {
       // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
-      gl.drawArrays(gl.LINE_STRIP, 0, rows);
+      gl.drawArrays(gl.LINE_STRIP, 0, span.count);
     } else {
       // A full ring whose oldest row is not in slot 0. The rows run from `start` to the end of the
       // ring, then on from slot 0 to `start - 1`. Two draw calls draw the two parts. The first part
       // goes one slot past the end, to the copy of slot 0, so that it ends where the second part
       // starts and the line has no gap.
-      gl.drawArrays(gl.LINE_STRIP, start, this.ring.capacity - start + 1);
-      gl.drawArrays(gl.LINE_STRIP, 0, start);
+      gl.drawArrays(gl.LINE_STRIP, span.start, span.capacity - span.start + 1);
+      gl.drawArrays(gl.LINE_STRIP, 0, span.start);
     }
     gl.bindVertexArray(null);
+    return span.count;
   }
 
   /**
@@ -1077,9 +1277,7 @@ export class Glscope {
       cancelAnimationFrame(this.frame);
       this.frame = null;
     }
-    gl.deleteVertexArray(this.vertexArray);
-    gl.deleteBuffer(this.xBuffer);
-    gl.deleteBuffer(this.yBuffer);
+    this.prepareColumns(gl, 0);
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);

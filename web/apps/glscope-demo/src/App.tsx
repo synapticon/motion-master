@@ -7,6 +7,7 @@ import {
   siTickFormat,
   type GlscopeDataInfo,
   type GlscopeTheme,
+  type GlscopeTrace,
   type TickFormat,
 } from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
@@ -20,8 +21,70 @@ import {
   type Waveform,
 } from './generator.ts';
 
-// ocean of the Synapticon theme.
-const TRACE_COLOR = '#00849b';
+// The colours of the traces, in turn: ocean and red of the Synapticon theme, then colours far
+// from them and from each other.
+const TRACE_COLORS = [
+  '#00849b',
+  '#e0004d',
+  '#2e7d32',
+  '#f97316',
+  '#6a1b9a',
+  '#166fc0',
+  '#c9a000',
+  '#8c072f',
+];
+
+/**
+ * The largest number of traces the demo offers: the target of the chart, 64 traces at 1 kHz, as in
+ * a machine of 8 drives with 8 objects each.
+ */
+const MAX_TRACES = 64;
+
+/**
+ * The traces of the demo: trace n shows column n, in its own colour. Each trace is the generator
+ * shifted in phase, so the traces lie side by side.
+ */
+function demoTraces(count: number): GlscopeTrace[] {
+  return Array.from({ length: count }, (_, index) => ({
+    column: index + 1,
+    label: `Trace ${index + 1}`,
+    color: TRACE_COLORS[index % TRACE_COLORS.length],
+  }));
+}
+
+/**
+ * Makes the rows of every trace up to a time, as columns: x first, then one column per trace.
+ * Trace n uses the settings shifted by n × 360° / count in phase.
+ *
+ * @param generators One generator per trace. They all make the same x.
+ * @param settings The settings of the panel.
+ * @param untilMs The time to make rows up to, in ms.
+ */
+function generateColumns(
+  generators: Generator[],
+  settings: GeneratorSettings,
+  untilMs: number,
+): Float64Array[] {
+  /** The columns, x first. */
+  const columns: Float64Array[] = [];
+  generators.forEach((generator, index) => {
+    const shifted = {
+      ...settings,
+      phaseDeg: settings.phaseDeg + (index * 360) / generators.length,
+    };
+    const { x, y } = generator.generate(shifted, untilMs);
+    if (index === 0) {
+      columns.push(x);
+    }
+    columns.push(y);
+  });
+  return columns;
+}
+
+/** One new generator per trace. */
+function newGenerators(count: number): Generator[] {
+  return Array.from({ length: count }, () => new Generator());
+}
 
 // The live generator runs on a timer, the way WebSocket messages arrive, and not in a frame of
 // the browser. Each tick sends every row that is due by then.
@@ -374,6 +437,7 @@ function positiveInteger(text: string): number | undefined {
 function Chart({
   capacity,
   reductionRef,
+  tracesRef,
   themeRef,
   windowRef,
   yRangeRef,
@@ -382,6 +446,7 @@ function Chart({
 }: {
   capacity: number;
   reductionRef: RefObject<boolean>;
+  tracesRef: RefObject<GlscopeTrace[]>;
   yRangeRef: RefObject<[number, number]>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
@@ -400,7 +465,7 @@ function Chart({
     // method and does not rebuild the chart.
     const scope = new Glscope(container, {
       theme: themeRef.current,
-      color: TRACE_COLOR,
+      traces: tracesRef.current,
       yRange: yRangeRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
@@ -412,7 +477,7 @@ function Chart({
       scopeRef.current = null;
       scope.destroy();
     };
-  }, [capacity, reductionRef, scopeRef, themeRef, windowRef, yFormatRef, yRangeRef]);
+  }, [capacity, reductionRef, scopeRef, themeRef, tracesRef, windowRef, yFormatRef, yRangeRef]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
   return (
@@ -430,7 +495,12 @@ export default function App() {
   // The number of rows sent to the chart since live data started.
   const sentRef = useRef(0);
   // The live generator. It remembers the time of its next row, so Stop and Run go on without a gap.
-  const generatorRef = useRef(new Generator());
+  const generatorsRef = useRef(newGenerators(1));
+  // The page time at which the generators' time 0 lies. Run and every restart set it.
+  const startRef = useRef(0);
+  // The number of traces as typed, and the traces of the chart.
+  const [traceCountText, setTraceCountText] = useState('1');
+  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(1));
   // The generator settings as typed, and the last good settings, which the live timer reads.
   const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
   const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
@@ -472,21 +542,21 @@ export default function App() {
     if (!running) {
       return;
     }
-    // The page time at which the generator's time 0 lies. A resume after Stop moves it, so x goes
-    // on without a jump.
-    const start = performance.now() - generatorRef.current.timeMs;
+    // A resume after Stop moves the start, so x goes on without a jump.
+    startRef.current = performance.now() - generatorsRef.current[0].timeMs;
     const timer = setInterval(() => {
       // Every row that is due by now. A slow timer, such as in a background tab, sends more rows
       // at once, and none is lost.
-      const { x, y } = generatorRef.current.generate(
+      const columns = generateColumns(
+        generatorsRef.current,
         settingsRef.current,
-        performance.now() - start,
+        performance.now() - startRef.current,
       );
-      if (x.length === 0) {
+      if (columns[0].length === 0) {
         return;
       }
-      scopeRef.current?.append(x, y);
-      sentRef.current += x.length;
+      scopeRef.current?.append(columns);
+      sentRef.current += columns[0].length;
     }, TICK_MS);
     return () => clearInterval(timer);
   }, [running]);
@@ -541,8 +611,30 @@ export default function App() {
 
   /** Starts live data again from time 0, for a chart that starts empty. */
   function restartLive() {
-    generatorRef.current = new Generator();
+    generatorsRef.current = newGenerators(tracesRef.current.length);
+    startRef.current = performance.now();
     sentRef.current = 0;
+  }
+
+  /** Empties the chart, and starts live data again from time 0. Running stays as it was. */
+  function clearData() {
+    scopeRef.current?.clear();
+    restartLive();
+  }
+
+  /**
+   * Takes a new number of traces. The data then has another number of columns, so the chart is
+   * cleared and live data starts again. Running stays as it was.
+   */
+  function changeTraceCount(text: string) {
+    setTraceCountText(text);
+    const count = positiveInteger(text);
+    if (count === undefined || count > MAX_TRACES || count === tracesRef.current.length) {
+      return;
+    }
+    tracesRef.current = demoTraces(count);
+    scopeRef.current?.setTraces(tracesRef.current);
+    clearData();
   }
 
   /**
@@ -606,8 +698,13 @@ export default function App() {
     setRunning(false);
     restartLive();
     const settings = settingsRef.current;
-    const { x, y } = new Generator().generate(settings, settings.fixedSeconds * 1000);
-    scopeRef.current?.setData(x, y);
+    scopeRef.current?.setData(
+      generateColumns(
+        newGenerators(tracesRef.current.length),
+        settings,
+        settings.fixedSeconds * 1000,
+      ),
+    );
   }
 
   return (
@@ -629,6 +726,14 @@ export default function App() {
           <Button className={CONTROL} onClick={showFixed}>
             Fixed data
           </Button>
+          <Button className={CONTROL} onClick={clearData}>
+            Clear
+          </Button>
+          <NumberField
+            label={`Traces (1 to ${MAX_TRACES})`}
+            value={traceCountText}
+            onChange={changeTraceCount}
+          />
           {/* A fixed width, so the controls after it do not move when the label changes. */}
           <Button className={`${CONTROL} w-[168px]`} onClick={switchReduction}>
             Reduction: {reduction ? 'on' : 'off'}
@@ -670,6 +775,7 @@ export default function App() {
         <Chart
           capacity={capacity}
           reductionRef={reductionRef}
+          tracesRef={tracesRef}
           themeRef={themeRef}
           windowRef={windowRef}
           yRangeRef={yRangeRef}

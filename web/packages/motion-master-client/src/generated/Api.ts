@@ -115,7 +115,7 @@ export class Api<
     query: {
       /**
        * The name or the MAC address of the network adapter, as `GET /api/network-adapters` lists it
-       * @example "spoe0"
+       * @example "eth0"
        */
       networkAdapter: string;
       /**

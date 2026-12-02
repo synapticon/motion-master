@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeServer } from './fakes';
 
 const RESULT = {
-  networkAdapter: 'spoe0',
+  networkAdapter: 'eth0',
   durationMs: 2000,
   answerDelayMs: 1500,
   devices: [
@@ -27,11 +27,11 @@ describe('discoverEthernetDevices', () => {
     const server = fakeServer({
       'GET /api/ethernet/discovery': () => [200, RESULT],
     });
-    expect(await server.client.discoverEthernetDevices('spoe0')).toEqual(RESULT);
-    await server.client.discoverEthernetDevices('spoe0', { durationMs: 35000 });
+    expect(await server.client.discoverEthernetDevices('eth0')).toEqual(RESULT);
+    await server.client.discoverEthernetDevices('eth0', { durationMs: 35000 });
     expect(server.calls()).toEqual([
-      'GET /api/ethernet/discovery?networkAdapter=spoe0',
-      'GET /api/ethernet/discovery?networkAdapter=spoe0&durationMs=35000',
+      'GET /api/ethernet/discovery?networkAdapter=eth0',
+      'GET /api/ethernet/discovery?networkAdapter=eth0&durationMs=35000',
     ]);
   });
 

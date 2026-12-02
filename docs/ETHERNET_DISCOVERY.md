@@ -250,7 +250,7 @@ network adapter. The firmware version was not recorded.
 To repeat the measurement:
 
 ```bash
-./build/x64-linux-debug/hil/ethernet_discovery/ethernet_discovery --ifname spoe0 --duration 35
+./build/x64-linux-debug/hil/ethernet_discovery/ethernet_discovery --ifname eth0 --duration 35
 ```
 
 The program needs raw socket access. Grant it once after each build:

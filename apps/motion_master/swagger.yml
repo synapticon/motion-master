@@ -238,7 +238,7 @@ paths:
           description: The name or the MAC address of the network adapter, as `GET /api/network-adapters` lists it
           schema:
             type: string
-          example: "spoe0"
+          example: "eth0"
         - name: durationMs
           in: query
           required: false
@@ -5761,7 +5761,7 @@ components:
         networkAdapter:
           type: string
           description: The name of the network adapter the discovery ran on
-          example: "spoe0"
+          example: "eth0"
         durationMs:
           type: integer
           description: How long the discovery collected answers, in ms

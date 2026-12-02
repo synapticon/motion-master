@@ -15,7 +15,7 @@ type UtilRequiredKeys<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
 export interface EthernetDiscovery {
   /**
    * The name of the network adapter the discovery ran on
-   * @example "spoe0"
+   * @example "eth0"
    */
   networkAdapter: string;
   /**

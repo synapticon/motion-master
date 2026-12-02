@@ -5,7 +5,8 @@
 > give a drive an IP address. Both are Ethernet tasks. They do not depend on SPoE: SPoE is one
 > protocol that uses the IP address afterwards, and only once the drive has one. The page marks
 > each fact with its source: a measurement, the firmware source, a standard, or the automation
-> framework. Nothing on this page is built into the server yet, and no approach is decided.
+> framework. Discovery is built (issue #254). Address assignment is not built, and no approach for
+> it is decided.
 
 ## Terms
 
@@ -50,7 +51,7 @@ protocols exclude each other. Motion Master reads the file and decodes it in
 | 1 | EtherCAT | 0, 2, 3, 39 | EC | No | No |
 | 2 | PROFINET - CiA 402 | 0, 1, 3, 39 | EP | Yes | Not measured |
 | 3 | CAN | 0, 1, 2, 39 | CB | No | No |
-| 39 | EtherNet/IP - LXM | 0, 1, 2, 3 | EI+CSE | Yes | Not measured |
+| 39 | EtherNet/IP - LXM (Lexium) | 0, 1, 2, 3 | EI+CSE | Yes | Not measured |
 
 So discovery concerns codes 0, 2 and 39. A drive with EtherCAT is found with `POST /api/scan`. A
 drive with CAN has no Ethernet.
@@ -63,14 +64,15 @@ firmware.
 
 A drive with an Ethernet fieldbus has an IP address, or it has none. Before any protocol can talk
 to the drive over IP, somebody must know that address, and the address must be on a subnet that
-the host reaches. Today the user must find the address with another tool and type it.
+the host reaches. Without discovery, the user must find the address with another tool and type
+it.
 
 Two features address this. Both work on the Ethernet layer, before any IP protocol runs:
 
 1. **Discovery.** Motion Master lists the devices on one network adapter, with their MAC
-   addresses, their IP addresses and what they are.
+   addresses, their IP addresses and what they are. This is built.
 2. **Address assignment.** Motion Master gives a device an IP address, for example with a DHCP
-   server.
+   server. This is not built.
 
 SPoE is the first user of the result: the SPoE fieldbus driver takes a list of IP addresses,
 `fieldbus.ipAddresses`, and discovery can fill it. Other users can follow, for example a tool that
@@ -149,8 +151,8 @@ The request is a raw Ethernet frame to `01:0e:cf:00:00:00`, the multicast addres
 PROFINET device listens to. It carries a transaction identifier, a response delay factor, and the
 "all" selector, which every device matches. A response delay factor of 1 asks every device to
 answer at once. A larger factor spreads the answers over a longer time, like the answer delay of
-ListIdentity. Its unit is not checked against the PROFINET standard, IEC 61158-6-10, so the design
-below does not set a value yet.
+ListIdentity. Its unit is not checked against the PROFINET standard, IEC 61158-6-10, so Motion
+Master sends a factor of 1.
 
 The answer is a raw Ethernet frame to the MAC address of the host. It carries the same transaction
 identifier and a list of blocks. The blocks that matter here:
@@ -163,8 +165,10 @@ identifier and a list of blocks. The blocks that matter here:
 DCP does not use IP. So it finds a drive without an IP address, and a drive on any subnet. The host
 needs no IP address either.
 
-It is not measured on a SOMANET drive. The automation framework uses DCP Identify All to find every
-drive of a PROFINET chain before it assigns addresses (`mmaf/network/dcp_assign_ip.py`).
+It is measured on two drives with PROFINET firmware in a chain, on an address on the subnet of the
+host and on another subnet. See [Measurements](#measurements). The automation framework uses DCP
+Identify All to find every drive of a PROFINET chain before it assigns addresses
+(`mmaf/network/dcp_assign_ip.py`).
 
 ### ListIdentity
 
@@ -200,7 +204,7 @@ time, so the buffers empty between them.
 
 The answer delay must be shorter than the time that the host listens, or a late answer is missed.
 A longer delay spreads the answers of many drives over a longer time, so fewer arrive at the same
-moment. The cost is a longer wait for the user. The design below uses the listen time minus
+moment. The cost is a longer wait for the user. Motion Master uses the listen time minus
 500 ms. The 500 ms margin covers the trip back and the time that the drive needs to handle the
 request. Whether a shorter delay is enough for a long chain is not measured.
 
@@ -219,8 +223,11 @@ gateway, or not at all. This is not measured.
 | EtherNet/IP, address on the subnet of the host | Yes | No | Yes |
 | EtherNet/IP, address on another subnet | Yes | No | Not measured |
 | EtherNet/IP, no address | Yes, with `0.0.0.0` | No | No |
-| PROFINET, any address or none | Expected, not measured | Expected, not measured | No |
-| Second drive of a chain | Not measured | Expected, not measured | Expected, not measured |
+| PROFINET, address on the subnet of the host | Yes | Yes | No |
+| PROFINET, address on another subnet | Yes | Yes | No |
+| PROFINET, no address | Not measured | Not measured | No |
+| Second drive of a chain, PROFINET | Not measured | Yes | No |
+| Second drive of a chain, EtherNet/IP | Not measured | No | Yes |
 
 ## One drive, several MAC addresses
 
@@ -237,9 +244,11 @@ the source MAC address of a frame lists one drive twice.
 
 ## Measurements
 
-All measurements used `hil/ethernet_discovery` on the network adapter `spoe0` (192.168.100.1/24) on
-2026-11-23. The drive was an ACTILINK-S with EtherNet/IP firmware at 192.168.100.17, alone on the
-network adapter. The firmware version was not recorded.
+### One drive with EtherNet/IP firmware, Linux
+
+These measurements used `hil/ethernet_discovery` on the network adapter `spoe0`
+(192.168.100.1/24) on 2026-11-23. The drive was an ACTILINK-S with EtherNet/IP firmware at
+192.168.100.17, alone on the network adapter. The firmware version was not recorded.
 
 | Method | Result |
 | --- | --- |
@@ -258,6 +267,25 @@ The program needs raw socket access. Grant it once after each build:
 ```bash
 sudo setcap cap_net_raw+ep build/x64-linux-debug/hil/ethernet_discovery/ethernet_discovery
 ```
+
+### Two drives with PROFINET firmware, Windows
+
+This measurement used the Console with Motion Master 6.0.0-alpha.132 on Windows with Npcap, on
+2026-12-02. The host had two Intel network adapters, with MAC addresses that end in `F3:CC` and
+`F3:CD`. Two drives with PROFINET firmware were in a chain: `desk-actilink-s` at 192.168.0.52 and
+`dut` at 192.168.0.50. Their firmware versions were not recorded. **Discover** took 2.0 s and
+**Deep search** took 35.0 s.
+
+| Network adapter | Result |
+| --- | --- |
+| `…F3:CC` | Both drives. DCP and LLDP found 192.168.0.52, and the answers merged into one row |
+| `…F3:CD`, another subnet | DCP found 192.168.0.50. LLDP alone found 192.168.0.52. A third row, from LLDP, was the host itself (#270) |
+
+Why DCP did not find 192.168.0.52 on `…F3:CD` is not confirmed. It waits for a look at the wiring
+of the two network adapters.
+
+A chain of drives with EtherNet/IP firmware was also found on Windows. The details of that run
+were not recorded.
 
 ## Address assignment
 
@@ -354,39 +382,51 @@ LLDP and DCP use raw Ethernet frames, so a normal socket cannot send or receive 
 
 | Platform | Raw frames | Status |
 | --- | --- | --- |
-| Linux | `AF_PACKET` socket, with `CAP_NET_RAW` | Decided. `hil/ethernet_discovery` uses it |
-| Windows | Npcap | Decided. The SOEM driver already needs Npcap |
-| macOS | BPF through libpcap, with root or access to `/dev/bpf*` | Not decided |
+| Linux | `AF_PACKET` socket, with `CAP_NET_RAW` | Built (`libs/comm/ethernet_socket_linux.cc`). Measured |
+| Windows | Npcap | Built (`libs/comm/ethernet_socket_pcap.cc`). Measured: DCP and LLDP frames arrive. The SOEM driver already needs Npcap |
+| macOS | BPF through libpcap, with root or access to `/dev/bpf*` | Built (`libs/comm/ethernet_socket_pcap.cc`). Not measured |
 
-ListIdentity works over a normal UDP socket on every platform, without a privilege. A normal
-socket has two limits: the network adapter needs an IPv4 address, and the socket does not see an
-answer that the operating system drops. A broadcast to `255.255.255.255` can leave on another
-network adapter than the one the user selected. A broadcast to the subnet of the network adapter,
-such as 192.168.100.255, does not. Neither is measured on Windows or macOS.
+Motion Master sends ListIdentity as a whole Ethernet frame through the same raw access, not through
+a normal UDP socket. So the request leaves through the selected network adapter only, whatever the
+routing table says about `255.255.255.255`. The raw access also sees an answer that the operating
+system drops, such as an answer from a drive on another subnet. The network adapter still needs an
+IPv4 address, because the request carries it as the source address.
 
 Some network adapters handle LLDP in their own firmware and do not pass the frames to the
-operating system. Windows also has its own LLDP driver. Whether Npcap sees LLDP frames on Windows
-is not measured.
+operating system. Windows also has its own LLDP driver. Npcap on Windows sees the LLDP frames of
+the drives, measured on 2026-12-02 with Intel network adapters. It also sees LLDP frames of the
+host itself (#270).
 
-## Proposed design for discovery
+## Design of discovery
 
-This is the design in issue #58. It is not built.
+This is the design in issue #58. Issue #254 built it. The code is in
+`libs/comm/ethernet_discovery.cc`.
 
 1. In the Console, the user selects a network adapter, sets the discovery time, and clicks
    **Discover**.
 2. The Console calls `GET /api/ethernet/discovery?networkAdapter=<name>&durationMs=<ms>`.
 3. Motion Master sends DCP Identify All and ListIdentity at the same time and collects the answers
    for `durationMs`. The ListIdentity request sets the answer delay to `durationMs` minus 500 ms.
-   With a `durationMs` long enough for LLDP, it also listens for LLDP.
-4. Motion Master merges the answers into one row per drive.
+   Motion Master listens for LLDP for the whole time. A drive sends LLDP about every 30 s, so a
+   short `durationMs` catches an LLDP frame only by chance.
+4. Motion Master merges the answers into one row per drive. Two answers belong to one drive when
+   they carry the same IP address, other than 0.0.0.0, or the same MAC address.
 5. The user selects drives. For SPoE, the Console puts their addresses into
    `fieldbus.ipAddresses` and starts SPoE with `POST /api/init`.
+
+The same discovery is reachable in three more ways:
+
+- The command `motion-master discover-ethernet-devices --network-adapter eth0`, without a running
+  server. `--duration-ms` sets the discovery time, and `--json` prints the result as JSON.
+- `discover_ethernet_devices` in the Python client.
+- `discoverEthernetDevices` in the TypeScript client.
 
 `durationMs` is the one value that sets the timing. It sets how long Motion Master listens, and the
 answer delay of ListIdentity follows from it. A user who knows that a chain has many drives sets a
 longer time, and the drives spread their answers over a longer time. The answer delay is always
 shorter than the listen time, so no request can miss answers through its own settings.
-`durationMs` must be at least 1000 ms. The server refuses a smaller value with 400. An EtherNet/IP
+`durationMs` must be at least 1000 ms and at most 60000 ms, because the answer delay of
+ListIdentity is a 16-bit number of ms. The server refuses a value out of that range with 400. An EtherNet/IP
 stack can raise an answer delay below 500 ms to 500 ms. OpENer, the open-source stack, does, and
 its source names the EtherNet/IP specification as the reason. So the shortest delay that a drive
 surely keeps is 500 ms, and the shortest listen time is that delay plus the 500 ms margin. Whether
@@ -397,10 +437,13 @@ default. The help text of the field says to raise it for a long chain. So **Disc
 default, and its ListIdentity answers spread over up to 1500 ms. **Deep search** sends
 `durationMs=35000`, which includes LLDP.
 
-The response states the values that the request used, so the user sees what it did.
+The response states the values that the request used, so the user sees what it did. `warnings`
+lists what the discovery could not do, such as a ListIdentity request that was not sent because the
+network adapter has no IPv4 address.
 
 ```json
 {
+  "networkAdapter": "spoe0",
   "durationMs": 2000,
   "answerDelayMs": 1500,
   "devices": [
@@ -410,12 +453,14 @@ The response states the values that the request used, so the user sees what it d
       "name": "Actilink",
       "firmware": "ethernet-ip",
       "vendorId": 1783,
+      "deviceId": null,
       "productCode": 1025,
       "serialNumber": 1938,
       "sameSubnet": true,
       "foundBy": ["list-identity"]
     }
-  ]
+  ],
+  "warnings": []
 }
 ```
 
@@ -426,28 +471,25 @@ tells them apart is not known.
 
 Measurements still to make:
 
-1. DCP Identify All on a drive with PROFINET firmware.
-2. Two or more drives in a chain, for each method.
-3. A drive on another subnet than the host, for ListIdentity.
-4. A drive without an IP address, for LLDP and DHCP.
-5. A drive with EtherNet/IP - LXM firmware, code 39: does it answer ListIdentity, and how does its
+1. A drive without an IP address, for LLDP and DHCP.
+2. A drive with EtherNet/IP - LXM firmware, code 39: does it answer ListIdentity, and how does its
    answer differ from code 0?
-6. Whether SPoE runs on PROFINET firmware and on EtherNet/IP - LXM firmware.
-7. LLDP and ListIdentity on Windows with Npcap.
+3. Whether SPoE runs on PROFINET firmware and on EtherNet/IP - LXM firmware.
+4. Discovery on macOS.
+5. A network adapter without an IPv4 address.
 
 Decisions still to make:
 
 1. Whom the DHCP server answers: option A, B or C.
 2. Whether Motion Master also assigns addresses with DCP Set and the CIP write, or only with DHCP.
-3. Whether the LLDP listener runs only during a request or in the background.
-4. Discovery on macOS.
-5. The response delay factor of DCP Identify All, after its unit is checked.
-6. The largest `durationMs` that the server accepts.
+3. The response delay factor of DCP Identify All, after its unit is checked.
 
 ## References
 
 - Issue #58, Ethernet device discovery. It holds the design and the acceptance criteria.
+- Issue #254, which built discovery, and issue #270, the host that discovery lists as a drive.
 - Issue #36, the SPoE fieldbus driver.
+- `libs/comm/ethernet_discovery.cc` and `libs/comm/ethernet_socket_*.cc`, the discovery.
 - `hil/ethernet_discovery/main.cc`, the measurement program.
 - `libs/node/integro_variant.cc`, the fieldbus protocols of an Integro.
 - `somanet_software`: `eip_lldp_management.h`, `AppEIS_ApplicationFunctions.c`,

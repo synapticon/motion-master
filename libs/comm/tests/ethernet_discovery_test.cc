@@ -200,6 +200,28 @@ TEST(EthernetDiscoveryTest, TakesTheLldpMacAddressFromTheChassisId) {
   EXPECT_EQ(answer->name, "Actilink");
 }
 
+// The chassis ID of the LLDP frame is the drive, so only the source address names the sender.
+TEST(EthernetDiscoveryTest, IgnoresAnLldpFrameFromANetworkAdapterOfTheHost) {
+  const std::vector<MacAddress> hostMacAddresses = {kHost, kLldpSource};
+  EXPECT_TRUE(mm::comm::isFromHost(lldpFrame({192, 168, 1, 1}), hostMacAddresses));
+}
+
+TEST(EthernetDiscoveryTest, KeepsAnLldpFrameFromAnotherComputer) {
+  const std::vector<MacAddress> hostMacAddresses = {kHost};
+  EXPECT_FALSE(mm::comm::isFromHost(lldpFrame({192, 168, 100, 17}), hostMacAddresses));
+}
+
+TEST(EthernetDiscoveryTest, IgnoresADcpResponseFromANetworkAdapterOfTheHost) {
+  const std::vector<MacAddress> hostMacAddresses = {kHost, kDrive};
+  EXPECT_TRUE(mm::comm::isFromHost(dcpResponse(0x4D4D3538), hostMacAddresses));
+}
+
+TEST(EthernetDiscoveryTest, KeepsAFrameShorterThanAnEthernetHeader) {
+  const std::vector<uint8_t> frame(kLldpSource.begin(), kLldpSource.end());
+  const std::vector<MacAddress> hostMacAddresses = {kLldpSource};
+  EXPECT_FALSE(mm::comm::isFromHost(frame, hostMacAddresses));
+}
+
 TEST(EthernetDiscoveryTest, MergesTheAnswersOfOneDevice) {
   std::vector<DiscoveryAnswer> answers;
   answers.push_back(*mm::comm::parseDiscoveryFrame(listIdentityResponse()));

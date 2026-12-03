@@ -124,6 +124,15 @@ std::vector<uint8_t> makeListIdentity(const MacAddress& source, const Ipv4Addres
 /// response to a request of this program, a ListIdentity response, or an LLDP frame.
 std::optional<DiscoveryAnswer> parseDiscoveryFrame(std::span<const uint8_t> frame);
 
+/// @brief Returns true when the source MAC address of @p frame is one of @p hostMacAddresses.
+///
+/// Discovery ignores such a frame, because it comes from the computer of the server and not from a
+/// device. The socket on Linux drops only what this host sends on the same network adapter, pcap
+/// drops nothing, and a frame from another network adapter of this host can come back through the
+/// cable. The chassis ID of an LLDP frame from Windows is not a MAC address, so only the source
+/// address identifies such a frame.
+bool isFromHost(std::span<const uint8_t> frame, std::span<const MacAddress> hostMacAddresses);
+
 /// @brief Merges answers into one row per device.
 ///
 /// Two answers belong to one device when they carry the same IP address, other than 0.0.0.0, or
@@ -134,7 +143,8 @@ std::vector<DiscoveredEthernetDevice> mergeDiscoveryAnswers(
 /// @brief Finds the devices on @p networkAdapter.
 ///
 /// Sends DCP Identify All and ListIdentity at the same time, collects the answers for
-/// @p duration, and listens for LLDP during that time. Opens no connection to a device. Needs raw
+/// @p duration, and listens for LLDP during that time. Ignores every frame that a network adapter
+/// of this computer sent, see isFromHost. Opens no connection to a device. Needs raw
 /// access to the network adapter: CAP_NET_RAW on Linux, Npcap on Windows, and read and write access
 /// to /dev/bpf* on macOS.
 /// @param networkAdapter  The name of the network adapter, or its MAC address, as for the SOEM

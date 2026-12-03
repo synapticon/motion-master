@@ -1,0 +1,40 @@
+{
+  "name": "glscope",
+  "version": "6.0.0-alpha.132",
+  "description": "A fast time-series chart that draws with WebGL2.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/synapticon/motion-master.git",
+    "directory": "web/packages/glscope"
+  },
+  "homepage": "https://github.com/synapticon/motion-master/tree/main/web/packages/glscope#readme",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run"
+  },
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

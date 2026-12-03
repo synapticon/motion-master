@@ -19,6 +19,12 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- The npm package `glscope` is published at the version of this repository. It will hold the
+  WebGL2 chart that the Console uses, and it is MIT-licensed for use outside Motion Master. This
+  version holds no chart yet (#266).
+
 ## [6.0.0-alpha.132] - 2026-11-27
 
 ### Fixed

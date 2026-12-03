@@ -400,6 +400,14 @@ std::optional<DiscoveryAnswer> parseDiscoveryFrame(std::span<const uint8_t> fram
   return answer;
 }
 
+bool isFromHost(std::span<const uint8_t> frame, std::span<const MacAddress> hostMacAddresses) {
+  if (frame.size() < kEthernetHeaderSize) {
+    return false;
+  }
+  const MacAddress source = toMac(frame.subspan(6, 6));
+  return std::ranges::find(hostMacAddresses, source) != hostMacAddresses.end();
+}
+
 std::vector<DiscoveredEthernetDevice> mergeDiscoveryAnswers(
     std::span<const DiscoveryAnswer> answers, const std::optional<Ipv4Interface>& networkAdapter) {
   std::vector<DiscoveredEthernetDevice> devices;
@@ -460,6 +468,12 @@ std::expected<EthernetDiscoveryResult, std::string> discoverEthernetDevices(
   if (!mac) {
     return std::unexpected("the network adapter " + resolved->name + " has no MAC address");
   }
+  std::vector<MacAddress> hostMacAddresses;
+  for (const auto& adapter : enumerateNetworkAdapters()) {
+    if (auto hostMac = parseMac(adapter.macLinux)) {
+      hostMacAddresses.push_back(*hostMac);
+    }
+  }
   auto socket = EthernetSocket::open(resolved->name);
   if (!socket) {
     return std::unexpected(socket.error());
@@ -491,7 +505,7 @@ std::expected<EthernetDiscoveryResult, std::string> discoverEthernetDevices(
     if (!frame) {
       return std::unexpected("cannot receive on " + resolved->name + ": " + frame.error());
     }
-    if (!*frame) {
+    if (!*frame || isFromHost(**frame, hostMacAddresses)) {
       continue;
     }
     if (auto answer = parseDiscoveryFrame(**frame)) {

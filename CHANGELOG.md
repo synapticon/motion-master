@@ -19,6 +19,13 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ethernet device discovery no longer lists the computer of the server.** A computer that sends
+  LLDP, as Windows does, showed up as a row with its own IP address and computer name. Discovery now
+  ignores every frame whose source MAC address belongs to a network adapter of the computer, on
+  every platform (#270).
+
 ## [6.0.0-alpha.132] - 2026-11-27
 
 ### Fixed

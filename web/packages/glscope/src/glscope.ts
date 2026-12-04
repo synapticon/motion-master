@@ -315,10 +315,16 @@ const TOGGLE_OFFSET = 16;
 const TOGGLE_WIDTH = 15;
 /** The height of a grid toggle icon, in CSS pixels. */
 const TOGGLE_HEIGHT = 10;
+/** The thickness of the lines of a grid toggle icon, in CSS pixels. */
+const TOGGLE_LINE = 1.5;
+/** The distance between the two grid lines of a grid toggle icon, in CSS pixels. */
+const TOGGLE_LINE_GAP = 5;
+/** How far the grid lines of a grid toggle icon reach past its axis line, in CSS pixels. */
+const TOGGLE_OVERHANG = 2;
 /** The opacity of a grid toggle whose grid is hidden. */
 const TOGGLE_OFF_ALPHA = 0.35;
 /** The opacity of a grid toggle whose grid is hidden, while the mouse is over it. */
-const TOGGLE_HOVER_ALPHA = 0.7;
+const TOGGLE_HOVER_ALPHA = 0.55;
 
 /** The cell of one grid toggle, below a y axis of the last lane, in the band of the x axis. */
 interface GridToggle {
@@ -1239,11 +1245,11 @@ export class Glscope {
   }
 
   /**
-   * Draws the grid toggles on the axes canvas. Each is an axis corner in the colour of its axis:
-   * the axis line, the bottom edge, and two dashed grid lines that run from the axis line toward
-   * the plot. Only horizontal lines, because the toggle shows the grid of a y scale. A toggle whose
-   * grid is shown is drawn at full strength. One whose grid is hidden is faded, and less faded
-   * under the mouse, so it reads as a button and still reads as off.
+   * Draws the grid toggles on the axes canvas. Each icon is in the colour of its axis: an axis line
+   * on the side of its axis, crossed by two grid lines that reach a little past it, as ticks do on
+   * an axis. Only horizontal grid lines, because the toggle shows the grid of a y scale. A toggle
+   * whose grid is shown is drawn at full strength. One whose grid is hidden is faded, and less
+   * faded under the mouse, so it reads as a button and still reads as off.
    *
    * @param lanes The lanes.
    */
@@ -1254,10 +1260,12 @@ export class Glscope {
     const ratio = this.pixelRatio;
     /** The last lane, which the toggles belong to. */
     const last = lanes[lanes.length - 1];
-    /** Half the width of an icon. */
-    const halfWidth = (TOGGLE_WIDTH * ratio) / 2;
-    /** Half the height of an icon. */
-    const halfHeight = (TOGGLE_HEIGHT * ratio) / 2;
+    // The lines are filled rectangles on whole pixels, so they are sharp at every pixel ratio. A
+    // stroke of 1.5 px covers two pixel rows at part strength and looks pale on a 1x screen.
+    /** The thickness of a line, in whole device pixels. */
+    const thick = Math.max(1, Math.round(TOGGLE_LINE * ratio));
+    /** How far the grid lines reach past the axis line, in whole device pixels. */
+    const overhang = Math.max(1, Math.round(TOGGLE_OVERHANG * ratio));
     for (const toggle of this.gridToggleCells(lanes)) {
       /** The scale of the toggle. */
       const scale = this.scales.get(toggle.scale)!;
@@ -1269,38 +1277,37 @@ export class Glscope {
       const centerX = toggle.axisX + toggle.away * TOGGLE_OFFSET * ratio;
       /** The middle of the cell, from top to bottom. */
       const centerY = toggle.cell.top + toggle.cell.height / 2;
+      /** The left edge of the icon. */
+      const left = Math.round(centerX - (TOGGLE_WIDTH / 2) * ratio);
+      /** The right edge of the icon. */
+      const right = Math.round(centerX + (TOGGLE_WIDTH / 2) * ratio);
+      /** The top edge of the icon. */
+      const top = Math.round(centerY - (TOGGLE_HEIGHT / 2) * ratio);
+      /** The bottom edge of the icon. */
+      const bottom = Math.round(centerY + (TOGGLE_HEIGHT / 2) * ratio);
       /**
-       * The x of the icon's axis line. A left axis has the plot to its right, so the line is on the
-       * left of the icon and the grid lines run right. A right axis is mirrored.
+       * The left edge of the axis line. It stands where the real axis is: near the left of the icon
+       * for a left axis, near the right for a right axis.
        */
-      const axisLine = Math.round(toggle.away < 0 ? centerX - halfWidth : centerX + halfWidth);
-      /** The x where the icon's lines end, toward the plot. */
-      const far = toggle.away < 0 ? centerX + halfWidth : centerX - halfWidth;
-      /** The y of the icon's bottom edge. */
-      const bottom = Math.round(centerY + halfHeight);
+      const axisLeft = toggle.away < 0 ? left + overhang : right - overhang - thick;
       context.save();
       context.globalAlpha = shown
         ? 1
         : this.hoveredToggle === toggle.scale
           ? TOGGLE_HOVER_ALPHA
           : TOGGLE_OFF_ALPHA;
-      context.strokeStyle = color !== null ? toCssColor(color) : this.theme.axisText;
-      context.lineWidth = 1.5 * ratio;
+      context.fillStyle = color !== null ? toCssColor(color) : this.theme.axisText;
+      // All three lines go into one path and one fill, so where they cross is not drawn twice and
+      // keeps the same strength when the icon is faded.
       context.beginPath();
-      context.moveTo(axisLine, centerY - halfHeight);
-      context.lineTo(axisLine, bottom);
-      context.lineTo(far, bottom);
-      context.stroke();
-      context.lineWidth = ratio;
-      context.setLineDash([2 * ratio, 2 * ratio]);
-      context.beginPath();
-      /** Where the grid lines start: 2 px off the axis line, toward the plot. */
-      const start = axisLine - toggle.away * 2 * ratio;
-      for (const y of [centerY - halfHeight + ratio, centerY]) {
-        context.moveTo(start, crisp(y));
-        context.lineTo(far, crisp(y));
+      context.rect(axisLeft, top, thick, bottom - top);
+      for (const y of [
+        centerY - (TOGGLE_LINE_GAP / 2) * ratio,
+        centerY + (TOGGLE_LINE_GAP / 2) * ratio,
+      ]) {
+        context.rect(left, Math.round(y - thick / 2), right - left, thick);
       }
-      context.stroke();
+      context.fill();
       context.restore();
     }
   }

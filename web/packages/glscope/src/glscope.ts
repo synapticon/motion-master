@@ -17,6 +17,11 @@ export interface GlscopeOptions {
   /** The rule that gives each trace a lane. `'one'` when not set. `setLayout` changes it later. */
   layout?: GlscopeLayout;
   /**
+   * The gap between two lanes, in CSS pixels. 12 when not set. A lane whose axis shows its unit
+   * above it gets at least the room for that line of text. `setLaneGap` changes it later.
+   */
+  laneGap?: number;
+  /**
    * The scales, by name, in the order their axes stack. A trace names its scale. One scale `y`
    * from -1 to 1 on the left when not set. `setScales` and `setScaleRange` change them later.
    */
@@ -207,6 +212,20 @@ function checkRange(range: [number, number]): [number, number] {
 }
 
 /**
+ * Checks the gap between two lanes.
+ *
+ * @param gap The gap, in CSS pixels.
+ * @returns The same gap.
+ * @throws When the gap is not a finite number of 0 or more.
+ */
+function checkLaneGap(gap: number): number {
+  if (!(gap >= 0) || !Number.isFinite(gap)) {
+    throw new Error(`glscope needs a lane gap of 0 or more, not ${gap}`);
+  }
+  return gap;
+}
+
+/**
  * Checks the visible span of x for live data.
  *
  * @param window The span, in the unit of x.
@@ -228,8 +247,8 @@ const EDGE = 10;
 const UNIT_ROOM = 24;
 /** The room below the plot for the x axis, in CSS pixels. */
 const X_AXIS_HEIGHT = 26;
-/** The gap between two lanes, in CSS pixels, when the lower lane shows no unit. */
-const LANE_GAP = 12;
+/** The gap between two lanes, in CSS pixels, when the options set none. */
+const DEFAULT_LANE_GAP = 12;
 
 /** One lane: its rectangle, its scales and its traces. */
 interface Lane {
@@ -462,6 +481,8 @@ export class Glscope {
   private scales: Map<string, Required<GlscopeScale>>;
   /** The rule that gives each trace a lane. */
   private layout: GlscopeLayout;
+  /** The gap between two lanes, in CSS pixels. */
+  private laneGap: number;
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
 
@@ -583,6 +604,7 @@ export class Glscope {
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(options.traces ?? []));
     this.scales = checkScales(options.scales ?? DEFAULT_SCALES);
     this.layout = checkLayout(options.layout ?? 'one');
+    this.laneGap = checkLaneGap(options.laneGap ?? DEFAULT_LANE_GAP);
     this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
@@ -873,12 +895,15 @@ export class Glscope {
         (name) => this.unitOf(name) !== '',
       );
     /**
-     * The room above each lane in device pixels: the top edge for the first lane, a gap for the
-     * others, and room for a line of text above a lane that shows a unit.
+     * The room above each lane in device pixels: the top edge for the first lane, the lane gap for
+     * the others. A lane that shows a unit gets at least the room for a line of text, also when
+     * the lane gap is smaller.
      */
-    const above = laneScales.map((names, index) =>
-      Math.round((showsUnit(names) ? UNIT_ROOM : index === 0 ? EDGE : LANE_GAP) * ratio),
-    );
+    const above = laneScales.map((names, index) => {
+      /** The room without a unit. */
+      const plain = index === 0 ? EDGE : this.laneGap;
+      return Math.round((showsUnit(names) ? Math.max(UNIT_ROOM, plain) : plain) * ratio);
+    });
     /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
     const left = Math.round(room('left') * ratio);
     /** The width shared by every lane. */
@@ -1357,6 +1382,17 @@ export class Glscope {
    */
   setLayout(layout: GlscopeLayout): void {
     this.layout = checkLayout(layout);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the gap between two lanes, and draws in the next frame. The data stays.
+   *
+   * @param gap The gap, in CSS pixels. A lane that shows a unit keeps the room for it.
+   * @throws When the gap is not a finite number of 0 or more. The gap then stays as it was.
+   */
+  setLaneGap(gap: number): void {
+    this.laneGap = checkLaneGap(gap);
     this.requestDraw();
   }
 

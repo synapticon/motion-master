@@ -178,11 +178,14 @@ const HEX_INPUT = 'h-[38px] w-[104px] border border-grey-700 bg-transparent px-2
 function NumberField({
   label,
   value,
+  min = 1,
   onChange,
   onCommit,
 }: {
   label: string;
   value: string;
+  /** The lowest value the arrows of the field go to. */
+  min?: number;
   onChange: (value: string) => void;
   onCommit?: () => void;
 }) {
@@ -191,7 +194,7 @@ function NumberField({
       {label}
       <input
         type="number"
-        min={1}
+        min={min}
         className={INPUT}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -500,6 +503,12 @@ function GeneratorPanel({
   );
 }
 
+/** Returns the text as a finite number of 0 or more, or `undefined` when it is not one. */
+function nonNegativeNumber(text: string): number | undefined {
+  const value = Number(text);
+  return text.trim() !== '' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 /** Returns the text as a whole number larger than 0, or `undefined` when it is not one. */
 function positiveInteger(text: string): number | undefined {
   const value = Number(text);
@@ -516,6 +525,7 @@ function Chart({
   tracesRef,
   scalesRef,
   layoutRef,
+  laneGapRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -526,6 +536,7 @@ function Chart({
   tracesRef: RefObject<GlscopeTrace[]>;
   scalesRef: RefObject<Record<string, GlscopeScale>>;
   layoutRef: RefObject<GlscopeLayout>;
+  laneGapRef: RefObject<number>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -546,6 +557,7 @@ function Chart({
       traces: tracesRef.current,
       scales: scalesRef.current,
       layout: layoutRef.current,
+      laneGap: laneGapRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -558,6 +570,7 @@ function Chart({
     };
   }, [
     capacity,
+    laneGapRef,
     layoutRef,
     reductionRef,
     scalesRef,
@@ -596,6 +609,9 @@ export default function App() {
   const [laneCountText, setLaneCountText] = useState('1');
   const [layout, setLayout] = useState<GlscopeLayout>('one');
   const layoutRef = useRef<GlscopeLayout>('one');
+  // The lane gap as typed, and the last valid gap.
+  const [laneGapText, setLaneGapText] = useState('12');
+  const laneGapRef = useRef(12);
   // The generator settings as typed, and the last good settings, which the live timer reads.
   const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
   const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
@@ -755,6 +771,15 @@ export default function App() {
     scopeRef.current?.setLayout(next);
   }
 
+  function changeLaneGap(text: string) {
+    setLaneGapText(text);
+    const value = nonNegativeNumber(text);
+    if (value !== undefined) {
+      laneGapRef.current = value;
+      scopeRef.current?.setLaneGap(value);
+    }
+  }
+
   /**
    * Takes the typed generator settings when they are good. Live data uses them from the next row.
    */
@@ -905,6 +930,12 @@ export default function App() {
             </select>
           </label>
           <NumberField
+            label="Lane gap (CSS px)"
+            value={laneGapText}
+            min={0}
+            onChange={changeLaneGap}
+          />
+          <NumberField
             label={`Groups (1 to ${MAX_GROUPS})`}
             value={groupCountText}
             onChange={(text) => changeSpread('groups', text)}
@@ -978,6 +1009,7 @@ export default function App() {
           windowRef={windowRef}
           scalesRef={scalesRef}
           layoutRef={layoutRef}
+          laneGapRef={laneGapRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />

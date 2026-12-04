@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseHexColor, toCssColor } from '../src/color.ts';
+import { mixColor, parseHexColor, toCssColor } from '../src/color.ts';
 
 describe('parseHexColor', () => {
   it('reads #rrggbb as an opaque colour', () => {
@@ -38,5 +38,16 @@ describe('toCssColor', () => {
 
   it('gives back the colour that parseHexColor read', () => {
     expect(toCssColor(parseHexColor('#e0004d'))).toBe('rgba(224, 0, 77, 1)');
+  });
+});
+
+describe('mixColor', () => {
+  it('returns the first colour at 0 and the second at 1', () => {
+    expect(mixColor([1, 0, 0, 1], [0, 0, 1, 0.5], 0)).toEqual([1, 0, 0, 1]);
+    expect(mixColor([1, 0, 0, 1], [0, 0, 1, 0.5], 1)).toEqual([0, 0, 1, 0.5]);
+  });
+
+  it('moves every channel part of the way, alpha too', () => {
+    expect(mixColor([1, 0, 0.2, 1], [0, 1, 0.6, 0], 0.75)).toEqual([0.25, 0.75, 0.5, 0.25]);
   });
 });

@@ -1,4 +1,5 @@
-import { parseHexColor, toCssColor, type Rgba } from './color.ts';
+import { mixColor, parseHexColor, toCssColor, type Rgba } from './color.ts';
+import { gridShown } from './grid.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
@@ -47,6 +48,18 @@ export interface GlscopeOptions {
    * On when not set. `setReduction` changes it later.
    */
   reduction?: boolean;
+  /**
+   * Whether the chart shows a grid toggle below each y axis of the last lane, when that lane has
+   * more than one scale. A click on a toggle shows or hides the grid of its scale. On when not set.
+   * `setGridToggles` changes it later.
+   */
+  gridToggles?: boolean;
+  /**
+   * Called after a click on a grid toggle, with the name of the scale and whether its grid is now
+   * shown. A page that keeps its own copy of the scales updates it here, so a later `setScales`
+   * keeps the grid the user chose.
+   */
+  onGridChange?: (scale: string, shown: boolean) => void;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -109,7 +122,16 @@ export interface GlscopeScale {
   range: [number, number];
   /** Whether its axis is drawn. Drawn when not set. */
   axis?: boolean;
+  /**
+   * Whether its horizontal grid is drawn in a lane with several scales. When not set, only the
+   * first scale of such a lane draws its grid. A lane with one scale always draws its grid.
+   * `setScaleGrid` changes it later, and so does a click on its grid toggle.
+   */
+  grid?: boolean;
 }
+
+/** A scale after the check: `axis` filled in, `grid` still unset when the page did not set it. */
+type CheckedScale = Required<Omit<GlscopeScale, 'grid'>> & { grid: boolean | undefined };
 
 /** The scales when the page sets none. */
 const DEFAULT_SCALES: Record<string, GlscopeScale> = { y: { side: 'left', range: [-1, 1] } };
@@ -119,21 +141,25 @@ const DEFAULT_SCALES: Record<string, GlscopeScale> = { y: { side: 'left', range:
  *
  * @param scales The scales the page gave, by name.
  * @returns A copy of each scale in a map, in the order of the page, with `axis` filled in.
- * @throws When there is no scale, when a side is not `left` or `right`, or when a range is not
- *   valid. The message names the scale.
+ * @throws When there is no scale, when a side is not `left` or `right`, when a range is not valid,
+ *   or when `grid` is set and not a boolean. The message names the scale.
  */
-function checkScales(scales: Record<string, GlscopeScale>): Map<string, Required<GlscopeScale>> {
+function checkScales(scales: Record<string, GlscopeScale>): Map<string, CheckedScale> {
   /** The checked scales. */
-  const checked = new Map<string, Required<GlscopeScale>>();
+  const checked = new Map<string, CheckedScale>();
   for (const [name, scale] of Object.entries(scales)) {
     if (scale.side !== 'left' && scale.side !== 'right') {
       throw new Error(`glscope scale ${name} needs the side left or right, not ${scale.side}`);
+    }
+    if (scale.grid !== undefined && typeof scale.grid !== 'boolean') {
+      throw new Error(`glscope scale ${name} needs a grid of true or false, not ${scale.grid}`);
     }
     try {
       checked.set(name, {
         side: scale.side,
         range: checkRange(scale.range),
         axis: scale.axis ?? true,
+        grid: scale.grid,
       });
     } catch (error) {
       throw new Error(`glscope scale ${name}: ${(error as Error).message}`, { cause: error });
@@ -280,6 +306,31 @@ const Y_LABEL_ROOM = 40;
 const TICK_LENGTH = 4;
 /** The distance from an axis line to its numbers, in CSS pixels. */
 const LABEL_GAP = 6;
+/**
+ * The distance from an axis line to the centre of its grid toggle, in CSS pixels. The toggle lies
+ * where the numbers of the axis start, so it stays next to its own axis when axes stack.
+ */
+const TOGGLE_OFFSET = 16;
+/** The width of a grid toggle icon, in CSS pixels. */
+const TOGGLE_WIDTH = 15;
+/** The height of a grid toggle icon, in CSS pixels. */
+const TOGGLE_HEIGHT = 10;
+/** The opacity of a grid toggle whose grid is hidden. */
+const TOGGLE_OFF_ALPHA = 0.35;
+/** The opacity of a grid toggle whose grid is hidden, while the mouse is over it. */
+const TOGGLE_HOVER_ALPHA = 0.7;
+
+/** The cell of one grid toggle, below a y axis of the last lane, in the band of the x axis. */
+interface GridToggle {
+  /** The name of the scale whose grid the toggle shows or hides. */
+  scale: string;
+  /** The cell in device pixels. A click anywhere in it flips the grid. */
+  cell: PixelRect;
+  /** The x of the axis line, in the middle of a pixel. */
+  axisX: number;
+  /** The direction away from the plot: -1 for a left axis, 1 for a right axis. */
+  away: -1 | 1;
+}
 
 /** The visible range of the data, in data units, at full precision. */
 interface View {
@@ -478,13 +529,19 @@ export class Glscope {
   /** The colour of each trace, parsed into the form WebGL takes, in the order of `traces`. */
   private traceColors: Rgba[];
   /** The scales by name, in the order their axes stack. */
-  private scales: Map<string, Required<GlscopeScale>>;
+  private scales: Map<string, CheckedScale>;
   /** The rule that gives each trace a lane. */
   private layout: GlscopeLayout;
   /** The gap between two lanes, in CSS pixels. */
   private laneGap: number;
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
+  /** Whether the chart shows the grid toggles. */
+  private gridToggles: boolean;
+  /** Called after a click on a grid toggle, or `undefined` when the page passed nothing. */
+  private readonly onGridChange: ((scale: string, shown: boolean) => void) | undefined;
+  /** The scale of the grid toggle under the mouse, or `null` when the mouse is over none. */
+  private hoveredToggle: string | null = null;
 
   /** The linked shader program that draws the traces. */
   private readonly program: WebGLProgram;
@@ -612,6 +669,8 @@ export class Glscope {
     }
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
+    this.gridToggles = options.gridToggles ?? true;
+    this.onGridChange = options.onGridChange;
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -666,6 +725,11 @@ export class Glscope {
     gl.vertexAttribPointer(aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
     gl.vertexAttribPointer(aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
     gl.bindVertexArray(null);
+
+    // The root takes the mouse for every canvas. The handlers find what lies under the mouse.
+    this.root.addEventListener('pointermove', (event) => this.pointerMove(event));
+    this.root.addEventListener('pointerleave', () => this.setHoveredToggle(null));
+    this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -960,12 +1024,13 @@ export class Glscope {
       if (view !== null && xTicks !== null && rect.width > 0 && rect.height > 0) {
         /** The number of y ticks that fit: about one per `Y_LABEL_ROOM` CSS pixels. */
         const yTickCount = rect.height / (Y_LABEL_ROOM * ratio);
-        /** The first scale of the lane. Its horizontal grid lines are drawn. */
-        const firstScale = lane.scales.length > 0 ? this.scales.get(lane.scales[0])! : null;
+        /** The scales of the lane whose horizontal grid lines are drawn. */
+        const gridScales = lane.scales.filter((name) =>
+          gridShown(lane.scales, name, this.scales.get(name)!.grid),
+        );
 
-        // The grid: a vertical line at each x tick, and a horizontal line at each tick of the
-        // first scale of the lane. One scale only, because the ticks of two scales rarely line up.
-        // The grid lies on this canvas, behind the traces, so it never covers one.
+        // The grid lies on this canvas, behind the traces, so it never covers one. First a
+        // vertical line at each x tick.
         context.strokeStyle = theme.grid;
         context.beginPath();
         for (const value of xTicks.values) {
@@ -974,15 +1039,30 @@ export class Glscope {
           context.moveTo(x, rect.top);
           context.lineTo(x, rect.top + rect.height);
         }
-        if (firstScale !== null) {
-          for (const value of ticks(...firstScale.range, yTickCount).values) {
+        context.stroke();
+        // Then a horizontal line at each tick of each scale whose grid is shown. One grid takes the
+        // grid colour. Several grids each take a faded copy of their axis colour, so a reader can
+        // tell which grid belongs to which axis.
+        for (const name of gridScales) {
+          /** The range of the scale. */
+          const range = this.scales.get(name)!.range;
+          /** The colour of the scale's axis, or `null` when no trace is on it. */
+          const color = this.axisColor(name);
+          context.strokeStyle =
+            gridScales.length === 1 || color === null
+              ? theme.grid
+              : toCssColor(
+                  mixColor(color, parseHexColor(theme.plotBackground), theme.scaleGridFade),
+                );
+          context.beginPath();
+          for (const value of ticks(...range, yTickCount).values) {
             /** The y of the line, in the middle of a pixel. */
-            const y = crisp(yToPixel(value, firstScale.range, rect));
+            const y = crisp(yToPixel(value, range, rect));
             context.moveTo(rect.left, y);
             context.lineTo(rect.left + rect.width, y);
           }
+          context.stroke();
         }
-        context.stroke();
 
         context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
         for (const side of ['left', 'right'] as const) {
@@ -1019,12 +1099,14 @@ export class Glscope {
       const label = formatTime(value, xTicks.step);
       /** Half the width of the label, which is centred on its tick. */
       const half = context.measureText(label).width / 2;
-      // A label near an edge of the canvas would be cut off, so it is left out. The tick stays.
-      if (x - half >= 0 && x + half <= this.axesCanvas.width) {
-        context.fillText(label, x, bottom + (LABEL_GAP + 1) * ratio);
-      }
+      // A label near an edge of the plot moves inside it, so it is not cut off at the edge of the
+      // canvas and does not cover a grid toggle below a y axis. The tick stays where it is.
+      /** The x of the label's centre. */
+      const labelX = Math.min(Math.max(x, last.left + half), last.left + last.width - half);
+      context.fillText(label, labelX, bottom + (LABEL_GAP + 1) * ratio);
     }
     context.stroke();
+    this.drawGridToggles(lanes);
   }
 
   /**
@@ -1063,12 +1145,10 @@ export class Glscope {
     );
     /** The direction away from the plot: -1 to the left, 1 to the right. */
     const away = side === 'left' ? -1 : 1;
-    /** The first trace on the scale, whose colour the axis takes. */
-    const first = this.traces.findIndex((trace) => this.scaleName(trace) === name);
+    /** The colour of the axis, or `null` when no trace is on its scale. */
+    const color = this.axisColor(name);
     context.strokeStyle = context.fillStyle =
-      first >= 0
-        ? toCssColor(boostColor(this.traceColors[first], this.theme.boost))
-        : this.theme.axisText;
+      color !== null ? toCssColor(color) : this.theme.axisText;
     context.beginPath();
     context.moveTo(axisX, plot.top);
     context.lineTo(axisX, plot.top + plot.height);
@@ -1100,6 +1180,196 @@ export class Glscope {
         plot.top - (this.theme.fontSize / 2 + 3) * ratio,
       );
     }
+  }
+
+  /**
+   * The colour of a y axis: the colour of the first trace on its scale, boosted like the trace.
+   *
+   * @param name The name of the scale.
+   * @returns The colour, or `null` when no trace is on the scale. The axis then takes the axis
+   *   colour of the theme.
+   */
+  private axisColor(name: string): Rgba | null {
+    /** The first trace on the scale. */
+    const first = this.traces.findIndex((trace) => this.scaleName(trace) === name);
+    return first >= 0 ? boostColor(this.traceColors[first], this.theme.boost) : null;
+  }
+
+  /**
+   * The grid toggles: one cell below each y axis of the last lane, in the band of the x axis,
+   * which is empty there. Axes stack outward, `AXIS_WIDTH` each, as `drawYAxis` places them.
+   *
+   * @param lanes The lanes.
+   * @returns The toggles. None when the toggles are off, or when the last lane has one scale,
+   *   because a lane with one scale always draws its grid.
+   */
+  private gridToggleCells(lanes: Lane[]): GridToggle[] {
+    /** The last lane. */
+    const last = lanes[lanes.length - 1];
+    if (!this.gridToggles || last.scales.length < 2) {
+      return [];
+    }
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The plot area of the last lane. */
+    const plot = last.rect;
+    /** The width of one axis in device pixels. */
+    const width = AXIS_WIDTH * ratio;
+    /** The top of the cells: the bottom edge of the last lane. */
+    const top = plot.top + plot.height;
+    return (['left', 'right'] as const).flatMap((side) =>
+      this.axesOn(last.scales, side).map((scale, place) => {
+        /** The distance of the axis from the plot, as `drawYAxis` computes it. */
+        const offset = Math.round(place * width);
+        return {
+          scale,
+          cell: {
+            left: side === 'left' ? plot.left - offset - width : plot.left + plot.width + offset,
+            top,
+            width,
+            height: this.axesCanvas.height - top,
+          },
+          axisX: crisp(
+            side === 'left' ? plot.left - 2 - offset : plot.left + plot.width + 1 + offset,
+          ),
+          away: side === 'left' ? -1 : 1,
+        } satisfies GridToggle;
+      }),
+    );
+  }
+
+  /**
+   * Draws the grid toggles on the axes canvas. Each is an axis corner in the colour of its axis:
+   * the axis line, the bottom edge, and two dashed grid lines that run from the axis line toward
+   * the plot. Only horizontal lines, because the toggle shows the grid of a y scale. A toggle whose
+   * grid is shown is drawn at full strength. One whose grid is hidden is faded, and less faded
+   * under the mouse, so it reads as a button and still reads as off.
+   *
+   * @param lanes The lanes.
+   */
+  private drawGridToggles(lanes: Lane[]): void {
+    /** The 2D context of the axes canvas. */
+    const context = this.axesContext;
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The last lane, which the toggles belong to. */
+    const last = lanes[lanes.length - 1];
+    /** Half the width of an icon. */
+    const halfWidth = (TOGGLE_WIDTH * ratio) / 2;
+    /** Half the height of an icon. */
+    const halfHeight = (TOGGLE_HEIGHT * ratio) / 2;
+    for (const toggle of this.gridToggleCells(lanes)) {
+      /** The scale of the toggle. */
+      const scale = this.scales.get(toggle.scale)!;
+      /** Whether the last lane draws the grid of the scale. */
+      const shown = gridShown(last.scales, toggle.scale, scale.grid);
+      /** The colour of the axis, or `null` when no trace is on the scale. */
+      const color = this.axisColor(toggle.scale);
+      /** The centre of the icon. */
+      const centerX = toggle.axisX + toggle.away * TOGGLE_OFFSET * ratio;
+      /** The middle of the cell, from top to bottom. */
+      const centerY = toggle.cell.top + toggle.cell.height / 2;
+      /**
+       * The x of the icon's axis line. A left axis has the plot to its right, so the line is on the
+       * left of the icon and the grid lines run right. A right axis is mirrored.
+       */
+      const axisLine = Math.round(toggle.away < 0 ? centerX - halfWidth : centerX + halfWidth);
+      /** The x where the icon's lines end, toward the plot. */
+      const far = toggle.away < 0 ? centerX + halfWidth : centerX - halfWidth;
+      /** The y of the icon's bottom edge. */
+      const bottom = Math.round(centerY + halfHeight);
+      context.save();
+      context.globalAlpha = shown
+        ? 1
+        : this.hoveredToggle === toggle.scale
+          ? TOGGLE_HOVER_ALPHA
+          : TOGGLE_OFF_ALPHA;
+      context.strokeStyle = color !== null ? toCssColor(color) : this.theme.axisText;
+      context.lineWidth = 1.5 * ratio;
+      context.beginPath();
+      context.moveTo(axisLine, centerY - halfHeight);
+      context.lineTo(axisLine, bottom);
+      context.lineTo(far, bottom);
+      context.stroke();
+      context.lineWidth = ratio;
+      context.setLineDash([2 * ratio, 2 * ratio]);
+      context.beginPath();
+      /** Where the grid lines start: 2 px off the axis line, toward the plot. */
+      const start = axisLine - toggle.away * 2 * ratio;
+      for (const y of [centerY - halfHeight + ratio, centerY]) {
+        context.moveTo(start, crisp(y));
+        context.lineTo(far, crisp(y));
+      }
+      context.stroke();
+      context.restore();
+    }
+  }
+
+  /**
+   * The grid toggle under a point of the root element.
+   *
+   * @param event The mouse event.
+   * @returns The toggle, or `undefined` when the point lies on none.
+   */
+  private gridToggleAt(event: PointerEvent): GridToggle | undefined {
+    /** The root on the page, in CSS pixels. */
+    const box = this.root.getBoundingClientRect();
+    /** The point in device pixels, from the top left corner of the canvases. */
+    const x = (event.clientX - box.left) * this.pixelRatio;
+    /** The point in device pixels, from the top edge. */
+    const y = (event.clientY - box.top) * this.pixelRatio;
+    return this.gridToggleCells(this.lanes()).find(
+      ({ cell }) =>
+        x >= cell.left && x < cell.left + cell.width && y >= cell.top && y < cell.top + cell.height,
+    );
+  }
+
+  /**
+   * Notes the grid toggle under the mouse, and draws again when it changed. The mouse pointer
+   * turns into a hand over a toggle, as over a link.
+   *
+   * @param scale The scale of the toggle under the mouse, or `null` for none.
+   */
+  private setHoveredToggle(scale: string | null): void {
+    if (scale === this.hoveredToggle) {
+      return;
+    }
+    this.hoveredToggle = scale;
+    this.root.style.cursor = scale === null ? '' : 'pointer';
+    this.requestDraw();
+  }
+
+  /**
+   * Follows the mouse over the chart.
+   *
+   * @param event The mouse event.
+   */
+  private pointerMove(event: PointerEvent): void {
+    this.setHoveredToggle(this.gridToggleAt(event)?.scale ?? null);
+  }
+
+  /**
+   * Takes a press of a mouse button. A press of the main button on a grid toggle shows or hides
+   * the grid of its scale, and tells the page through `onGridChange`.
+   *
+   * @param event The mouse event.
+   */
+  private pointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
+    /** The toggle under the mouse. */
+    const toggle = this.gridToggleAt(event);
+    if (toggle === undefined) {
+      return;
+    }
+    /** The last lane, whose toggles these are. */
+    const last = this.lanes().at(-1)!;
+    /** The scale of the toggle. */
+    const scale = this.scales.get(toggle.scale)!;
+    scale.grid = !gridShown(last.scales, toggle.scale, scale.grid);
+    this.requestDraw();
+    this.onGridChange?.(toggle.scale, scale.grid);
   }
 
   /**
@@ -1405,6 +1675,37 @@ export class Glscope {
    */
   setScales(scales: Record<string, GlscopeScale>): void {
     this.scales = checkScales(scales);
+    this.requestDraw();
+  }
+
+  /**
+   * Shows or hides the horizontal grid of one scale, in every lane with several scales that shows
+   * it, and draws in the next frame. A lane with one scale always draws its grid.
+   *
+   * @param name The name of the scale.
+   * @param shown Whether to draw its grid.
+   * @throws When the scale does not exist.
+   */
+  setScaleGrid(name: string, shown: boolean): void {
+    /** The scale. */
+    const scale = this.scales.get(name);
+    if (scale === undefined) {
+      throw new Error(`glscope has no scale ${name}`);
+    }
+    scale.grid = shown;
+    this.requestDraw();
+  }
+
+  /**
+   * Shows or hides the grid toggles below the y axes of the last lane, and draws in the next frame.
+   *
+   * @param on Whether to show them.
+   */
+  setGridToggles(on: boolean): void {
+    this.gridToggles = on;
+    if (!on) {
+      this.setHoveredToggle(null);
+    }
     this.requestDraw();
   }
 

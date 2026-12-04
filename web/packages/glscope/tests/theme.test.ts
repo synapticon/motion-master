@@ -35,6 +35,10 @@ describe('checkTheme', () => {
     expect(() => checkTheme({ ...lightTheme, boost })).toThrow(/field boost/);
   });
 
+  it.each([-0.1, 1.1, NaN])('refuses a scale grid fade of %d', (scaleGridFade) => {
+    expect(() => checkTheme({ ...lightTheme, scaleGridFade })).toThrow(/field scaleGridFade/);
+  });
+
   it.each([0, -1, Infinity, NaN])('refuses a font size of %d', (fontSize) => {
     expect(() => checkTheme({ ...lightTheme, fontSize })).toThrow(/field fontSize/);
   });

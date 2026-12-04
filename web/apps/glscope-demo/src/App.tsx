@@ -97,6 +97,8 @@ interface ScaleRow {
   minText: string;
   maxText: string;
   axis: boolean;
+  // 'auto' leaves `grid` unset, so the chart picks: the first scale of a lane draws its grid.
+  grid: 'auto' | 'on' | 'off';
 }
 
 /** The scale rows at start: the sides alternate, so axes appear on both sides. */
@@ -105,6 +107,7 @@ const DEFAULT_SCALE_ROWS: ScaleRow[] = Array.from({ length: MAX_SCALES }, (_, in
   minText: '-1.2',
   maxText: '1.2',
   axis: true,
+  grid: 'auto',
 }));
 
 /**
@@ -123,6 +126,7 @@ function toScales(rows: ScaleRow[], count: number): Record<string, GlscopeScale>
       side: row.side,
       range: [Number(row.minText), Number(row.maxText)],
       axis: row.axis,
+      grid: row.grid === 'auto' ? undefined : row.grid === 'on',
     };
   });
   return scales;
@@ -358,6 +362,18 @@ function ThemePanel({
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Scale grid fade
+          <input
+            type="number"
+            min={0}
+            max={1}
+            step={0.05}
+            className={INPUT}
+            value={theme.scaleGridFade}
+            onChange={(event) => onChange({ ...theme, scaleGridFade: Number(event.target.value) })}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
           Font family
           <input
             type="text"
@@ -526,6 +542,8 @@ function Chart({
   scalesRef,
   layoutRef,
   laneGapRef,
+  gridTogglesRef,
+  gridChangeRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -537,6 +555,8 @@ function Chart({
   scalesRef: RefObject<Record<string, GlscopeScale>>;
   layoutRef: RefObject<GlscopeLayout>;
   laneGapRef: RefObject<number>;
+  gridTogglesRef: RefObject<boolean>;
+  gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -558,6 +578,9 @@ function Chart({
       scales: scalesRef.current,
       layout: layoutRef.current,
       laneGap: laneGapRef.current,
+      gridToggles: gridTogglesRef.current,
+      // Through the ref, so the chart always calls the handler of the latest render.
+      onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -570,6 +593,8 @@ function Chart({
     };
   }, [
     capacity,
+    gridChangeRef,
+    gridTogglesRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -632,6 +657,20 @@ export default function App() {
   const scaleCountRef = useRef(1);
   const scalesRef = useRef(toScales(DEFAULT_SCALE_ROWS, 1));
   const [scaleError, setScaleError] = useState<string | null>(null);
+  const [gridToggles, setGridToggles] = useState(true);
+  const gridTogglesRef = useRef(true);
+  // A click on a grid toggle in the chart. The scale row and the chart's scales take the new grid,
+  // so the next change of a scale row keeps it.
+  const gridChangeRef = useRef((scale: string, shown: boolean) => {
+    const grid = shown ? 'on' : 'off';
+    setScaleRows((rows) =>
+      rows.map((row, index) => (scaleName(index) === scale ? { ...row, grid } : row)),
+    );
+    scalesRef.current = {
+      ...scalesRef.current,
+      [scale]: { ...scalesRef.current[scale], grid: shown },
+    };
+  });
   const [yFormatName, setYFormatName] = useState('SI prefix');
   const yFormatRef = useRef<TickFormat>(Y_FORMATS['SI prefix']);
 
@@ -856,6 +895,12 @@ export default function App() {
     scopeRef.current?.setYTickFormat(Y_FORMATS[name]);
   }
 
+  function switchGridToggles() {
+    gridTogglesRef.current = !gridToggles;
+    setGridToggles(!gridToggles);
+    scopeRef.current?.setGridToggles(!gridToggles);
+  }
+
   function switchReduction() {
     reductionRef.current = !reduction;
     setReduction(!reduction);
@@ -962,6 +1007,10 @@ export default function App() {
               ))}
             </select>
           </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input type="checkbox" checked={gridToggles} onChange={switchGridToggles} />
+            Grid toggles
+          </label>
         </div>
         {scaleRows.slice(0, scaleCountRef.current).map((row, index) => (
           <div key={index} className="flex flex-wrap items-end gap-3">
@@ -997,6 +1046,20 @@ export default function App() {
               />
               Axis visible
             </label>
+            <label className="flex flex-col gap-1 text-xs text-grey-600">
+              Grid
+              <select
+                className={INPUT}
+                value={row.grid}
+                onChange={(event) =>
+                  changeScaleRow(index, { grid: event.target.value as ScaleRow['grid'] })
+                }
+              >
+                <option value="auto">auto</option>
+                <option value="on">on</option>
+                <option value="off">off</option>
+              </select>
+            </label>
           </div>
         ))}
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
@@ -1010,6 +1073,8 @@ export default function App() {
           scalesRef={scalesRef}
           layoutRef={layoutRef}
           laneGapRef={laneGapRef}
+          gridTogglesRef={gridTogglesRef}
+          gridChangeRef={gridChangeRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />

@@ -32,6 +32,13 @@ export interface GlscopeTheme {
    * way toward white, which suits a dark background. -0.3 moves it 30 % toward black. From -1 to 1.
    */
   boost: number;
+  /**
+   * How far the grid of a scale moves from the colour of its axis toward the plot background, when
+   * a lane draws the grids of several scales. Each grid then shows which axis it belongs to. 0
+   * draws the grid in the axis colour, 1 hides it. From 0 to 1. A lane that draws one grid uses
+   * `grid` instead.
+   */
+  scaleGridFade: number;
   /** The font family of the axis numbers and the labels, as in CSS, such as `monospace`. */
   fontFamily: string;
   /** The font size of the axis numbers and the labels, in CSS pixels. */
@@ -50,6 +57,7 @@ export const lightTheme: Readonly<GlscopeTheme> = Object.freeze({
   selection: '#0000000d',
   labelBackground: '#ffffffe0',
   boost: 0,
+  scaleGridFade: 0.75,
   fontFamily: 'monospace',
   fontSize: 11,
 });
@@ -66,6 +74,7 @@ export const darkTheme: Readonly<GlscopeTheme> = Object.freeze({
   selection: '#ffffff0f',
   labelBackground: '#1d2126e0',
   boost: 0.3,
+  scaleGridFade: 0.75,
   fontFamily: 'monospace',
   fontSize: 11,
 });
@@ -88,8 +97,9 @@ const COLOR_FIELDS = [
  *
  * @param theme The theme to check.
  * @returns A copy of the theme, so a later change to the page's object does not reach the chart.
- * @throws When a colour is not a hex colour, when `boost` is outside -1 to 1, when the font size is
- *   not larger than 0, or when the font family is empty. The message names the field.
+ * @throws When a colour is not a hex colour, when `boost` is outside -1 to 1, when
+ *   `scaleGridFade` is outside 0 to 1, when the font size is not larger than 0, or when the font
+ *   family is empty. The message names the field.
  */
 export function checkTheme(theme: GlscopeTheme): GlscopeTheme {
   for (const field of COLOR_FIELDS) {
@@ -103,6 +113,11 @@ export function checkTheme(theme: GlscopeTheme): GlscopeTheme {
   }
   if (!(theme.boost >= -1 && theme.boost <= 1)) {
     throw new Error(`glscope theme field boost must be from -1 to 1, not ${theme.boost}`);
+  }
+  if (!(theme.scaleGridFade >= 0 && theme.scaleGridFade <= 1)) {
+    throw new Error(
+      `glscope theme field scaleGridFade must be from 0 to 1, not ${theme.scaleGridFade}`,
+    );
   }
   if (!(theme.fontSize > 0) || !Number.isFinite(theme.fontSize)) {
     throw new Error(`glscope theme field fontSize must be larger than 0, not ${theme.fontSize}`);

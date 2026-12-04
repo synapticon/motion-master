@@ -49,3 +49,20 @@ export function toCssColor(color: Rgba): string {
   const [red, green, blue] = color.slice(0, 3).map((channel) => Math.round(channel * 255));
   return `rgba(${red}, ${green}, ${blue}, ${color[3]})`;
 }
+
+/**
+ * Moves one colour part of the way toward another. Each of red, green, blue and alpha moves.
+ *
+ * @param from The colour to start from.
+ * @param to The colour to move toward.
+ * @param amount How far to move, from 0 to 1. 0 returns `from`, 1 returns `to`.
+ * @returns The mixed colour.
+ */
+export function mixColor(from: Rgba, to: Rgba, amount: number): Rgba {
+  return [
+    from[0] + (to[0] - from[0]) * amount,
+    from[1] + (to[1] - from[1]) * amount,
+    from[2] + (to[2] - from[2]) * amount,
+    from[3] + (to[3] - from[3]) * amount,
+  ];
+}

@@ -12,6 +12,7 @@ position, the velocity and the torque of eight servo drives at 1 kHz.
 - Limits: a line at a value that the data must not pass, with a gradient on the outside.
 - A light theme and a dark theme, and every colour can be changed.
 - Numbers in the language of the browser, or in a language that the page sets, such as `de-DE`.
+- Recovery from a lost WebGL context, with no data lost.
 - A React component, `GlscopeReact`, in `glscope/react`.
 
 The work is tracked in
@@ -338,6 +339,11 @@ draw. `draw()` draws at once.
 
 `destroy()` removes the canvases, stops the resize observer and the timers, and frees the GPU
 memory. After `destroy()`, the chart draws nothing.
+
+The browser can take the WebGL context away, for example when the GPU resets or when a page holds
+too many contexts. The page does nothing then. While the context is lost, the plot shows no new
+frames, and `append` and `setData` go on taking rows. When the browser gives the context back, the
+chart uploads its data again and draws as before.
 
 ## React
 

@@ -1140,7 +1140,9 @@ function linkProgram(gl: WebGL2RenderingContext): WebGLProgram {
  * sets the size of the chart.
  *
  * The chart holds one WebGL2 context for its whole life. Every GPU resource belongs to that
- * context, so the resources end with it.
+ * context, so the resources end with it. The browser can take the context away, for example when
+ * the GPU resets. The data stays on the CPU, so when the context comes back the chart uploads it
+ * again and draws as before.
  *
  * The chart shows either fixed data, which `setData` sets at once, or live data, which `append`
  * adds row by row. Live data goes into a ring that keeps the newest rows.
@@ -1268,12 +1270,12 @@ export class Glscope {
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
   private overlayFrame: number | null = null;
 
-  /** The linked shader program that draws the traces. */
-  private readonly program: WebGLProgram;
-  /** The number that the linker gave the attribute `a_x`. */
-  private readonly aX: number;
-  /** The number that the linker gave the attribute `a_y`. */
-  private readonly aY: number;
+  /** The linked shader program that draws the traces. Set by `buildGpu`. */
+  private program!: WebGLProgram;
+  /** The number that the linker gave the attribute `a_x`. Set by `buildGpu`. */
+  private aX!: number;
+  /** The number that the linker gave the attribute `a_y`. Set by `buildGpu`. */
+  private aY!: number;
   /**
    * One GPU buffer per data column, as 32-bit floats. Buffer 0 holds x, and every trace reads its
    * x from it. For fixed data a buffer holds one value per row. For live data it mirrors the ring
@@ -1290,14 +1292,15 @@ export class Glscope {
   /**
    * The GPU buffer for the reduced points of a draw: the min and max of each pixel column. It is
    * written again in every draw that reduces, so it is small: at most 2 points per pixel column.
+   * Set by `buildGpu`.
    */
-  private readonly reducedBuffer: WebGLBuffer;
+  private reducedBuffer!: WebGLBuffer;
   /**
    * The vertex array that reads `reducedBuffer`. The reduced points hold x and y together, because
    * every trace reduces to different x values. So both attributes read the same buffer, 8 bytes
-   * per point: `a_x` from byte 0 and `a_y` from byte 4 of each point.
+   * per point: `a_x` from byte 0 and `a_y` from byte 4 of each point. Set by `buildGpu`.
    */
-  private readonly reducedVertexArray: WebGLVertexArrayObject;
+  private reducedVertexArray!: WebGLVertexArrayObject;
   /** The number of points `reducedBuffer` has room for. It grows when the plot grows. */
   private reducedRoom = 0;
   /**
@@ -1337,13 +1340,19 @@ export class Glscope {
   private grainPattern: CanvasPattern | null = null;
   /**
    * Where the uniform `u_min` lives in the program. A uniform is set through its location. The
-   * location is `null` when the linker removed a uniform that the shader does not use.
+   * location is `null` when the linker removed a uniform that the shader does not use. Set by
+   * `buildGpu`.
    */
-  private readonly uMin: WebGLUniformLocation | null;
-  /** Where the uniform `u_max` lives in the program. */
-  private readonly uMax: WebGLUniformLocation | null;
-  /** Where the uniform `u_color` lives in the program. */
-  private readonly uColor: WebGLUniformLocation | null;
+  private uMin!: WebGLUniformLocation | null;
+  /** Where the uniform `u_max` lives in the program. Set by `buildGpu`. */
+  private uMax!: WebGLUniformLocation | null;
+  /** Where the uniform `u_color` lives in the program. Set by `buildGpu`. */
+  private uColor!: WebGLUniformLocation | null;
+  /**
+   * Whether the browser took the WebGL2 context away. The GPU resources are gone until the context
+   * comes back, so the chart draws no traces in that time.
+   */
+  private contextLost = false;
 
   /** Whether the chart shows live data from the ring, or fixed data from `setData`. */
   private live = false;
@@ -1557,30 +1566,11 @@ export class Glscope {
     this.axesContext = axesContext;
     this.overlayContext = overlayContext;
 
-    this.program = linkProgram(gl);
-    this.uMin = gl.getUniformLocation(this.program, 'u_min');
-    this.uMax = gl.getUniformLocation(this.program, 'u_max');
-    this.uColor = gl.getUniformLocation(this.program, 'u_color');
-
-    this.aX = gl.getAttribLocation(this.program, 'a_x');
-    this.aY = gl.getAttribLocation(this.program, 'a_y');
-    /** The number that the linker gave the attribute `a_x`. */
-    const aX = this.aX;
-    /** The number that the linker gave the attribute `a_y`. */
-    const aY = this.aY;
-    // The buffers and vertex arrays of the data columns are made when data arrives, because only
-    // the data says how many columns there are. See `prepareColumns`.
-    this.reducedBuffer = gl.createBuffer();
-    this.reducedVertexArray = gl.createVertexArray();
-    gl.bindVertexArray(this.reducedVertexArray);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
-    gl.enableVertexAttribArray(aX);
-    gl.enableVertexAttribArray(aY);
-    // Both read 1 float of each 8-byte point: x at byte 0, y at byte 4. The stride is the distance
-    // from one point to the next.
-    gl.vertexAttribPointer(aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
-    gl.vertexAttribPointer(aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
-    gl.bindVertexArray(null);
+    this.buildGpu(gl);
+    // A browser takes the context away when the GPU resets, or when a page holds more contexts
+    // than it allows. preventDefault asks the browser to give the context back later.
+    this.canvas.addEventListener('webglcontextlost', (event) => this.loseContext(event));
+    this.canvas.addEventListener('webglcontextrestored', () => this.restoreContext());
 
     // The root takes the mouse for every canvas. The handlers find what lies under the mouse.
     this.root.addEventListener('pointermove', (event) => this.pointerMove(event));
@@ -1677,6 +1667,124 @@ export class Glscope {
     return this.live
       ? { start: this.ring!.oldestSlot, count, capacity: this.capacity }
       : { start: 0, count, capacity: count };
+  }
+
+  /**
+   * Makes the GPU resources that do not depend on the data: the program, the places of its inputs,
+   * and the buffer of the reduced points with its vertex array. The buffers of the data columns
+   * start empty, because only the data says how many columns there are. See `prepareColumns`.
+   *
+   * @param gl The context.
+   * @throws When a shader does not compile, or when the program does not link.
+   */
+  private buildGpu(gl: WebGL2RenderingContext): void {
+    this.program = linkProgram(gl);
+    this.uMin = gl.getUniformLocation(this.program, 'u_min');
+    this.uMax = gl.getUniformLocation(this.program, 'u_max');
+    this.uColor = gl.getUniformLocation(this.program, 'u_color');
+    this.aX = gl.getAttribLocation(this.program, 'a_x');
+    this.aY = gl.getAttribLocation(this.program, 'a_y');
+    this.columnBuffers = [];
+    this.columnVertexArrays = [];
+    this.reducedBuffer = gl.createBuffer();
+    this.reducedRoom = 0;
+    this.reducedVertexArray = gl.createVertexArray();
+    gl.bindVertexArray(this.reducedVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+    gl.enableVertexAttribArray(this.aX);
+    gl.enableVertexAttribArray(this.aY);
+    // Both read 1 float of each 8-byte point: x at byte 0, y at byte 4. The stride is the distance
+    // from one point to the next.
+    gl.vertexAttribPointer(this.aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
+    gl.vertexAttribPointer(this.aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * Handles the loss of the context. The GPU resources are gone, so the chart stops drawing traces.
+   * The data stays on the CPU, and `append` and `setData` go on taking rows.
+   *
+   * @param event The event of the loss.
+   */
+  private loseContext(event: Event): void {
+    // `destroy` takes the context away on purpose, and then wants it back never.
+    if (this.gl === null) {
+      return;
+    }
+    event.preventDefault();
+    this.contextLost = true;
+    if (this.frame !== null) {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
+  }
+
+  /**
+   * Handles the return of the context. Every GPU resource of the lost context is invalid, so the
+   * chart makes them anew, uploads its data from the CPU again, and draws.
+   */
+  private restoreContext(): void {
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    if (gl === null) {
+      return;
+    }
+    this.contextLost = false;
+    this.buildGpu(gl);
+    if (this.live && this.ring !== null) {
+      /** The ring of the live rows. */
+      const ring = this.ring;
+      this.allocateRing(gl, ring.columnCount);
+      // The whole storage goes up, slot by slot, so every row lands in the slot it has on the CPU.
+      // A slot that holds no row yet is never drawn.
+      this.columnBuffers.forEach((buffer, index) => {
+        this.writeRingSlots(
+          gl,
+          buffer,
+          Glscope.toFloats(ring.storage(index), 0, this.capacity, this.columnOrigins[index]),
+          0,
+        );
+      });
+    } else {
+      this.uploadFixed(gl);
+    }
+    this.requestDraw();
+  }
+
+  /**
+   * Uploads the fixed data, one buffer per column, at the origins in `columnOrigins`.
+   *
+   * @param gl The context.
+   */
+  private uploadFixed(gl: WebGL2RenderingContext): void {
+    this.prepareColumns(gl, this.fixedColumns.length);
+    this.fixedColumns.forEach((column, index) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[index]);
+      // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW
+      // tells the driver that the data is written once and drawn many times.
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        Glscope.toFloats(column, 0, column.length, this.columnOrigins[index]),
+        gl.STATIC_DRAW,
+      );
+    });
+  }
+
+  /**
+   * Makes one empty GPU ring buffer per column of live data.
+   *
+   * @param gl The context.
+   * @param count The number of data columns, x included.
+   */
+  private allocateRing(gl: WebGL2RenderingContext, count: number): void {
+    this.prepareColumns(gl, count);
+    // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
+    // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it are
+    // written again and again.
+    for (const buffer of this.columnBuffers) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, (this.capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
+    }
   }
 
   /**
@@ -3860,17 +3968,7 @@ export class Glscope {
       return;
     }
     this.columnOrigins = columns.map((column) => Glscope.originOf(column, 0));
-    this.prepareColumns(gl, columns.length);
-    columns.forEach((column, index) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[index]);
-      // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW
-      // tells the driver that the data is written once and drawn many times.
-      gl.bufferData(
-        gl.ARRAY_BUFFER,
-        Glscope.toFloats(column, 0, column.length, this.columnOrigins[index]),
-        gl.STATIC_DRAW,
-      );
-    });
+    this.uploadFixed(gl);
     this.requestDraw();
   }
 
@@ -3906,14 +4004,7 @@ export class Glscope {
       this.searchX = new Float64Array(this.capacity);
       this.lastRealX = -Infinity;
       if (gl !== null) {
-        this.prepareColumns(gl, columns.length);
-        // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
-        // allocates the buffer and leaves it empty. DYNAMIC_DRAW tells the driver that parts of it
-        // are written again and again.
-        for (const buffer of this.columnBuffers) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-          gl.bufferData(gl.ARRAY_BUFFER, (this.capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
-        }
+        this.allocateRing(gl, columns.length);
       }
     }
     /** The number of new rows. */
@@ -4678,7 +4769,7 @@ export class Glscope {
    * the background.
    */
   private requestDraw(): void {
-    if (this.frame !== null || this.gl === null) {
+    if (this.frame !== null || this.gl === null || this.contextLost) {
       return;
     }
     this.frame = requestAnimationFrame(() => {
@@ -4689,12 +4780,13 @@ export class Glscope {
 
   /**
    * Draws the chart at once: clears the canvas, then draws the traces. The chart calls it by itself
-   * after a change, so a page needs it rarely. After `destroy`, it draws nothing.
+   * after a change, so a page needs it rarely. After `destroy`, and while the browser has taken the
+   * context away, it draws nothing.
    */
   draw(): void {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
-    if (gl === null) {
+    if (gl === null || this.contextLost) {
       return;
     }
     /** The lanes, with their rectangles in device pixels, measured from the top left corner. */

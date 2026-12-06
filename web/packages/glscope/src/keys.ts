@@ -1,13 +1,18 @@
 // The keys of the chart. Each action has a list of keys, named by `KeyboardEvent.code`. A code
 // names the physical key, not the character it types, so the keys sit in the same place on every
-// keyboard layout.
+// keyboard layout. A key written `Shift+` and a code is that key with Shift held. A key without
+// the prefix works with or without Shift, unless its `Shift+` form has an action of its own.
 
 /** An action that a key starts. */
 export type GlscopeAction =
   | 'panLeft'
   | 'panRight'
+  | 'panUp'
+  | 'panDown'
   | 'zoomInX'
   | 'zoomOutX'
+  | 'zoomInY'
+  | 'zoomOutY'
   | 'toggleLive'
   | 'resetView'
   | 'fitY'
@@ -24,10 +29,14 @@ export type KeyMap = Readonly<Record<GlscopeAction, readonly string[]>>;
 export const DEFAULT_KEYS: KeyMap = {
   panLeft: ['ArrowLeft'],
   panRight: ['ArrowRight'],
+  panUp: ['ArrowUp'],
+  panDown: ['ArrowDown'],
   zoomInX: ['Equal', 'NumpadAdd'],
   zoomOutX: ['Minus', 'NumpadSubtract'],
+  zoomInY: ['Shift+Equal', 'Shift+NumpadAdd'],
+  zoomOutY: ['Shift+Minus', 'Shift+NumpadSubtract'],
   toggleLive: ['Space'],
-  resetView: ['KeyR', 'Home'],
+  resetView: ['Digit0', 'Numpad0', 'Home'],
   fitY: ['KeyF'],
   clearCursors: ['KeyC'],
   cancel: ['Escape'],
@@ -72,12 +81,17 @@ export function mergeKeys(keys: GlscopeKeys): KeyMap {
 }
 
 /**
- * Finds the action of a key.
+ * Finds the action of a key. With Shift held, the `Shift+` form of the key comes first, and the
+ * key without the prefix after it.
  *
  * @param map The keys of every action.
  * @param code The `KeyboardEvent.code` of the key.
+ * @param shift Whether Shift is held.
  * @returns The action, or `undefined` when the key has none.
  */
-export function actionOf(map: KeyMap, code: string): GlscopeAction | undefined {
-  return (Object.keys(map) as GlscopeAction[]).find((action) => map[action].includes(code));
+export function actionOf(map: KeyMap, code: string, shift = false): GlscopeAction | undefined {
+  /** The action of one key, as the map writes it. */
+  const find = (key: string) =>
+    (Object.keys(map) as GlscopeAction[]).find((action) => map[action].includes(key));
+  return (shift ? find(`Shift+${code}`) : undefined) ?? find(code);
 }

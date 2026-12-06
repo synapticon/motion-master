@@ -22,6 +22,11 @@ export interface GlscopeTheme {
   cursorA: string;
   /** Measurement cursor B. */
   cursorB: string;
+  /**
+   * The span between cursor A and cursor B, drawn over the plot. It needs alpha to let the traces
+   * show.
+   */
+  cursorSpan: string;
   /** The span that a drag selects, drawn over the plot. It needs alpha to let the traces show. */
   selection: string;
   /** The background of a label at the hover line. Alpha lets the plot show through a little. */
@@ -54,6 +59,7 @@ export const lightTheme: Readonly<GlscopeTheme> = Object.freeze({
   hoverLine: '#888888',
   cursorA: '#e07000',
   cursorB: '#6a1b9a',
+  cursorSpan: '#0000000d',
   selection: '#0000000d',
   labelBackground: '#ffffffe0',
   boost: 0,
@@ -71,6 +77,7 @@ export const darkTheme: Readonly<GlscopeTheme> = Object.freeze({
   hoverLine: '#8a949c',
   cursorA: '#ffa040',
   cursorB: '#c792ff',
+  cursorSpan: '#ffffff0f',
   selection: '#ffffff0f',
   labelBackground: '#1d2126e0',
   boost: 0.3,
@@ -88,6 +95,7 @@ const COLOR_FIELDS = [
   'hoverLine',
   'cursorA',
   'cursorB',
+  'cursorSpan',
   'selection',
   'labelBackground',
 ] as const;

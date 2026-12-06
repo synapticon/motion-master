@@ -516,6 +516,7 @@ const COLOR_FIELDS = [
   ['hoverLine', 'Hover line'],
   ['cursorA', 'Cursor A'],
   ['cursorB', 'Cursor B'],
+  ['cursorSpan', 'Cursor span'],
   ['selection', 'Selection'],
   ['labelBackground', 'Label background'],
 ] as const;
@@ -1012,6 +1013,7 @@ function Chart({
   laneGapRef,
   hoverRef,
   gridTogglesRef,
+  axisUnitsRef,
   gridChangeRef,
   scaleRangeRef,
   scaleAutoRef,
@@ -1033,12 +1035,18 @@ function Chart({
   laneGapRef: RefObject<number>;
   hoverRef: RefObject<HoverStyle>;
   gridTogglesRef: RefObject<boolean>;
+  axisUnitsRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   scaleRangeRef: RefObject<(scale: string, range: [number, number]) => void>;
   scaleAutoRef: RefObject<(scale: string, on: boolean) => void>;
   hoverReportRef: RefObject<GlscopeHover | null>;
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
-  cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
+  cursorStyleRef: RefObject<{
+    lineWidth: number;
+    clickDistance: number;
+    grabDistance: number;
+    shade: boolean;
+  }>;
   viewStyleRef: RefObject<ViewStyle>;
   keysRef: RefObject<GlscopeKeys>;
   yFormatRef: RefObject<TickFormat>;
@@ -1072,6 +1080,7 @@ function Chart({
       hoverDeltaGap: hoverRef.current.deltaGap,
       hoverValueFormat: HOVER_VALUE_FORMATS[hoverRef.current.valueFormat],
       gridToggles: gridTogglesRef.current,
+      axisUnits: axisUnitsRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
       onScaleRange: (scale, range) => scaleRangeRef.current(scale, range),
@@ -1082,6 +1091,7 @@ function Chart({
       },
       onCursors: (cursors) => cursorsChangeRef.current(cursors),
       cursorLineWidth: cursorStyleRef.current.lineWidth,
+      cursorShade: cursorStyleRef.current.shade,
       clickDistance: cursorStyleRef.current.clickDistance,
       cursorGrabDistance: cursorStyleRef.current.grabDistance,
       zoomStep: viewStyleRef.current.zoomStep,
@@ -1106,6 +1116,7 @@ function Chart({
     scaleRangeRef,
     scaleAutoRef,
     gridTogglesRef,
+    axisUnitsRef,
     hoverRef,
     hoverReportRef,
     cursorsChangeRef,
@@ -1208,7 +1219,8 @@ export default function App() {
     clickDistance: '4',
     grabDistance: '5',
   });
-  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5 });
+  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5, shade: true });
+  const [cursorShade, setCursorShade] = useState(true);
   const [cursorError, setCursorError] = useState<string | null>(null);
   // The view fields as typed, the last valid values, and the message of a bad value.
   const [viewTexts, setViewTexts] = useState({
@@ -1243,6 +1255,8 @@ export default function App() {
   const scalesRef = useRef(toScales(DEFAULT_SCALE_ROWS, 1));
   const [scaleError, setScaleError] = useState<string | null>(null);
   const [gridToggles, setGridToggles] = useState(true);
+  const [axisUnits, setAxisUnits] = useState(false);
+  const axisUnitsRef = useRef(false);
   const gridTogglesRef = useRef(true);
   // A click on a grid toggle in the chart. The scale row and the chart's scales take the new grid,
   // so the next change of a scale row keeps it.
@@ -1641,6 +1655,12 @@ export default function App() {
     scopeRef.current?.setGridToggles(!gridToggles);
   }
 
+  function switchAxisUnits() {
+    axisUnitsRef.current = !axisUnits;
+    setAxisUnits(!axisUnits);
+    scopeRef.current?.setAxisUnits(!axisUnits);
+  }
+
   function switchReduction() {
     reductionRef.current = !reduction;
     setReduction(!reduction);
@@ -1795,6 +1815,10 @@ export default function App() {
             <input type="checkbox" checked={gridToggles} onChange={switchGridToggles} />
             Grid toggles
           </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input type="checkbox" checked={axisUnits} onChange={switchAxisUnits} />
+            Axis units
+          </label>
         </div>
         {scaleRows.slice(0, shapeRef.current.quantities).map((row, index) => (
           <div key={index} className="flex flex-wrap items-end gap-3">
@@ -1868,6 +1892,7 @@ export default function App() {
           laneGapRef={laneGapRef}
           hoverRef={hoverRef}
           gridTogglesRef={gridTogglesRef}
+          axisUnitsRef={axisUnitsRef}
           gridChangeRef={gridChangeRef}
           scaleRangeRef={scaleRangeRef}
           scaleAutoRef={scaleAutoRef}
@@ -1949,6 +1974,18 @@ export default function App() {
             value={cursorTexts.grabDistance}
             onChange={(text) => changeCursorField('grabDistance', text)}
           />
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={cursorShade}
+              onChange={(event) => {
+                cursorStyleRef.current = { ...cursorStyleRef.current, shade: event.target.checked };
+                setCursorShade(event.target.checked);
+                scopeRef.current?.setCursorShade(event.target.checked);
+              }}
+            />
+            Cursor shade
+          </label>
         </div>
         {cursorError !== null && <p className="text-sm text-status-bad">{cursorError}</p>}
         <CursorTable cursors={cursorReport} />

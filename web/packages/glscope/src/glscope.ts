@@ -24,8 +24,9 @@ export interface GlscopeOptions {
   /** The rule that gives each trace a lane. `'one'` when not set. `setLayout` changes it later. */
   layout?: GlscopeLayout;
   /**
-   * The gap between two lanes, in CSS pixels. 12 when not set. A lane whose axis shows its unit
-   * above it gets at least the room for that line of text. `setLaneGap` changes it later.
+   * The gap between two lanes, in CSS pixels. 12 when not set. With `axisUnits` on, a lane whose
+   * axis shows its unit above it gets at least the room for that line of text. `setLaneGap`
+   * changes it later.
    */
   laneGap?: number;
   /**
@@ -61,6 +62,12 @@ export interface GlscopeOptions {
    */
   gridToggles?: boolean;
   /**
+   * Whether each y axis shows the unit of its traces above it, when they all have the same unit.
+   * The lane then gets at least the room for that line of text above it. Off when not set.
+   * `setAxisUnits` changes it later.
+   */
+  axisUnits?: boolean;
+  /**
    * Called after a click on a grid toggle, with the name of the scale and whether its grid is now
    * shown. A page that keeps its own copy of the scales updates it here, so a later `setScales`
    * keeps the grid the user chose.
@@ -75,7 +82,7 @@ export interface GlscopeOptions {
   onScaleRange?: (scale: string, range: [number, number]) => void;
   /**
    * Called after the chart turned the auto range of a scale on or off, with the name of the scale
-   * and whether it is now on. A wheel, a drag, a box or a fit of y turns it off, and a reset puts
+   * and whether it is now on. A wheel, a drag, a selection or a fit of y turns it off, and a reset puts
    * back what the page set. A page that keeps its own copy of the scales updates it here.
    */
   onScaleAuto?: (scale: string, on: boolean) => void;
@@ -126,6 +133,11 @@ export interface GlscopeOptions {
   /** The width of a cursor line, in CSS pixels. 1 when not set. `setCursorLineWidth` changes it. */
   cursorLineWidth?: number;
   /**
+   * Whether the span between cursor A and cursor B is shaded, in the theme colour `cursorSpan`.
+   * Shaded when not set. `setCursorShade` changes it.
+   */
+  cursorShade?: boolean;
+  /**
    * How far the mouse may move between press and release for a click, in CSS pixels. A longer
    * move is a drag. 4 when not set. `setClickDistance` changes it.
    */
@@ -163,7 +175,8 @@ export interface GlscopeOptions {
   wheelZoomFactor?: number;
   /**
    * The keys of some actions, each a list of `KeyboardEvent.code` values, over the default keys.
-   * An empty list turns an action off. The chart takes keys only while it has the focus, which a
+   * A key written `Shift+` and a code needs Shift. An empty list turns an action off. The y actions
+   * act on the lane under the mouse. The chart takes keys only while it has the focus, which a
    * click on it gives. `setKeys` changes them.
    */
   keys?: GlscopeKeys;
@@ -719,16 +732,17 @@ interface ViewDrag {
 }
 
 /**
- * A drag of the main button in the plot that selects a range to zoom to. A band selects x across
- * the whole lane. A box, with Shift held, selects x and the range of every scale of the lane.
+ * A drag of the main button in the plot that selects a range to zoom to. Its direction is decided
+ * once, when the drag starts: a band across the lane selects x, and a band along the lane selects
+ * the range of every scale of the lane.
  */
 interface Selection {
   /** Where the drag began, in device pixels. */
   from: { x: number; y: number };
   /** The lane the drag began in. The selection stays inside its plot area. */
   lane: Lane;
-  /** Whether the selection is a box, because Shift is held. */
-  box: boolean;
+  /** What the selection zooms: x, or y of the lane. */
+  direction: 'x' | 'y';
 }
 
 /** The visible range of the data, in data units, at full precision. */
@@ -968,6 +982,8 @@ export class Glscope {
   private yTickFormat: TickFormat;
   /** Whether the chart shows the grid toggles. */
   private gridToggles: boolean;
+  /** Whether each y axis shows its unit above it. */
+  private axisUnits: boolean;
   /** Called after a click on a grid toggle, or `undefined` when the page passed nothing. */
   private readonly onGridChange: ((scale: string, shown: boolean) => void) | undefined;
   /** Called after the mouse changed the range of a scale, or `undefined` when the page passed none. */
@@ -1033,6 +1049,8 @@ export class Glscope {
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
   private cursorLineWidth: number;
+  /** Whether the span between the two cursors is shaded. */
+  private cursorShade: boolean;
   /** How far the mouse may move between press and release for a click, in CSS pixels. */
   private clickDistance: number;
   /** Cursor A and cursor B, each `null` when not placed. */
@@ -1238,6 +1256,7 @@ export class Glscope {
       0,
     );
     this.onCursors = options.onCursors;
+    this.cursorShade = options.cursorShade ?? true;
     this.cursorLineWidth = checkSize(
       options.cursorLineWidth ?? DEFAULT_CURSOR_LINE_WIDTH,
       'cursor line width',
@@ -1266,6 +1285,7 @@ export class Glscope {
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
     this.gridToggles = options.gridToggles ?? true;
+    this.axisUnits = options.axisUnits ?? false;
     this.onGridChange = options.onGridChange;
     this.onScaleRange = options.onScaleRange;
     this.onScaleAuto = options.onScaleAuto;
@@ -1333,7 +1353,6 @@ export class Glscope {
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
     this.root.addEventListener('keydown', (event) => this.keyDown(event));
-    this.root.addEventListener('keyup', (event) => this.shiftChange(event));
     // Not passive, so that a wheel the chart takes does not also scroll the page.
     this.root.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
     // A mouse event's `detail` counts the clicks of a series: 1 for a first click, 2 for the second
@@ -1500,11 +1519,14 @@ export class Glscope {
 
   /**
    * The unit an axis shows: the unit of its traces when they all have the same one, and nothing
-   * when they differ or have none.
+   * when they differ or have none, or when the axes show no units.
    *
    * @param name The name of the scale.
    */
   private unitOf(name: string): string {
+    if (!this.axisUnits) {
+      return '';
+    }
     /** The units of the traces on the scale, each once. */
     const units = new Set(
       this.traces
@@ -1782,13 +1804,20 @@ export class Glscope {
     }
     context.stroke();
     context.textAlign = side === 'left' ? 'right' : 'left';
-    context.textBaseline = 'middle';
     for (const value of yTicks.values) {
-      context.fillText(
-        this.yTickFormat(value, yTicks),
-        axisX + away * LABEL_GAP * ratio,
-        yToPixel(value, range, plot),
-      );
+      /** The label. */
+      const text = this.yTickFormat(value, yTicks);
+      /** The y of the tick. */
+      const y = yToPixel(value, range, plot);
+      /** The size of the label's ink. */
+      const metrics = context.measureText(text);
+      /** Half the height of the label. */
+      const half = (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent) / 2;
+      // A label stays inside the height of its lane. One at the top edge hangs below its tick, one
+      // at the bottom edge sits on it, so it does not run into the next lane or the x axis.
+      context.textBaseline =
+        y - half < plot.top ? 'top' : y + half > plot.top + plot.height ? 'bottom' : 'middle';
+      context.fillText(text, axisX + away * LABEL_GAP * ratio, y);
     }
     /** The unit of the axis, or an empty string. */
     const unit = this.unitOf(name);
@@ -1975,9 +2004,7 @@ export class Glscope {
     if (this.viewDrag !== null) {
       this.moveViewDrag();
     }
-    if (this.selection !== null) {
-      this.selection.box = event.shiftKey;
-    } else if (this.press !== null && (event.buttons & 1) !== 0) {
+    if (this.selection === null && this.press !== null && (event.buttons & 1) !== 0) {
       this.startSelection(event);
     }
     this.root.style.cursor = this.pointerShape(this.mouse);
@@ -1987,15 +2014,22 @@ export class Glscope {
 
   /**
    * The mouse pointer that shows what a press does at a point: a hand over a grid toggle, as over a
-   * link, a side arrow over a cursor, which a drag moves, and an open hand over an axis, which a
-   * drag moves. A closed hand while a drag moves the ranges.
+   * link, a side arrow over a cursor or the x axis, an up and down arrow over a y axis, and a
+   * crosshair over the plot. A closed hand while a drag moves the plot.
    *
    * @param point The point, in device pixels.
    * @returns The CSS cursor, or an empty string for the default.
    */
   private pointerShape(point: { x: number; y: number }): string {
-    if (this.viewDrag !== null) {
-      return 'grabbing';
+    /** The drag that moves the ranges. */
+    const drag = this.viewDrag;
+    if (drag !== null) {
+      // A drag of the plot moves both directions, a drag of an axis one.
+      return drag.view !== null && drag.scales.size > 0
+        ? 'grabbing'
+        : drag.view !== null
+          ? 'ew-resize'
+          : 'ns-resize';
     }
     if (this.selection !== null) {
       return 'crosshair';
@@ -2008,7 +2042,14 @@ export class Glscope {
     }
     /** The part of the chart under the point. */
     const region = this.regionAt(point);
-    return region !== null && region.kind !== 'plot' ? 'grab' : '';
+    if (region === null) {
+      return '';
+    }
+    return region.kind === 'plot'
+      ? 'crosshair'
+      : region.kind === 'x-axis'
+        ? 'ew-resize'
+        : 'ns-resize';
   }
 
   /**
@@ -2098,7 +2139,9 @@ export class Glscope {
 
   /**
    * Starts a selection when the main button, pressed in a plot area, has moved further than the
-   * click distance. A shorter move is still a click, which places a cursor.
+   * click distance. A shorter move is still a click, which places a cursor. The larger of the two
+   * distances decides the direction: a move mostly across selects x, a move mostly up or down
+   * selects y.
    *
    * @param event The mouse event of the move.
    */
@@ -2116,14 +2159,18 @@ export class Glscope {
       return;
     }
     this.press = null;
-    this.selection = { from: press, lane: region.lane, box: event.shiftKey };
+    this.selection = {
+      from: press,
+      lane: region.lane,
+      direction: Math.abs(point.x - press.x) >= Math.abs(point.y - press.y) ? 'x' : 'y',
+    };
     // The chart keeps receiving the moves while the button is held, also outside it.
     this.root.setPointerCapture(event.pointerId);
   }
 
   /**
-   * The rectangle of the selection, inside the plot area of its lane. A band covers the full
-   * height of the lane.
+   * The rectangle of the selection, inside the plot area of its lane. A band of x covers the full
+   * height of the lane, and a band of y its full width.
    *
    * @returns The rectangle in device pixels, or `null` when there is no selection or no mouse.
    */
@@ -2138,14 +2185,16 @@ export class Glscope {
     /** Holds a value between two bounds. */
     const clamp = (value: number, low: number, high: number) =>
       Math.min(high, Math.max(low, value));
-    /** The two x ends, inside the plot. */
-    const [x0, x1] = [selection.from.x, mouse.x].map((x) =>
-      clamp(x, plot.left, plot.left + plot.width),
-    );
-    /** The two y ends: the mouse inside the plot for a box, the plot edges for a band. */
-    const [y0, y1] = selection.box
-      ? [selection.from.y, mouse.y].map((y) => clamp(y, plot.top, plot.top + plot.height))
-      : [plot.top, plot.top + plot.height];
+    /** The two x ends: the mouse inside the plot for x, the plot edges for y. */
+    const [x0, x1] =
+      selection.direction === 'x'
+        ? [selection.from.x, mouse.x].map((x) => clamp(x, plot.left, plot.left + plot.width))
+        : [plot.left, plot.left + plot.width];
+    /** The two y ends: the mouse inside the plot for y, the plot edges for x. */
+    const [y0, y1] =
+      selection.direction === 'y'
+        ? [selection.from.y, mouse.y].map((y) => clamp(y, plot.top, plot.top + plot.height))
+        : [plot.top, plot.top + plot.height];
     return {
       left: Math.min(x0, x1),
       top: Math.min(y0, y1),
@@ -2155,30 +2204,35 @@ export class Glscope {
   }
 
   /**
-   * Ends the selection and zooms to it: x to its width, which stops following the data, and for
-   * a box every scale of the lane to its height. A selection less than one device pixel wide, or
-   * for a box less than one high, zooms nothing.
+   * Ends the selection and zooms to it: x to its width, which stops following the data, or every
+   * scale of the lane to its height, which turns their auto ranges off. A selection less than one
+   * device pixel long zooms nothing.
    */
   private finishSelection(): void {
     /** The rectangle of the selection. */
     const rect = this.selectionRect();
-    /** The lane of the selection. */
-    const lane = this.selection!.lane;
-    /** Whether the selection is a box. */
-    const box = this.selection!.box;
+    /** The lane and the direction of the selection. */
+    const { lane, direction } = this.selection!;
     this.selection = null;
     this.requestOverlay();
     /** The visible x now. */
     const view = this.view();
-    if (rect === null || view === null || rect.width < 1 || (box && rect.height < 1)) {
+    if (rect === null || view === null) {
       return;
     }
-    /** The x at the two ends of the selection. */
-    const [xMin, xMax] = [rect.left, rect.left + rect.width].map((x) =>
-      pixelToX(x, view, lane.rect),
-    );
-    this.xRange = zoomRange([xMin, xMax], 1, (xMin + xMax) / 2, this.minXSpan);
-    if (box) {
+    if (direction === 'x') {
+      if (rect.width < 1) {
+        return;
+      }
+      /** The x at the two ends of the selection. */
+      const [xMin, xMax] = [rect.left, rect.left + rect.width].map((x) =>
+        pixelToX(x, view, lane.rect),
+      );
+      this.xRange = zoomRange([xMin, xMax], 1, (xMin + xMax) / 2, this.minXSpan);
+    } else {
+      if (rect.height < 1) {
+        return;
+      }
       for (const name of lane.scales) {
         /** The range of the scale. */
         const range = this.scales.get(name)!.range;
@@ -2213,20 +2267,6 @@ export class Glscope {
       Math.round(rect.width),
       Math.round(rect.height),
     );
-  }
-
-  /**
-   * Switches the selection between a band and a box when Shift goes down or up, with no move of
-   * the mouse.
-   *
-   * @param event The keyboard event.
-   */
-  private shiftChange(event: KeyboardEvent): void {
-    if (event.key !== 'Shift' || this.selection === null) {
-      return;
-    }
-    this.selection.box = event.type === 'keydown';
-    this.requestOverlay();
   }
 
   /**
@@ -2305,14 +2345,18 @@ export class Glscope {
   }
 
   /**
-   * Takes a turn of the mouse wheel. Over the plot or the x axis it zooms x, and over a y axis it
-   * zooms that scale. The value under the mouse stays under the mouse. A wheel elsewhere scrolls
-   * the page as usual.
+   * Takes a turn of the mouse wheel. Over the plot or the x axis it zooms x, over a y axis it zooms
+   * that scale, and over the plot with Shift held it zooms every scale of the lane. The value under
+   * the mouse stays under the mouse. A wheel elsewhere scrolls the page as usual.
    *
    * @param event The wheel event.
    */
   private wheel(event: WheelEvent): void {
-    if (event.deltaY === 0) {
+    // With Shift held, Chrome turns a vertical wheel into a horizontal one: deltaY becomes 0 and
+    // the turn arrives in deltaX. So the delta is whichever is set.
+    /** The turn of the wheel. */
+    const delta = event.deltaY || event.deltaX;
+    if (delta === 0) {
       return;
     }
     /** The point of the mouse. */
@@ -2324,14 +2368,23 @@ export class Glscope {
     }
     // A turn toward the user gives a positive delta and zooms out.
     /** The new width as a share of the old width. */
-    const factor = this.wheelZoomFactor ** -wheelNotches(event.deltaY, event.deltaMode);
-    if (region.kind === 'y-axis') {
-      /** The range of the scale. */
-      const range = this.scales.get(region.scale)!.range;
-      this.chooseScaleRange(
-        region.scale,
-        zoomRange(range, factor, pixelToY(point.y, range, region.lane.rect), 0),
-      );
+    const factor = this.wheelZoomFactor ** -wheelNotches(delta, event.deltaMode);
+    /** The scales the wheel zooms: of a y axis, or of the lane under the mouse with Shift. */
+    const names =
+      region.kind === 'y-axis'
+        ? [region.scale]
+        : region.kind === 'plot' && event.shiftKey
+          ? region.lane.scales
+          : null;
+    if (names !== null && region.kind !== 'x-axis') {
+      for (const name of names) {
+        /** The range of the scale. */
+        const range = this.scales.get(name)!.range;
+        this.chooseScaleRange(
+          name,
+          zoomRange(range, factor, pixelToY(point.y, range, region.lane.rect), 0),
+        );
+      }
     } else {
       /** The visible x now. */
       const view = this.view();
@@ -2382,10 +2435,17 @@ export class Glscope {
       const point = this.pointOf(event);
       /** The part of the chart under the mouse. */
       const region = this.regionAt(point);
-      if (region?.kind === 'plot') {
+      if (region !== null) {
         event.preventDefault();
         this.root.focus({ preventScroll: true });
+      }
+      // The middle button pans the plot, and on an axis it does what the main button does.
+      if (region?.kind === 'plot') {
         this.startViewDrag(event, point, region.lane.rect, true, region.lane.scales);
+      } else if (region?.kind === 'x-axis') {
+        this.startViewDrag(event, point, this.lastLanes[0].rect, true, []);
+      } else if (region?.kind === 'y-axis') {
+        this.startViewDrag(event, point, region.lane.rect, false, [region.scale]);
       }
       return;
     }
@@ -2442,7 +2502,6 @@ export class Glscope {
         return;
       }
       this.mouse = this.pointOf(event);
-      this.selection.box = event.shiftKey;
       this.finishSelection();
       if (this.root.hasPointerCapture(event.pointerId)) {
         this.root.releasePointerCapture(event.pointerId);
@@ -2552,8 +2611,7 @@ export class Glscope {
   }
 
   /**
-   * Takes a key while the chart has the focus, and runs the action the key map gives it. Shift
-   * turns a selection into a box.
+   * Takes a key while the chart has the focus, and runs the action the key map gives it.
    *
    * @param event The keyboard event.
    */
@@ -2561,12 +2619,8 @@ export class Glscope {
     if (event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    if (event.key === 'Shift') {
-      this.shiftChange(event);
-      return;
-    }
     /** The action of the key. */
-    const action = actionOf(this.keys, event.code);
+    const action = actionOf(this.keys, event.code, event.shiftKey);
     if (action === undefined) {
       return;
     }
@@ -2574,11 +2628,71 @@ export class Glscope {
       if (!this.cancel()) {
         return;
       }
+    } else if (action === 'panUp' || action === 'panDown') {
+      // Up shows higher values, as the right arrow shows larger x.
+      if (!this.panLaneY(action === 'panUp' ? this.panStep : -this.panStep)) {
+        return;
+      }
+    } else if (action === 'zoomInY' || action === 'zoomOutY') {
+      if (!this.zoomLaneY(action === 'zoomInY' ? this.zoomStep : 1 / this.zoomStep)) {
+        return;
+      }
     } else {
       this[action]();
     }
     // The key does not also scroll the page, as Space and the arrow keys would.
     event.preventDefault();
+  }
+
+  /**
+   * The lane under the mouse: the lane of its plot area or of its y axis.
+   *
+   * @returns The lane, or `null` when the mouse is over none.
+   */
+  private laneUnderMouse(): Lane | null {
+    /** The part of the chart under the mouse. */
+    const region = this.mouse === null ? null : this.regionAt(this.mouse);
+    return region !== null && region.kind !== 'x-axis' ? region.lane : null;
+  }
+
+  /**
+   * Moves every scale of the lane under the mouse by a share of its range. The ranges are the
+   * user's, so their auto ranges turn off.
+   *
+   * @param share The share. A positive share shows higher values.
+   * @returns Whether the mouse was over a lane.
+   */
+  private panLaneY(share: number): boolean {
+    /** The lane under the mouse. */
+    const lane = this.laneUnderMouse();
+    if (lane === null) {
+      return false;
+    }
+    for (const name of lane.scales) {
+      this.chooseScaleRange(name, panRange(this.scales.get(name)!.range, share));
+    }
+    return true;
+  }
+
+  /**
+   * Zooms every scale of the lane under the mouse around the middle of its range. The ranges are
+   * the user's, so their auto ranges turn off.
+   *
+   * @param factor The new width as a share of the old width.
+   * @returns Whether the mouse was over a lane.
+   */
+  private zoomLaneY(factor: number): boolean {
+    /** The lane under the mouse. */
+    const lane = this.laneUnderMouse();
+    if (lane === null) {
+      return false;
+    }
+    for (const name of lane.scales) {
+      /** The range of the scale. */
+      const range = this.scales.get(name)!.range;
+      this.chooseScaleRange(name, zoomRange(range, factor, (range[0] + range[1]) / 2, 0));
+    }
+    return true;
   }
 
   /**
@@ -2620,23 +2734,22 @@ export class Glscope {
   }
 
   /**
-   * Takes a double-click. On the x axis it makes x follow the data again, and on a y axis it puts
-   * that scale back to its home range. Elsewhere it places no cursor, so the cursors from before
-   * its first click come back. A single click still places its cursor at once, with no wait for a
-   * second click.
+   * Takes a double-click. It places no cursor, so the cursors from before its first click come
+   * back. A single click still places its cursor at once, with no wait for a second click. It also
+   * resets the view where it lands: in the plot the whole view, on the x axis x, and on a y axis
+   * that scale.
    *
    * @param event The mouse event.
    */
   private doubleClick(event: MouseEvent): void {
     /** The part of the chart under the mouse. */
     const region = this.regionAt(this.pointOf(event));
-    if (region?.kind === 'x-axis') {
+    if (region?.kind === 'plot') {
+      this.resetView();
+    } else if (region?.kind === 'x-axis') {
       this.resetX();
-      return;
-    }
-    if (region?.kind === 'y-axis') {
+    } else if (region?.kind === 'y-axis') {
       this.resetScale(region.scale);
-      return;
     }
     /** The cursors before the first click. */
     const before = this.cursorsBeforeClicks;
@@ -2841,7 +2954,8 @@ export class Glscope {
 
   /**
    * Draws the placed cursors: a vertical line across every lane, in the colour of its cursor, with
-   * its letter above the first lane. A cursor outside the visible x is not drawn.
+   * its letter above the first lane, and with both placed and the shade on, a light shade over the
+   * span between them. A cursor outside the visible x is not drawn.
    */
   private drawCursors(): void {
     /** The lanes and the visible x. */
@@ -2859,6 +2973,19 @@ export class Glscope {
     const bottom = lanes.at(-1)!.rect.top + lanes.at(-1)!.rect.height;
     /** The width of a line in whole device pixels. */
     const lineWidth = Math.max(1, Math.round(this.cursorLineWidth * ratio));
+    if (this.cursorShade && this.cursors.a !== null && this.cursors.b !== null) {
+      // The span between the two cursors, lightly shaded across every lane, inside the plot.
+      /** The x of both cursors. */
+      const [xa, xb] = [this.cursors.a.x, this.cursors.b.x].map((x) => xToPixel(x, view, first));
+      /** The left edge of the span. */
+      const left = Math.max(first.left, Math.min(xa, xb));
+      /** The right edge of the span. */
+      const right = Math.min(first.left + first.width, Math.max(xa, xb));
+      if (right > left) {
+        context.fillStyle = this.theme.cursorSpan;
+        context.fillRect(left, first.top, right - left, bottom - first.top);
+      }
+    }
     context.font = `bold ${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
     context.textAlign = 'center';
     context.textBaseline = 'bottom';
@@ -3615,6 +3742,17 @@ export class Glscope {
   }
 
   /**
+   * Shades the span between cursor A and cursor B, or stops shading it, and draws the overlay in
+   * the next frame.
+   *
+   * @param on Whether to shade it.
+   */
+  setCursorShade(on: boolean): void {
+    this.cursorShade = on;
+    this.requestOverlay();
+  }
+
+  /**
    * Changes how far the mouse may move between press and release for a click.
    *
    * @param distance The distance, in CSS pixels.
@@ -3877,6 +4015,17 @@ export class Glscope {
       throw new Error(`glscope has no scale ${name}`);
     }
     scale.grid = shown;
+    this.requestDraw();
+  }
+
+  /**
+   * Shows or hides the unit above each y axis, and draws in the next frame. The lanes move, because
+   * a lane that shows a unit gets the room for it.
+   *
+   * @param on Whether to show the units.
+   */
+  setAxisUnits(on: boolean): void {
+    this.axisUnits = on;
     this.requestDraw();
   }
 

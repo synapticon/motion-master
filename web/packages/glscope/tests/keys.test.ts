@@ -19,17 +19,29 @@ describe('mergeKeys', () => {
   });
 
   it('refuses one key for two actions', () => {
-    expect(() => mergeKeys({ fitY: ['KeyR'] })).toThrow('KeyR for both resetView and fitY');
+    expect(() => mergeKeys({ fitY: ['Home'] })).toThrow('Home for both resetView and fitY');
   });
 
   it('takes a key from an action that gives it up', () => {
-    expect(mergeKeys({ resetView: ['Home'], fitY: ['KeyR'] }).fitY).toEqual(['KeyR']);
+    expect(mergeKeys({ resetView: ['Digit0'], fitY: ['Home'] }).fitY).toEqual(['Home']);
   });
 });
 
 describe('actionOf', () => {
   it('finds the action of a key', () => {
     expect(actionOf(DEFAULT_KEYS, 'NumpadAdd')).toBe('zoomInX');
+  });
+
+  it('finds the Shift form of a key with Shift held', () => {
+    expect(actionOf(DEFAULT_KEYS, 'Equal', true)).toBe('zoomInY');
+  });
+
+  it('finds the key without Shift when it has no Shift form', () => {
+    expect(actionOf(DEFAULT_KEYS, 'KeyF', true)).toBe('fitY');
+  });
+
+  it('does not find a Shift form without Shift', () => {
+    expect(actionOf({ ...DEFAULT_KEYS, zoomInX: [] }, 'Equal')).toBeUndefined();
   });
 
   it('finds nothing for a key without an action', () => {

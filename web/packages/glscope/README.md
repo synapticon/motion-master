@@ -172,21 +172,21 @@ the last lane shows or hides the grid of its scale.
 
 ## Mouse
 
-| Where  | Action                      | Result                                                                                                                          |
-| ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Plot   | Click                       | Places cursor A, then cursor B. A third click starts again with A.                                                              |
-| Plot   | Drag near a cursor          | Moves the cursor.                                                                                                               |
-| Plot   | Drag with the left button   | Selects a span and zooms to it. A drag mostly across selects x. A drag mostly up or down selects y for every scale of the lane. |
-| Plot   | Drag with the middle button | Pans x and the scales of the lane.                                                                                              |
-| Plot   | Wheel                       | Zooms x. The value under the mouse stays under the mouse.                                                                       |
-| Plot   | Shift and wheel             | Zooms every scale of the lane.                                                                                                  |
-| Plot   | Double-click                | Resets the whole view.                                                                                                          |
-| x axis | Drag                        | Pans x.                                                                                                                         |
-| x axis | Wheel                       | Zooms x.                                                                                                                        |
-| x axis | Double-click                | Resets x.                                                                                                                       |
-| y axis | Drag                        | Pans the scale of the axis.                                                                                                     |
-| y axis | Wheel                       | Zooms the scale of the axis.                                                                                                    |
-| y axis | Double-click                | Resets the scale of the axis.                                                                                                   |
+| Where  | Action                      | Result                                                                                                                                                                                                            |
+| ------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plot   | Click                       | Places cursor A, then cursor B. A third click starts again with A.                                                                                                                                                |
+| Plot   | Drag near a cursor          | Moves the cursor.                                                                                                                                                                                                 |
+| Plot   | Drag with the left button   | Selects a span and zooms to it. A drag mostly across selects x and shows the left and right edges of the span. A drag mostly up or down selects y for every scale of the lane and shows the top and bottom edges. |
+| Plot   | Drag with the middle button | Pans x and the scales of the lane.                                                                                                                                                                                |
+| Plot   | Wheel                       | Zooms x. The value under the mouse stays under the mouse.                                                                                                                                                         |
+| Plot   | Shift and wheel             | Zooms every scale of the lane.                                                                                                                                                                                    |
+| Plot   | Double-click                | Resets the whole view.                                                                                                                                                                                            |
+| x axis | Drag                        | Pans x.                                                                                                                                                                                                           |
+| x axis | Wheel                       | Zooms x.                                                                                                                                                                                                          |
+| x axis | Double-click                | Resets x.                                                                                                                                                                                                         |
+| y axis | Drag                        | Pans the scale of the axis.                                                                                                                                                                                       |
+| y axis | Wheel                       | Zooms the scale of the axis.                                                                                                                                                                                      |
+| y axis | Double-click                | Resets the scale of the axis.                                                                                                                                                                                     |
 
 A double-click places no cursor. The cursors from before it stay.
 

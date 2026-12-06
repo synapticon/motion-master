@@ -3112,13 +3112,15 @@ export class Glscope {
   }
 
   /**
-   * Draws the selection on the overlay: a fill in the selection colour, with an outline in the
-   * colour of the hover line so that a light fill still shows its edges.
+   * Draws the selection on the overlay: a fill in the selection colour, and the two edges that the
+   * mouse sets in the colour of the hover line, so that a light fill still shows them. A selection
+   * of x shows its left and right edges, and a selection of y its top and bottom edges. The other
+   * two edges lie on the edges of the plot, so a line there would add nothing.
    */
   private drawSelection(): void {
     /** The rectangle of the selection. */
     const rect = this.selectionRect();
-    if (rect === null) {
+    if (rect === null || this.selection === null) {
       return;
     }
     /** The 2D context of the overlay. */
@@ -3127,12 +3129,23 @@ export class Glscope {
     context.fillRect(rect.left, rect.top, rect.width, rect.height);
     context.strokeStyle = this.theme.hoverLine;
     context.lineWidth = 1;
-    context.strokeRect(
-      crisp(rect.left),
-      crisp(rect.top),
-      Math.round(rect.width),
-      Math.round(rect.height),
-    );
+    context.beginPath();
+    if (this.selection.direction === 'x') {
+      /** The x of the left and the right edge, on the middle of a pixel, so each line is sharp. */
+      const [left, right] = [crisp(rect.left), crisp(rect.left) + Math.round(rect.width)];
+      context.moveTo(left, rect.top);
+      context.lineTo(left, rect.top + rect.height);
+      context.moveTo(right, rect.top);
+      context.lineTo(right, rect.top + rect.height);
+    } else {
+      /** The y of the top and the bottom edge, on the middle of a pixel, so each line is sharp. */
+      const [top, bottom] = [crisp(rect.top), crisp(rect.top) + Math.round(rect.height)];
+      context.moveTo(rect.left, top);
+      context.lineTo(rect.left + rect.width, top);
+      context.moveTo(rect.left, bottom);
+      context.lineTo(rect.left + rect.width, bottom);
+    }
+    context.stroke();
   }
 
   /**

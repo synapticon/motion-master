@@ -1382,6 +1382,9 @@ export default function App() {
   const themeName = dark ? 'dark' : 'light';
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
+  // The reduction threshold as typed, and the last valid threshold.
+  const [reductionThresholdText, setReductionThresholdText] = useState('4');
+  const [reductionThreshold, setReductionThreshold] = useState(4);
   // How the segments of a wide trace meet.
   const [joins, setJoins] = useState<GlscopeJoins>('round');
   // Whether the edges of a wide trace are smoothed.
@@ -1626,6 +1629,15 @@ export default function App() {
     setHoverValueFormat(name);
   }
 
+  /** Takes a typed reduction threshold when it is a number of 1 or more. */
+  function changeReductionThreshold(text: string) {
+    setReductionThresholdText(text);
+    const value = nonNegativeNumber(text);
+    if (value !== undefined && value >= 1) {
+      setReductionThreshold(value);
+    }
+  }
+
   function changeLaneGap(text: string) {
     setLaneGapText(text);
     const value = nonNegativeNumber(text);
@@ -1836,6 +1848,12 @@ export default function App() {
           <Button className={`${CONTROL} w-[168px]`} onClick={switchReduction}>
             Reduction: {reduction ? 'on' : 'off'}
           </Button>
+          <NumberField
+            label="Reduce from (rows per pixel column)"
+            value={reductionThresholdText}
+            min={1}
+            onChange={changeReductionThreshold}
+          />
           <NumberField label="Window (ms)" value={windowText} onChange={changeWindow} />
           <NumberField
             label="Capacity (rows)"
@@ -2033,6 +2051,7 @@ export default function App() {
           laneGap={laneGap}
           window={chartWindow}
           reduction={reduction}
+          reductionThreshold={reductionThreshold}
           joins={joins}
           antialias={antialias}
           yTickFormat={Y_FORMATS[yFormatName]}

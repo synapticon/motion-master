@@ -104,9 +104,11 @@ the ring in one step, and the view follows the newest row again. `resetX()`, `re
 the drawn points, whether the chart follows the data, whether it is paused, and how many rows the
 pause collected.
 
-When more than 2 rows fall on one pixel column, the chart draws only the smallest and the largest
-value of that column. The picture stays the same, and the GPU draws far fewer points. The option
-`reduction` turns this off.
+When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
+that column. The picture stays the same, and the GPU draws far fewer points. The reduction reads
+every visible row on the CPU in each draw, so with few rows per column it costs more than it saves.
+The option `reductionThreshold` sets how many visible rows per pixel column the chart needs before
+it reduces, 4 by default. The option `reduction` turns the reduction off.
 
 ## Line width
 
@@ -303,6 +305,7 @@ valid. The chart then keeps the value it had.
 | `capacity`           | 120 000 rows                 | none                                                         |
 | `window`             | 5000 ms                      | `setWindow`                                                  |
 | `reduction`          | on                           | `setReduction`                                               |
+| `reductionThreshold` | 4 rows per pixel column      | `setReductionThreshold`                                      |
 | `joins`              | `'round'`                    | `setJoins`                                                   |
 | `antialias`          | on                           | `setAntialias`                                               |
 | `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |

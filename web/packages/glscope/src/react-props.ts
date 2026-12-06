@@ -41,6 +41,7 @@ export const OPTION_SETTERS: { [K in SettableOption]-?: Setter<K> } = {
   yTickFormat: (target, value) => target.setYTickFormat(value),
   window: (target, value) => target.setWindow(value),
   reduction: (target, value) => target.setReduction(value),
+  reductionThreshold: (target, value) => target.setReductionThreshold(value),
   joins: (target, value) => target.setJoins(value),
   antialias: (target, value) => target.setAntialias(value),
   gridToggles: (target, value) => target.setGridToggles(value),

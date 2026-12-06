@@ -57,11 +57,19 @@ export interface GlscopeOptions {
    */
   window?: number;
   /**
-   * Whether to draw the min and max of each pixel column instead of every row, when more than 2
-   * rows fall on one pixel column. The picture stays the same and the GPU draws far fewer points.
-   * On when not set. `setReduction` changes it later.
+   * Whether to draw the min and max of each pixel column instead of every row, when more rows than
+   * `reductionThreshold` fall on one pixel column. The picture stays the same and the GPU draws far
+   * fewer points. On when not set. `setReduction` changes it later.
    */
   reduction?: boolean;
+  /**
+   * How many visible rows per pixel column the chart needs before it reduces, a number of 1 or
+   * more. The reduction reads every visible row on the CPU, and saves the GPU every point past 2 per
+   * pixel column. So with few rows per column it costs more than it saves. Where the two meet
+   * depends on the computer and on the line width. 4 when not set. `setReductionThreshold` changes
+   * it later.
+   */
+  reductionThreshold?: number;
   /**
    * How two segments of a wide trace meet. `'round'` gives each segment round ends, which closes
    * the notch where two segments meet at an angle. `'none'` draws plain rectangles. A trace of
@@ -848,6 +856,13 @@ const X_AXIS_HEIGHT = 26;
 /** The gap between two lanes, in CSS pixels, when the options set none. */
 const DEFAULT_LANE_GAP = 12;
 
+/**
+ * The visible rows per pixel column from which the chart reduces. Measured on an integrated GPU
+ * with 64 traces: the reduction pays from about 4 rows per pixel column for a line 3 pixels wide,
+ * and from about 30 for a line 1 pixel wide.
+ */
+const DEFAULT_REDUCTION_THRESHOLD = 4;
+
 /** One lane: its rectangle, its scales and its traces. */
 interface Lane {
   /** The rectangle of the lane in device pixels. All lanes share its left edge and width. */
@@ -1573,6 +1588,8 @@ export class Glscope {
   private frame: number | null = null;
   /** Whether to draw the min and max of each pixel column when the rows are dense. */
   private reduction: boolean;
+  /** How many visible rows per pixel column the chart needs before it reduces. */
+  private reductionThreshold: number;
   /** What the last draw counted and drew, for `dataInfo`. */
   private lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
   /** The largest number of live rows. */
@@ -1724,6 +1741,11 @@ export class Glscope {
     }
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
+    this.reductionThreshold = checkSize(
+      options.reductionThreshold ?? DEFAULT_REDUCTION_THRESHOLD,
+      'reduction threshold',
+      1,
+    );
     this.joins = checkJoins(options.joins ?? 'round');
     this.antialias = options.antialias ?? true;
     this.gridToggles = options.gridToggles ?? true;
@@ -4978,6 +5000,18 @@ export class Glscope {
   }
 
   /**
+   * Changes how many visible rows per pixel column the chart needs before it reduces, and draws in
+   * the next frame.
+   *
+   * @param threshold The rows per pixel column, 1 or more.
+   * @throws When the threshold is not a finite number of 1 or more. It then stays as it was.
+   */
+  setReductionThreshold(threshold: number): void {
+    this.reductionThreshold = checkSize(threshold, 'reduction threshold', 1);
+    this.requestDraw();
+  }
+
+  /**
    * Changes how two segments of a wide trace meet, and draws in the next frame.
    *
    * @param joins `'round'` for round ends, `'none'` for plain rectangles.
@@ -5063,10 +5097,13 @@ export class Glscope {
         ? 0
         : lowerBound(this.searchX, span, view.xMax) - lowerBound(this.searchX, span, view.xMin);
     /**
-     * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
-     * column, they paint the same picture with far fewer points.
+     * Whether to draw the min and max of each pixel column: when more rows than the threshold fall
+     * on one column, they paint the same picture with far fewer points.
      */
-    const reduce = view !== null && this.reduction && visibleRows > 2 * lanes[0].rect.width;
+    const reduce =
+      view !== null &&
+      this.reduction &&
+      visibleRows > this.reductionThreshold * lanes[0].rect.width;
     // The reduction and the auto ranges come first, because the axes show the auto ranges.
     if (view !== null && reduce) {
       this.reduceTraces(lanes, span, view, columns);

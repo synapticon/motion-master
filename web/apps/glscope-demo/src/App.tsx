@@ -5,6 +5,7 @@ import {
   Glscope,
   lightTheme,
   siTickFormat,
+  type GlscopeCursors,
   type GlscopeDataInfo,
   type GlscopeHover,
   type GlscopeLayout,
@@ -429,6 +430,56 @@ function HoverLine({ hover }: { hover: GlscopeHover | null }) {
     <p className="text-sm text-grey-600">
       Hover: x {hoverValue(hover.x)} ms · row {count(hover.row)} · {traces.join(' · ')}
     </p>
+  );
+}
+
+/** Writes a cursor value, or a dash for none. */
+function cursorValue(value: number | null): string {
+  return value === null ? '–' : hoverValue(value);
+}
+
+/**
+ * The cursor report of the chart as a table: one row per trace with its value at A, at B and the
+ * difference, and a row for x.
+ */
+function CursorTable({ cursors }: { cursors: GlscopeCursors | null }) {
+  if (cursors === null || (cursors.a === null && cursors.b === null)) {
+    return <p className="text-sm text-grey-600">Cursors: click the plot to place A, then B</p>;
+  }
+  /** One table row: a name, the value at A, at B, and B − A. */
+  const rows: [string, number | null, number | null, number | null][] = [
+    ['x (ms)', cursors.a?.x ?? null, cursors.b?.x ?? null, cursors.dx],
+    ...cursors.traces.map(
+      ({ label, unit, a, b, delta }) =>
+        [`${label}${unit ? ` (${unit})` : ''}`, a, b, delta] as [
+          string,
+          number | null,
+          number | null,
+          number | null,
+        ],
+    ),
+  ];
+  return (
+    <table className="w-fit text-sm">
+      <thead>
+        <tr className="text-left text-xs text-grey-600">
+          <th className="p-1 pr-6 font-normal" />
+          <th className="p-1 pr-6 font-normal">A</th>
+          <th className="p-1 pr-6 font-normal">B</th>
+          <th className="p-1 pr-6 font-normal">B − A</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([name, a, b, delta]) => (
+          <tr key={name}>
+            <td className="p-1 pr-6">{name}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(a)}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(b)}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(delta)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -898,6 +949,8 @@ function Chart({
   gridTogglesRef,
   gridChangeRef,
   hoverReportRef,
+  cursorsChangeRef,
+  cursorStyleRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -913,6 +966,8 @@ function Chart({
   gridTogglesRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   hoverReportRef: RefObject<GlscopeHover | null>;
+  cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
+  cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number }>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -949,6 +1004,9 @@ function Chart({
       onHover: (hover) => {
         hoverReportRef.current = hover;
       },
+      onCursors: (cursors) => cursorsChangeRef.current(cursors),
+      cursorLineWidth: cursorStyleRef.current.lineWidth,
+      clickDistance: cursorStyleRef.current.clickDistance,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -965,6 +1023,8 @@ function Chart({
     gridTogglesRef,
     hoverRef,
     hoverReportRef,
+    cursorsChangeRef,
+    cursorStyleRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -1050,6 +1110,13 @@ export default function App() {
   // The newest hover report of the chart, and the copy the page shows.
   const hoverReportRef = useRef<GlscopeHover | null>(null);
   const [hoverReport, setHoverReport] = useState<GlscopeHover | null>(null);
+  // The last cursor report of the chart. Cursors change on a click, so the page shows each report.
+  const [cursorReport, setCursorReport] = useState<GlscopeCursors | null>(null);
+  const cursorsChangeRef = useRef((cursors: GlscopeCursors) => setCursorReport(cursors));
+  // The cursor fields as typed, the last valid values, and the message of a bad value.
+  const [cursorTexts, setCursorTexts] = useState({ lineWidth: '1', clickDistance: '4' });
+  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4 });
+  const [cursorError, setCursorError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
   const themeName = dark ? 'dark' : 'light';
@@ -1252,6 +1319,24 @@ export default function App() {
       setHoverError(null);
     } catch (error) {
       setHoverError((error as Error).message);
+    }
+  }
+
+  /** Takes a typed cursor field. The chart checks it; a bad value shows its message. */
+  function changeCursorField(field: 'lineWidth' | 'clickDistance', text: string) {
+    setCursorTexts({ ...cursorTexts, [field]: text });
+    /** The number, or not a number for an empty field. */
+    const value = text.trim() === '' ? NaN : Number(text);
+    try {
+      if (field === 'lineWidth') {
+        scopeRef.current?.setCursorLineWidth(value);
+      } else {
+        scopeRef.current?.setClickDistance(value);
+      }
+      cursorStyleRef.current = { ...cursorStyleRef.current, [field]: value };
+      setCursorError(null);
+    } catch (error) {
+      setCursorError((error as Error).message);
     }
   }
 
@@ -1586,10 +1671,29 @@ export default function App() {
           gridTogglesRef={gridTogglesRef}
           gridChangeRef={gridChangeRef}
           hoverReportRef={hoverReportRef}
+          cursorsChangeRef={cursorsChangeRef}
+          cursorStyleRef={cursorStyleRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />
         <HoverLine hover={hoverReport} />
+        <div className="flex flex-wrap items-end gap-3">
+          <Button className={CONTROL} onClick={() => scopeRef.current?.clearCursors()}>
+            Clear cursors
+          </Button>
+          <ValueField
+            label="Cursor line width (CSS px)"
+            value={cursorTexts.lineWidth}
+            onChange={(text) => changeCursorField('lineWidth', text)}
+          />
+          <ValueField
+            label="Click distance (CSS px)"
+            value={cursorTexts.clickDistance}
+            onChange={(text) => changeCursorField('clickDistance', text)}
+          />
+        </div>
+        {cursorError !== null && <p className="text-sm text-status-bad">{cursorError}</p>}
+        <CursorTable cursors={cursorReport} />
         <TraceList
           traces={listTraces}
           shape={shapeRef.current}

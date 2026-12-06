@@ -3,6 +3,8 @@
 // nothing about where the data comes from.
 export { Glscope } from './glscope.ts';
 export type {
+  GlscopeCursorPlace,
+  GlscopeCursors,
   GlscopeDataInfo,
   GlscopeHover,
   GlscopeLayout,

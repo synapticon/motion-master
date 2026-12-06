@@ -101,6 +101,18 @@ export interface GlscopeOptions {
    * with the separators of the browser's language, such as 1,234.5.
    */
   hoverValueFormat?: (value: number) => string;
+  /**
+   * Called each time a measurement cursor is placed, moved or cleared, with both cursors and the
+   * values of every trace at them.
+   */
+  onCursors?: (cursors: GlscopeCursors) => void;
+  /** The width of a cursor line, in CSS pixels. 1 when not set. `setCursorLineWidth` changes it. */
+  cursorLineWidth?: number;
+  /**
+   * How far the mouse may move between press and release for a click, in CSS pixels. A longer
+   * move is a drag. 4 when not set. `setClickDistance` changes it.
+   */
+  clickDistance?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -242,6 +254,38 @@ function checkTraces(traces: readonly GlscopeTrace[]): {
   return { traces: traces.map((trace) => ({ ...trace })), colors };
 }
 
+/** The two measurement cursors, as `onCursors` reports them. */
+export interface GlscopeCursors {
+  /** Cursor A, or `null` when it is not placed. */
+  a: GlscopeCursorPlace | null;
+  /** Cursor B, or `null` when it is not placed. */
+  b: GlscopeCursorPlace | null;
+  /** The x of B minus the x of A, or `null` unless both are placed. */
+  dx: number | null;
+  /** One entry per trace, in the order of the traces. */
+  traces: {
+    label: string;
+    unit: string | undefined;
+    /** The recorded value at cursor A, or `null` when A is not placed or the row has no value. */
+    a: number | null;
+    /** The recorded value at cursor B, or `null` when B is not placed or the row has no value. */
+    b: number | null;
+    /** The value at B minus the value at A, or `null` unless both exist. */
+    delta: number | null;
+  }[];
+}
+
+/** Where one cursor is. */
+export interface GlscopeCursorPlace {
+  /** The x of the cursor: the x of the row it snapped to. */
+  x: number;
+  /**
+   * The index of its row, where 0 is the oldest row the chart holds, or `null` when the chart no
+   * longer holds the row, such as after the ring of live data replaced it.
+   */
+  row: number | null;
+}
+
 /** The row under the mouse, as `onHover` reports it. */
 export interface GlscopeHover {
   /** The x of the row. */
@@ -304,6 +348,12 @@ const DEFAULT_HOVER_LINE_WIDTH = 1;
 
 /** The dash pattern of the hover line when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_LINE_DASH = [4, 3];
+
+/** The width of a cursor line when the page sets none, in CSS pixels. */
+const DEFAULT_CURSOR_LINE_WIDTH = 1;
+
+/** How far the mouse may move for a click when the page sets nothing, in CSS pixels. */
+const DEFAULT_CLICK_DISTANCE = 4;
 
 /** The radius of a hover point when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_POINT_RADIUS = 3.5;
@@ -408,6 +458,15 @@ interface Lane {
   scales: string[];
   /** The indices of its traces in the list of traces. */
   traces: number[];
+}
+
+/**
+ * A placed cursor: the x of its row, and a copy of the values of that row in every column, x
+ * first. The copy keeps the values when the ring of live data replaces the row.
+ */
+interface Cursor {
+  x: number;
+  values: Float64Array;
 }
 
 /** A point where a trace crosses the hover line. */
@@ -719,6 +778,16 @@ export class Glscope {
   private hoverLabelGap: number;
   /** Writes the value in a hover label. */
   private hoverValueFormat: (value: number) => string;
+  /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
+  private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
+  /** The width of a cursor line, in CSS pixels. */
+  private cursorLineWidth: number;
+  /** How far the mouse may move between press and release for a click, in CSS pixels. */
+  private clickDistance: number;
+  /** Cursor A and cursor B, each `null` when not placed. */
+  private cursors: { a: Cursor | null; b: Cursor | null } = { a: null, b: null };
+  /** Where the main button went down, in device pixels, or `null` when it is up. */
+  private press: { x: number; y: number } | null = null;
   /** The x tick step of the last draw. The label at the foot of the hover line writes x with it. */
   private lastXStep = 1;
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
@@ -874,6 +943,17 @@ export class Glscope {
       0,
     );
     this.hoverValueFormat = options.hoverValueFormat ?? defaultHoverValueFormat;
+    this.onCursors = options.onCursors;
+    this.cursorLineWidth = checkSize(
+      options.cursorLineWidth ?? DEFAULT_CURSOR_LINE_WIDTH,
+      'cursor line width',
+      0,
+    );
+    this.clickDistance = checkSize(
+      options.clickDistance ?? DEFAULT_CLICK_DISTANCE,
+      'click distance',
+      0,
+    );
     this.hoverPointRadius = checkSize(
       options.hoverPointRadius ?? DEFAULT_HOVER_POINT_RADIUS,
       'hover point radius',
@@ -947,6 +1027,7 @@ export class Glscope {
     this.root.addEventListener('pointermove', (event) => this.pointerMove(event));
     this.root.addEventListener('pointerleave', () => this.pointerLeave());
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
+    this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -1567,14 +1648,23 @@ export class Glscope {
    */
   private pointerMove(event: PointerEvent): void {
     this.setHoveredToggle(this.gridToggleAt(event)?.scale ?? null);
+    this.mouse = this.pointOf(event);
+    // Only the overlay changes, so the traces are not drawn again.
+    this.requestOverlay();
+  }
+
+  /**
+   * The point of a mouse event over the canvases.
+   *
+   * @returns The point in device pixels, from the top left corner of the canvases.
+   */
+  private pointOf(event: PointerEvent): { x: number; y: number } {
     /** The root on the page, in CSS pixels. */
     const box = this.root.getBoundingClientRect();
-    this.mouse = {
+    return {
       x: (event.clientX - box.left) * this.pixelRatio,
       y: (event.clientY - box.top) * this.pixelRatio,
     };
-    // Only the overlay changes, so the traces are not drawn again.
-    this.requestOverlay();
   }
 
   /** Forgets the mouse when it leaves the chart. */
@@ -1597,6 +1687,8 @@ export class Glscope {
     /** The toggle under the mouse. */
     const toggle = this.gridToggleAt(event);
     if (toggle === undefined) {
+      // Perhaps the start of a click that places a cursor. The release decides.
+      this.press = this.pointOf(event);
       return;
     }
     /** The last lane, whose toggles these are. */
@@ -1606,6 +1698,115 @@ export class Glscope {
     scale.grid = !gridShown(last.scales, toggle.scale, scale.grid);
     this.requestDraw();
     this.onGridChange?.(toggle.scale, scale.grid);
+  }
+
+  /**
+   * Takes the release of a mouse button. A press and release of the main button that moved less
+   * than the click distance is a click, and a click in the plot places a cursor.
+   *
+   * @param event The mouse event.
+   */
+  private pointerUp(event: PointerEvent): void {
+    /** Where the button went down. */
+    const press = this.press;
+    this.press = null;
+    if (event.button !== 0 || press === null) {
+      return;
+    }
+    /** Where the button came up. */
+    const point = this.pointOf(event);
+    if (Math.hypot(point.x - press.x, point.y - press.y) > this.clickDistance * this.pixelRatio) {
+      return;
+    }
+    this.mouse = point;
+    /** The visible row under the mouse. */
+    const row = this.visibleRowUnderMouse();
+    if (row === undefined) {
+      return;
+    }
+    this.placeCursor(row);
+  }
+
+  /**
+   * Places the next cursor at a row: cursor A when none is placed or both are, so a third click
+   * starts again with a new A, and cursor B when A waits for it.
+   *
+   * @param row The row, where 0 is the oldest row.
+   */
+  private placeCursor(row: number): void {
+    /** Where the rows lie in the storage of every column. */
+    const span = this.rowSpan();
+    /** The slot of the row. */
+    const slot = (span.start + row) % span.capacity;
+    /** The cursor, with a copy of the row. */
+    const cursor: Cursor = {
+      x: this.columnStorage(0)[slot],
+      values: Float64Array.from(
+        { length: this.columnCount() },
+        (_, column) => this.columnStorage(column)[slot],
+      ),
+    };
+    if (this.cursors.a === null || this.cursors.b !== null) {
+      this.cursors = { a: cursor, b: null };
+    } else {
+      this.cursors = { ...this.cursors, b: cursor };
+    }
+    this.requestOverlay();
+    this.reportCursors();
+  }
+
+  /** Removes both cursors, and reports it. */
+  clearCursors(): void {
+    if (this.cursors.a === null && this.cursors.b === null) {
+      return;
+    }
+    this.cursors = { a: null, b: null };
+    this.requestOverlay();
+    this.reportCursors();
+  }
+
+  /** Calls `onCursors` with both cursors and the values of every trace at them. */
+  private reportCursors(): void {
+    if (this.onCursors === undefined) {
+      return;
+    }
+    const { a, b } = this.cursors;
+    /** The value of a column in a cursor's copy, or `null` for none. */
+    const valueAt = (cursor: Cursor | null, column: number): number | null => {
+      /** The value, when the copy has the column. */
+      const value = cursor !== null && column < cursor.values.length ? cursor.values[column] : NaN;
+      return Number.isFinite(value) ? value : null;
+    };
+    /** Where a cursor is: its x, and the row the chart holds at that x. */
+    const placeOf = (cursor: Cursor | null): GlscopeCursorPlace | null => {
+      if (cursor === null) {
+        return null;
+      }
+      /** The nearest row the chart holds. */
+      const row = nearestRow(this.columnStorage(0), this.searchX, this.rowSpan(), cursor.x);
+      /** Where the rows lie. */
+      const span = this.rowSpan();
+      /** Whether that row is the cursor's own row. */
+      const same =
+        row !== undefined && this.columnStorage(0)[(span.start + row) % span.capacity] === cursor.x;
+      return { x: cursor.x, row: same ? row : null };
+    };
+    this.onCursors({
+      a: placeOf(a),
+      b: placeOf(b),
+      dx: a !== null && b !== null ? b.x - a.x : null,
+      traces: this.traces.map((trace) => {
+        /** The values at A and B. */
+        const [atA, atB] = [valueAt(a, trace.column), valueAt(b, trace.column)];
+        return {
+          label: trace.label,
+          unit: trace.unit,
+          a: atA,
+          b: atB,
+          delta: atA !== null && atB !== null ? atB - atA : null,
+        };
+      }),
+    });
   }
 
   /**
@@ -1682,6 +1883,72 @@ export class Glscope {
   }
 
   /**
+   * The row under the mouse, when its x lies inside the visible x. The nearest row can lie outside
+   * it, such as left of a live window.
+   *
+   * @returns The row, where 0 is the oldest row, or `undefined` for none.
+   */
+  private visibleRowUnderMouse(): number | undefined {
+    /** The row under the mouse. */
+    const row = this.rowUnderMouse();
+    /** The visible x. */
+    const view = this.lastView;
+    if (row === undefined || view === null) {
+      return undefined;
+    }
+    /** Where the rows lie. */
+    const span = this.rowSpan();
+    /** The x of the row. */
+    const x = this.columnStorage(0)[(span.start + row) % span.capacity];
+    return x >= view.xMin && x <= view.xMax ? row : undefined;
+  }
+
+  /**
+   * Draws the placed cursors: a vertical line across every lane, in the colour of its cursor, with
+   * its letter above the first lane. A cursor outside the visible x is not drawn.
+   */
+  private drawCursors(): void {
+    /** The lanes and the visible x. */
+    const [lanes, view] = [this.lastLanes, this.lastView];
+    if (view === null || lanes.length === 0 || this.cursorLineWidth <= 0) {
+      return;
+    }
+    /** The 2D context of the overlay. */
+    const context = this.overlayContext;
+    /** The device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The rectangle of the first lane. */
+    const first = lanes[0].rect;
+    /** The bottom of the last lane. */
+    const bottom = lanes.at(-1)!.rect.top + lanes.at(-1)!.rect.height;
+    /** The width of a line in whole device pixels. */
+    const lineWidth = Math.max(1, Math.round(this.cursorLineWidth * ratio));
+    context.font = `bold ${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
+    context.textAlign = 'center';
+    context.textBaseline = 'bottom';
+    for (const [cursor, letter, color] of [
+      [this.cursors.a, 'A', this.theme.cursorA],
+      [this.cursors.b, 'B', this.theme.cursorB],
+    ] as const) {
+      if (cursor === null || cursor.x < view.xMin || cursor.x > view.xMax) {
+        continue;
+      }
+      /** The x of the line, on the pixel grid. */
+      const x =
+        lineWidth % 2 === 1
+          ? crisp(xToPixel(cursor.x, view, first))
+          : Math.round(xToPixel(cursor.x, view, first));
+      context.strokeStyle = context.fillStyle = color;
+      context.lineWidth = lineWidth;
+      context.beginPath();
+      context.moveTo(x, first.top);
+      context.lineTo(x, bottom);
+      context.stroke();
+      context.fillText(letter, x, first.top);
+    }
+  }
+
+  /**
    * Calls `onHover` when the row under the mouse changed since the last call, or its x.
    *
    * @param row The row under the mouse, or `undefined` for none.
@@ -1730,30 +1997,23 @@ export class Glscope {
     /** The 2D context of the overlay. */
     const context = this.overlayContext;
     context.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    this.drawCursors();
     /** The row under the mouse. */
-    let row = this.rowUnderMouse();
+    const row = this.visibleRowUnderMouse();
     /** The lanes and the visible x. */
     const [lanes, view] = [this.lastLanes, this.lastView];
     /** Where the rows lie in the storage of every column. */
     const span = this.rowSpan();
     /** The slot of the hovered row. */
     const slot = row === undefined ? 0 : (span.start + row) % span.capacity;
-    /** The rectangle of the first lane. */
-    const first = lanes[0]?.rect;
-    /** The x of the hovered row in device pixels. */
-    const x =
-      row === undefined || view === null
-        ? NaN
-        : first.left +
-          ((this.columnStorage(0)[slot] - view.xMin) / (view.xMax - view.xMin)) * first.width;
-    if (!(x >= first?.left && x <= first.left + first.width)) {
-      // No row, or the nearest row lies outside the visible x, such as left of a live window.
-      row = undefined;
-    }
     this.reportHover(row, slot);
-    if (row === undefined) {
+    if (row === undefined || view === null) {
       return;
     }
+    /** The rectangle of the first lane. */
+    const first = lanes[0].rect;
+    /** The x of the hovered row in device pixels. */
+    const x = xToPixel(this.columnStorage(0)[slot], view, first);
     /** The device pixels per CSS pixel. */
     const ratio = this.pixelRatio;
     /** The width of the line in whole device pixels, at least 1 when the line is drawn. */
@@ -1997,7 +2257,7 @@ export class Glscope {
   /**
    * Sets fixed data: an x column and any number of other columns, all of the same length. The x
    * column must be sorted. The chart keeps the columns, uploads them to the GPU, and draws them in
-   * the next frame. Fixed data replaces any live data.
+   * the next frame. Fixed data replaces any live data, and removes the cursors.
    *
    * @param columns The columns: x first, then the columns the traces show.
    * @throws When there is no column, or when the columns differ in length.
@@ -2007,6 +2267,8 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
+    // The cursors stood on rows of the data before.
+    this.clearCursors();
     this.searchX = new Float64Array(columns[0].length);
     writeSearchX(columns[0], 0, this.searchX, 0, columns[0].length, -Infinity);
     /** The context, or `null` after `destroy`. */
@@ -2104,14 +2366,16 @@ export class Glscope {
   }
 
   /**
-   * Removes every row, live or fixed, and draws in the next frame. The traces, the ranges, the
-   * theme and every other setting stay. The next `append` may bring another number of columns.
+   * Removes every row, live or fixed, and the cursors, and draws in the next frame. The traces, the
+   * ranges, the theme and every other setting stay. The next `append` may bring another number of
+   * columns.
    */
   clear(): void {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [];
     this.searchX = new Float64Array(0);
+    this.clearCursors();
     this.requestDraw();
   }
 
@@ -2123,8 +2387,12 @@ export class Glscope {
    */
   setTraces(traces: readonly GlscopeTrace[]): void {
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(traces));
-    // The labels and the units may have changed, so the next draw reports the row again.
+    // The labels and the units may have changed, so the next draw reports the row again, and the
+    // cursors are reported again now.
     this.reportedHover = null;
+    if (this.cursors.a !== null) {
+      this.reportCursors();
+    }
     this.requestDraw();
   }
 
@@ -2218,6 +2486,27 @@ export class Glscope {
   setHoverPointRadius(radius: number): void {
     this.hoverPointRadius = checkSize(radius, 'hover point radius', 0);
     this.requestOverlay();
+  }
+
+  /**
+   * Changes the width of the cursor lines, and draws the overlay in the next frame.
+   *
+   * @param width The width, in CSS pixels. 0 draws no cursors.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setCursorLineWidth(width: number): void {
+    this.cursorLineWidth = checkSize(width, 'cursor line width', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes how far the mouse may move between press and release for a click.
+   *
+   * @param distance The distance, in CSS pixels.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setClickDistance(distance: number): void {
+    this.clickDistance = checkSize(distance, 'click distance', 0);
   }
 
   /**

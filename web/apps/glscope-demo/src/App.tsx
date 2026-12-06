@@ -15,38 +15,97 @@ import {
 import { Button, PageHeader } from '@synapticon/ui';
 import {
   checkSettings,
-  DEFAULT_SETTINGS,
+  checkTiming,
+  DEFAULT_TIMING,
   Generator,
   USED_SETTINGS,
   WAVEFORMS,
   type GeneratorSettings,
+  type Timing,
   type Waveform,
 } from './generator.ts';
 
 /**
  * A quantity that each drive of the demo sends, such as its position. Each quantity has its own
- * scale, named after it, with its unit.
+ * scale, named after it, with its unit, and its own generator settings.
  */
 interface Quantity {
   name: string;
   unit: string;
   /** The colour of the quantity on the first drive. Each later drive gets a lighter shade. */
   color: string;
+  /** The generator settings at start. They are made-up values that look plausible, not data. */
+  settings: GeneratorSettings;
+}
+
+/** Generator settings with no noise, no spikes and no phase, changed by `change`. */
+function wave(change: Partial<GeneratorSettings>): GeneratorSettings {
+  return {
+    waveform: 'sine',
+    min: -1,
+    max: 1,
+    periodMs: 1000,
+    phaseDeg: 0,
+    noise: 0,
+    spikeEverySeconds: 0,
+    ...change,
+  };
 }
 
 /**
  * The quantities the demo offers, in this order. The first colours are ocean and red of the
- * Synapticon theme, then colours far from them and from each other.
+ * Synapticon theme, then colours far from them and from each other. Position is a triangle and
+ * velocity a square of the same period, so velocity is the slope of position.
  */
 const QUANTITIES: Quantity[] = [
-  { name: 'Position', unit: 'inc', color: '#00849b' },
-  { name: 'Velocity', unit: 'rpm', color: '#e0004d' },
-  { name: 'Torque', unit: '‰', color: '#2e7d32' },
-  { name: 'Current', unit: 'A', color: '#f97316' },
-  { name: 'DC link voltage', unit: 'V', color: '#6a1b9a' },
-  { name: 'Temperature', unit: '°C', color: '#166fc0' },
-  { name: 'Following error', unit: 'inc', color: '#c9a000' },
-  { name: 'Digital input', unit: '', color: '#8c072f' },
+  {
+    name: 'Position',
+    unit: 'inc',
+    color: '#00849b',
+    settings: wave({ waveform: 'triangle', min: -100_000, max: 100_000, periodMs: 2000 }),
+  },
+  {
+    name: 'Velocity',
+    unit: 'rpm',
+    color: '#e0004d',
+    settings: wave({ waveform: 'square', min: -3000, max: 3000, periodMs: 2000 }),
+  },
+  {
+    name: 'Torque',
+    unit: '‰',
+    color: '#2e7d32',
+    settings: wave({ min: -500, max: 500, periodMs: 500, noise: 0.1 }),
+  },
+  {
+    name: 'Current',
+    unit: 'A',
+    color: '#f97316',
+    settings: wave({ min: -10, max: 10, periodMs: 500, noise: 0.1 }),
+  },
+  {
+    name: 'DC link voltage',
+    unit: 'V',
+    color: '#6a1b9a',
+    settings: wave({ waveform: 'noise', min: 46, max: 50 }),
+  },
+  {
+    name: 'Temperature',
+    unit: '°C',
+    color: '#166fc0',
+    settings: wave({ waveform: 'step response', min: 30, max: 60, periodMs: 10_000 }),
+  },
+  {
+    name: 'Following error',
+    unit: 'inc',
+    color: '#c9a000',
+    settings: wave({ min: -50, max: 50 }),
+  },
+  {
+    name: 'Digital input',
+    unit: '',
+    color: '#8c072f',
+    settings: wave({ waveform: 'square', min: 0, max: 1, periodMs: 3000 }),
+  },
 ];
 
 /**
@@ -134,11 +193,29 @@ interface ScaleRow {
   grid: 'auto' | 'on' | 'off';
 }
 
-/** The scale rows at start: the sides alternate, so axes appear on both sides. */
-const DEFAULT_SCALE_ROWS: ScaleRow[] = Array.from({ length: MAX_QUANTITIES }, (_, index) => ({
+/**
+ * The range that fits the data of generator settings: from min to max, widened by the noise and
+ * by 5 % on each side, so the line stays off the edge. Spikes are left out: they would squeeze
+ * the signal flat.
+ *
+ * @returns The min and the max, as text for the scale row.
+ */
+function fittedRange(settings: GeneratorSettings): { minText: string; maxText: string } {
+  const range = settings.max - settings.min;
+  const noise = USED_SETTINGS[settings.waveform].includes('noise') ? settings.noise : 0;
+  const margin = (noise / 2 + 0.05) * range;
+  // toPrecision drops the float noise of the sum, such as 1.1500000000000001.
+  const round = (value: number) => String(Number(value.toPrecision(6)));
+  return { minText: round(settings.min - margin), maxText: round(settings.max + margin) };
+}
+
+/**
+ * The scale rows at start: the range of each fits its quantity, and the sides alternate, so axes
+ * appear on both sides.
+ */
+const DEFAULT_SCALE_ROWS: ScaleRow[] = QUANTITIES.map((quantity, index) => ({
   side: index % 2 === 0 ? 'left' : 'right',
-  minText: '-1.2',
-  maxText: '1.2',
+  ...fittedRange(quantity.settings),
   axis: true,
   grid: 'auto',
 }));
@@ -165,27 +242,40 @@ function toScales(rows: ScaleRow[], count: number): Record<string, GlscopeScale>
   return scales;
 }
 
+/** What the generators of every trace use: the settings per quantity, and what they share. */
+interface DataSettings {
+  /** The settings of each quantity, in the order of `QUANTITIES`. */
+  quantities: GeneratorSettings[];
+  timing: Timing;
+  /** How much further in phase each drive is than the one before, in degrees. */
+  phaseStepDeg: number;
+}
+
 /**
- * Makes the rows of every trace up to a time, as columns: x first, then one column per trace.
- * Trace n uses the settings shifted by n × 360° / count in phase.
+ * Makes the rows of every trace up to a time, as columns: x first, then one column per trace, in
+ * the order of `demoTraces`. A trace uses the settings of its quantity, shifted in phase by its
+ * drive × the phase step.
  *
  * @param generators One generator per trace. They all make the same x.
- * @param settings The settings of the panel.
+ * @param shape The drives and quantities of the traces.
+ * @param data The settings.
  * @param untilMs The time to make rows up to, in ms.
  */
 function generateColumns(
   generators: Generator[],
-  settings: GeneratorSettings,
+  shape: TraceShape,
+  data: DataSettings,
   untilMs: number,
 ): Float64Array[] {
   /** The columns, x first. */
   const columns: Float64Array[] = [];
   generators.forEach((generator, index) => {
-    const shifted = {
-      ...settings,
-      phaseDeg: settings.phaseDeg + (index * 360) / generators.length,
-    };
-    const { x, y } = generator.generate(shifted, untilMs);
+    /** The drive of the trace, from 0. */
+    const drive = Math.floor(index / shape.quantities);
+    /** The settings of the quantity of the trace. */
+    const settings = data.quantities[index % shape.quantities];
+    const shifted = { ...settings, phaseDeg: settings.phaseDeg + drive * data.phaseStepDeg };
+    const { x, y } = generator.generate(shifted, data.timing.sampleRateHz, untilMs);
     if (index === 0) {
       columns.push(x);
     }
@@ -473,8 +563,6 @@ const GENERATOR_FIELDS = [
   ['phaseDeg', 'Phase (°)'],
   ['noise', 'Noise (share of range)'],
   ['spikeEverySeconds', 'Spike interval (s)'],
-  ['sampleRateHz', 'Sample rate (Hz)'],
-  ['fixedSeconds', 'Fixed duration (s)'],
 ] as const;
 
 /** The number fields of the generator settings. */
@@ -494,25 +582,50 @@ function toTexts(settings: GeneratorSettings): GeneratorTexts {
 
 /** Reads generator settings from the text of the panel. An empty field reads as not a number. */
 function fromTexts(texts: GeneratorTexts): GeneratorSettings {
-  const settings = { ...DEFAULT_SETTINGS, waveform: texts.waveform };
+  const settings = { waveform: texts.waveform } as GeneratorSettings;
   for (const [field] of GENERATOR_FIELDS) {
     settings[field] = texts[field].trim() === '' ? NaN : Number(texts[field]);
   }
   return settings;
 }
 
+/** The fields that every trace shares, as typed. */
+interface SharedTexts {
+  sampleRateHz: string;
+  fixedSeconds: string;
+  phaseStepDeg: string;
+}
+
+/** The shared fields at start: the default timing, and drive n 45° after drive n − 1. */
+const DEFAULT_SHARED_TEXTS: SharedTexts = {
+  sampleRateHz: String(DEFAULT_TIMING.sampleRateHz),
+  fixedSeconds: String(DEFAULT_TIMING.fixedSeconds),
+  phaseStepDeg: '45',
+};
+
 /**
- * The generator panel: the waveform, the numbers that shape it, and a button that fits the y range
- * of the chart to the range of the data.
+ * The generator panel: the fields that every trace shares, then the quantity to edit, its
+ * waveform and the numbers that shape it, and a button that fits every scale to its data.
  */
 function GeneratorPanel({
+  shared,
+  quantity,
   texts,
+  sharedError,
   error,
+  onSharedChange,
+  onQuantityChange,
   onChange,
   onFitY,
 }: {
+  shared: SharedTexts;
+  /** The quantity the panel edits, as its place in `QUANTITIES`. */
+  quantity: number;
   texts: GeneratorTexts;
+  sharedError: string | null;
   error: string | null;
+  onSharedChange: (shared: SharedTexts) => void;
+  onQuantityChange: (quantity: number) => void;
   onChange: (texts: GeneratorTexts) => void;
   onFitY: () => void;
 }) {
@@ -520,6 +633,42 @@ function GeneratorPanel({
     <section className="flex flex-col gap-3">
       <h3 className="font-display text-sm uppercase">Data</h3>
       <div className="flex flex-wrap items-end gap-3">
+        <ValueField
+          label="Sample rate (Hz)"
+          value={shared.sampleRateHz}
+          onChange={(value) => onSharedChange({ ...shared, sampleRateHz: value })}
+        />
+        <ValueField
+          label="Fixed duration (s)"
+          value={shared.fixedSeconds}
+          onChange={(value) => onSharedChange({ ...shared, fixedSeconds: value })}
+        />
+        <ValueField
+          label="Phase step per drive (°)"
+          value={shared.phaseStepDeg}
+          onChange={(value) => onSharedChange({ ...shared, phaseStepDeg: value })}
+        />
+        <Button className={CONTROL} onClick={onFitY}>
+          Fit y ranges to data
+        </Button>
+      </div>
+      {/* A bad value keeps the shared settings as they were. The message says why. */}
+      {sharedError !== null && <p className="text-sm text-status-bad">{sharedError}</p>}
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Quantity
+          <select
+            className={`${INPUT} w-[168px]`}
+            value={quantity}
+            onChange={(event) => onQuantityChange(Number(event.target.value))}
+          >
+            {QUANTITIES.map((item, index) => (
+              <option key={item.name} value={index}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="flex flex-col gap-1 text-xs text-grey-600">
           Waveform
           <select
@@ -542,11 +691,8 @@ function GeneratorPanel({
             />
           ),
         )}
-        <Button className={CONTROL} onClick={onFitY}>
-          Fit y range to data
-        </Button>
       </div>
-      {/* A bad value keeps the settings as they were. The message says why. */}
+      {/* A bad value keeps the settings of the quantity as they were. The message says why. */}
       {error !== null && <p className="text-sm text-status-bad">{error}</p>}
     </section>
   );
@@ -669,10 +815,20 @@ export default function App() {
   // The lane gap as typed, and the last valid gap.
   const [laneGapText, setLaneGapText] = useState('12');
   const laneGapRef = useRef(12);
-  // The generator settings as typed, and the last good settings, which the live timer reads.
-  const [generatorTexts, setGeneratorTexts] = useState(toTexts(DEFAULT_SETTINGS));
-  const settingsRef = useRef<GeneratorSettings>(DEFAULT_SETTINGS);
+  // The generator settings of each quantity and the shared fields, as typed, the quantity the
+  // panel edits, and the last good settings, which the live timer reads.
+  const [generatorTexts, setGeneratorTexts] = useState(() =>
+    QUANTITIES.map((quantity) => toTexts(quantity.settings)),
+  );
+  const [sharedTexts, setSharedTexts] = useState(DEFAULT_SHARED_TEXTS);
+  const [editedQuantity, setEditedQuantity] = useState(0);
+  const dataRef = useRef<DataSettings>({
+    quantities: QUANTITIES.map((quantity) => quantity.settings),
+    timing: DEFAULT_TIMING,
+    phaseStepDeg: Number(DEFAULT_SHARED_TEXTS.phaseStepDeg),
+  });
   const [generatorError, setGeneratorError] = useState<string | null>(null);
+  const [sharedError, setSharedError] = useState<string | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
@@ -730,7 +886,8 @@ export default function App() {
       // at once, and none is lost.
       const columns = generateColumns(
         generatorsRef.current,
-        settingsRef.current,
+        shapeRef.current,
+        dataRef.current,
         performance.now() - startRef.current,
       );
       if (columns[0].length === 0) {
@@ -841,15 +998,54 @@ export default function App() {
   }
 
   /**
-   * Takes the typed generator settings when they are good. Live data uses them from the next row.
+   * Takes the typed settings of the quantity the panel edits when they are good. Live data uses
+   * them from the next row, and the scale of the quantity fits the new range.
    */
   function changeGenerator(texts: GeneratorTexts) {
-    setGeneratorTexts(texts);
+    setGeneratorTexts(
+      generatorTexts.map((item, index) => (index === editedQuantity ? texts : item)),
+    );
     const settings = fromTexts(texts);
     const error = checkSettings(settings);
     setGeneratorError(error);
+    if (error !== null) {
+      return;
+    }
+    dataRef.current = {
+      ...dataRef.current,
+      quantities: dataRef.current.quantities.map((item, index) =>
+        index === editedQuantity ? settings : item,
+      ),
+    };
+    applyScales(
+      scaleRows.map((row, index) =>
+        index === editedQuantity ? { ...row, ...fittedRange(settings) } : row,
+      ),
+    );
+  }
+
+  /** Shows the settings of another quantity in the panel. */
+  function changeEditedQuantity(quantity: number) {
+    setEditedQuantity(quantity);
+    setGeneratorError(checkSettings(fromTexts(generatorTexts[quantity])));
+  }
+
+  /** Takes the typed shared fields when they are good. Live data uses them from the next row. */
+  function changeShared(texts: SharedTexts) {
+    setSharedTexts(texts);
+    /** Reads a field. An empty field reads as not a number. */
+    const read = (text: string) => (text.trim() === '' ? NaN : Number(text));
+    const timing = {
+      sampleRateHz: read(texts.sampleRateHz),
+      fixedSeconds: read(texts.fixedSeconds),
+    };
+    const phaseStepDeg = read(texts.phaseStepDeg);
+    const error =
+      checkTiming(timing) ??
+      (Number.isFinite(phaseStepDeg) ? null : 'The phase step needs a number');
+    setSharedError(error);
     if (error === null) {
-      settingsRef.current = settings;
+      dataRef.current = { ...dataRef.current, timing, phaseStepDeg };
     }
   }
 
@@ -873,22 +1069,12 @@ export default function App() {
     applyScales(scaleRows.map((row, place) => (place === index ? { ...row, ...change } : row)));
   }
 
-  /**
-   * Sets every scale to the range of the data, widened by the noise and by 5 % on each side, so
-   * the line stays off the edge. Spikes are left out: they would squeeze the signal flat.
-   */
+  /** Sets every scale to the range of the data of its quantity. */
   function fitYRange() {
-    const settings = settingsRef.current;
-    const range = settings.max - settings.min;
-    const noise = USED_SETTINGS[settings.waveform].includes('noise') ? settings.noise : 0;
-    const margin = (noise / 2 + 0.05) * range;
-    // toPrecision drops the float noise of the sum, such as 1.1500000000000001.
-    const round = (value: number) => String(Number(value.toPrecision(6)));
     applyScales(
-      scaleRows.map((row) => ({
+      scaleRows.map((row, index) => ({
         ...row,
-        minText: round(settings.min - margin),
-        maxText: round(settings.max + margin),
+        ...fittedRange(dataRef.current.quantities[index]),
       })),
     );
   }
@@ -914,12 +1100,13 @@ export default function App() {
   function showFixed() {
     setRunning(false);
     restartLive();
-    const settings = settingsRef.current;
+    const data = dataRef.current;
     scopeRef.current?.setData(
       generateColumns(
         newGenerators(tracesRef.current.length),
-        settings,
-        settings.fixedSeconds * 1000,
+        shapeRef.current,
+        data,
+        data.timing.fixedSeconds * 1000,
       ),
     );
   }
@@ -1073,8 +1260,13 @@ export default function App() {
           scopeRef={scopeRef}
         />
         <GeneratorPanel
-          texts={generatorTexts}
+          shared={sharedTexts}
+          quantity={editedQuantity}
+          texts={generatorTexts[editedQuantity]}
+          sharedError={sharedError}
           error={generatorError}
+          onSharedChange={changeShared}
+          onQuantityChange={changeEditedQuantity}
           onChange={changeGenerator}
           onFitY={fitYRange}
         />

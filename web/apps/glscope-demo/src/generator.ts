@@ -1,5 +1,6 @@
 // The data generator of the demo: one trace with a chosen waveform, range, period, phase, noise
-// and spikes, at a chosen sample rate. Live data and fixed data use the same generator.
+// and spikes. The sample rate and the length of the fixed data are shared by every trace, because
+// the traces share one x column. Live data and fixed data use the same generator.
 
 /** The shapes the generator makes. */
 export const WAVEFORMS = ['sine', 'square', 'triangle', 'noise', 'step response'] as const;
@@ -7,7 +8,7 @@ export const WAVEFORMS = ['sine', 'square', 'triangle', 'noise', 'step response'
 /** One of the shapes the generator makes. */
 export type Waveform = (typeof WAVEFORMS)[number];
 
-/** Everything that shapes the generated data. */
+/** Everything that shapes the data of one trace. */
 export interface GeneratorSettings {
   /** The shape of one period. */
   waveform: Waveform;
@@ -23,6 +24,10 @@ export interface GeneratorSettings {
   noise: number;
   /** One row far above the range every so many seconds. 0 means no spikes. */
   spikeEverySeconds: number;
+}
+
+/** What every trace shares: the rows per second, and the length of the fixed data. */
+export interface Timing {
   /** Rows per second. */
   sampleRateHz: number;
   /** The length of the fixed data, in seconds. */
@@ -34,61 +39,15 @@ export interface GeneratorSettings {
  * others. Noise has no period or phase, and noise on top of noise adds nothing.
  */
 export const USED_SETTINGS: Record<Waveform, readonly (keyof GeneratorSettings)[]> = {
-  sine: [
-    'min',
-    'max',
-    'periodMs',
-    'phaseDeg',
-    'noise',
-    'spikeEverySeconds',
-    'sampleRateHz',
-    'fixedSeconds',
-  ],
-  square: [
-    'min',
-    'max',
-    'periodMs',
-    'phaseDeg',
-    'noise',
-    'spikeEverySeconds',
-    'sampleRateHz',
-    'fixedSeconds',
-  ],
-  triangle: [
-    'min',
-    'max',
-    'periodMs',
-    'phaseDeg',
-    'noise',
-    'spikeEverySeconds',
-    'sampleRateHz',
-    'fixedSeconds',
-  ],
-  noise: ['min', 'max', 'spikeEverySeconds', 'sampleRateHz', 'fixedSeconds'],
-  'step response': [
-    'min',
-    'max',
-    'periodMs',
-    'phaseDeg',
-    'noise',
-    'spikeEverySeconds',
-    'sampleRateHz',
-    'fixedSeconds',
-  ],
+  sine: ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
+  square: ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
+  triangle: ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
+  noise: ['min', 'max', 'spikeEverySeconds'],
+  'step response': ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
 };
 
-/** The settings at start: a sine of 4 Hz from -1 to 1, at 1 kHz, and 5 minutes of fixed data. */
-export const DEFAULT_SETTINGS: GeneratorSettings = {
-  waveform: 'sine',
-  min: -1,
-  max: 1,
-  periodMs: 250,
-  phaseDeg: 0,
-  noise: 0,
-  spikeEverySeconds: 0,
-  sampleRateHz: 1000,
-  fixedSeconds: 300,
-};
+/** The timing at start: 1 kHz, and 5 minutes of fixed data. */
+export const DEFAULT_TIMING: Timing = { sampleRateHz: 1000, fixedSeconds: 300 };
 
 /** The largest number of fixed rows, so a typing mistake does not fill the memory of the tab. */
 export const MAX_FIXED_ROWS = 5_000_000;
@@ -99,13 +58,8 @@ export const MAX_FIXED_ROWS = 5_000_000;
  * @returns A message that says what is wrong, or `null` when the settings are good.
  */
 export function checkSettings(settings: GeneratorSettings): string | null {
-  const { min, max, periodMs, phaseDeg, noise, spikeEverySeconds, sampleRateHz, fixedSeconds } =
-    settings;
-  if (
-    ![min, max, periodMs, phaseDeg, noise, spikeEverySeconds, sampleRateHz, fixedSeconds].every(
-      Number.isFinite,
-    )
-  ) {
+  const { min, max, periodMs, phaseDeg, noise, spikeEverySeconds } = settings;
+  if (![min, max, periodMs, phaseDeg, noise, spikeEverySeconds].every(Number.isFinite)) {
     return 'Every field needs a number';
   }
   if (!(max > min)) {
@@ -119,6 +73,19 @@ export function checkSettings(settings: GeneratorSettings): string | null {
   }
   if (spikeEverySeconds < 0) {
     return 'The spike interval must not be below 0';
+  }
+  return null;
+}
+
+/**
+ * Checks the timing.
+ *
+ * @returns A message that says what is wrong, or `null` when the timing is good.
+ */
+export function checkTiming(timing: Timing): string | null {
+  const { sampleRateHz, fixedSeconds } = timing;
+  if (![sampleRateHz, fixedSeconds].every(Number.isFinite)) {
+    return 'Every field needs a number';
   }
   if (!(sampleRateHz > 0) || sampleRateHz > 100_000) {
     return 'The sample rate must be larger than 0 and at most 100,000 Hz';
@@ -212,12 +179,17 @@ export class Generator {
    * Makes every row up to a time.
    *
    * @param settings The settings. A change between two calls applies from the next row.
+   * @param sampleRateHz Rows per second. A change between two calls applies from the next row.
    * @param untilMs The time to make rows up to, in ms. Rows at this time and later are not made.
    * @returns The x column, the time in ms, and the trace column.
    */
-  generate(settings: GeneratorSettings, untilMs: number): { x: Float64Array; y: Float64Array } {
+  generate(
+    settings: GeneratorSettings,
+    sampleRateHz: number,
+    untilMs: number,
+  ): { x: Float64Array; y: Float64Array } {
     /** The time between two rows, in ms. */
-    const stepMs = 1000 / settings.sampleRateHz;
+    const stepMs = 1000 / sampleRateHz;
     /** The number of rows to make. */
     const count = Math.max(0, Math.ceil((untilMs - this.nextMs) / stepMs));
     const x = new Float64Array(count);

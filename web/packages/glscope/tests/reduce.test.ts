@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { lowerBound, reduceMinMax, type RowSpan } from '../src/reduce.ts';
+import { writeSearchX } from '../src/search.ts';
 
 /** A span of plain, unwrapped rows over the whole array. */
 function linear(values: ArrayLike<number>): RowSpan {
@@ -18,6 +19,17 @@ function wrapped(values: number[], start: number): [Float64Array, RowSpan] {
   return [storage, { start, count: values.length, capacity: values.length }];
 }
 
+/** The search copy of an x storage, slot by slot, as the chart keeps it. */
+function searchOf(x: Float64Array, rows: RowSpan): Float64Array {
+  const inRowOrder = Array.from(
+    { length: rows.count },
+    (_, row) => x[(rows.start + row) % rows.capacity],
+  );
+  const search = new Float64Array(rows.capacity);
+  writeSearchX(inRowOrder, 0, search, rows.start, rows.capacity, -Infinity);
+  return search;
+}
+
 /** Runs reduceMinMax and returns the points as [x, y] pairs. */
 function reduce(
   x: Float64Array,
@@ -29,7 +41,7 @@ function reduce(
   origin: [number, number] = [0, 0],
 ): number[][] {
   const out = new Float32Array(4 * columns + 8);
-  const count = reduceMinMax(x, y, rows, xMin, xMax, columns, origin, out);
+  const count = reduceMinMax(x, searchOf(x, rows), y, rows, xMin, xMax, columns, origin, out);
   return Array.from({ length: count }, (_, i) => [out[i * 2], out[i * 2 + 1]]);
 }
 
@@ -136,6 +148,22 @@ describe('reduceMinMax', () => {
       [1, 1],
       [2, 2],
     ]);
+  });
+
+  it('gives no point for a gap row, and finds the visible rows across gaps', () => {
+    const x = new Float64Array([0, 1, NaN, NaN, 4, 5]);
+    const y = new Float64Array([10, 11, 99, 99, 14, 15]);
+    expect(reduce(x, y, linear(x), 0, 6, 6)).toEqual([
+      [0, 10],
+      [1, 11],
+      [4, 14],
+      [5, 15],
+    ]);
+  });
+
+  it('finds no visible row when every x is a gap', () => {
+    const x = new Float64Array([NaN, NaN, NaN]);
+    expect(reduce(x, x, linear(x), 0, 10, 4)).toEqual([]);
   });
 
   it.each([

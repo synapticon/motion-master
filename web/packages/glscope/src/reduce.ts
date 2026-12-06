@@ -14,7 +14,7 @@ export interface RowSpan {
 
 /**
  * Finds the first row whose x is equal to or larger than a value, with a binary search. The x
- * column must be sorted. Each step halves the rows left to search, so 120 000 rows take about 17
+ * column must be sorted, so a column with gaps is searched in its search copy (see `search.ts`). Each step halves the rows left to search, so 120 000 rows take about 17
  * steps instead of a walk through all of them.
  *
  * @param x The storage of the x column.
@@ -53,7 +53,10 @@ export function lowerBound(x: Float64Array, rows: RowSpan, value: number): numbe
  * One row before the visible x and one row after it are kept too, so the line runs to both edges
  * of the plot.
  *
+ * A row with `NaN` as its x is a gap and gives no point.
+ *
  * @param x The storage of the x column.
+ * @param search The storage of its search copy, from `writeSearchX`. It finds the visible rows.
  * @param y The storage of the trace column.
  * @param rows Where the rows lie in the storage.
  * @param xMin The x at the left edge of the plot.
@@ -67,6 +70,7 @@ export function lowerBound(x: Float64Array, rows: RowSpan, value: number): numbe
  */
 export function reduceMinMax(
   x: Float64Array,
+  search: Float64Array,
   y: Float64Array,
   rows: RowSpan,
   xMin: number,
@@ -83,14 +87,19 @@ export function reduceMinMax(
   /** The pixel columns per unit of x. */
   const scale = columns / (xMax - xMin);
   /** The first row to read: one before the first visible row, so the line reaches the left edge. */
-  const first = Math.max(0, lowerBound(x, rows, xMin) - 1);
+  const first = Math.max(0, lowerBound(search, rows, xMin) - 1);
   /** The last row to read: the first row at or after the right edge. */
-  const last = Math.min(rows.count - 1, lowerBound(x, rows, xMax));
+  const last = Math.min(rows.count - 1, lowerBound(search, rows, xMax));
   /** The number of points written. */
   let points = 0;
   /** The row being read. */
   let row = first;
   while (row <= last) {
+    if (Number.isNaN(x[slot(row)])) {
+      // A gap row. It also ends the pixel column before it, in the loop below.
+      row++;
+      continue;
+    }
     /** The pixel column of this row. A row left of the plot gets a negative column of its own. */
     const column = Math.floor((x[slot(row)] - xMin) * scale);
     /** The row with the smallest value in this column so far. */

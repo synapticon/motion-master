@@ -3,6 +3,7 @@ import { gridShown } from './grid.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
+import { writeSearchX } from './search.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
@@ -618,6 +619,13 @@ export class Glscope {
   private ring: ColumnRing | null = null;
   /** The columns of the fixed data on the CPU, in full precision. Column 0 is x. */
   private fixedColumns: Float64Array[] = [];
+  /**
+   * The search copy of the x column, slot by slot like the x column itself: each `NaN` replaced by
+   * the last real x before it, so a binary search works on a column with gaps.
+   */
+  private searchX = new Float64Array(0);
+  /** The last real x of the live data so far, for the search copy of the next append. */
+  private lastRealX = -Infinity;
   /**
    * The value each uploaded column is relative to, one per column, x first. The GPU computes in
    * 32-bit floats, which keep about 7 digits, so a large value such as a time in µs or a position
@@ -1383,7 +1391,8 @@ export class Glscope {
    * The visible x of the data. Live data shows the window that ends at the newest row. Fixed data
    * shows every row. Each scale holds its own y range.
    *
-   * @returns The range, or `null` when the chart holds fewer than 2 rows, which give no x range.
+   * @returns The range, or `null` when the chart holds fewer than 2 rows, or no 2 different real
+   *   x, which give no x range.
    */
   private view(): View | null {
     /** Where the rows lie. */
@@ -1391,14 +1400,20 @@ export class Glscope {
     if (span.count < 2) {
       return null;
     }
-    /** The storage of the x column. */
-    const x = this.columnStorage(0);
-    /** The x of the newest row: the right edge of the view. */
-    const xMax = x[(span.start + span.count - 1) % span.capacity];
-    return {
-      xMin: this.live ? xMax - this.window : x[span.start],
-      xMax,
-    };
+    // The search copy gives the last real x at the newest row, also when the newest rows are gaps.
+    /** The x of the newest real row: the right edge of the view. */
+    const xMax = this.searchX[(span.start + span.count - 1) % span.capacity];
+    /** The x of the oldest real row. Gaps before any real x hold `-Infinity` in the copy. */
+    const xFirst =
+      this.searchX[
+        (span.start + lowerBound(this.searchX, span, -Number.MAX_VALUE)) % span.capacity
+      ];
+    /** The left edge of the view. */
+    const xMin = this.live ? xMax - this.window : xFirst;
+    if (!(xMax > xMin)) {
+      return null;
+    }
+    return { xMin, xMax };
   }
 
   /**
@@ -1511,6 +1526,8 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
+    this.searchX = new Float64Array(columns[0].length);
+    writeSearchX(columns[0], 0, this.searchX, 0, columns[0].length, -Infinity);
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     if (gl === null) {
@@ -1555,6 +1572,8 @@ export class Glscope {
       this.live = true;
       this.fixedColumns = [];
       this.ring = new ColumnRing(columns.length, this.capacity);
+      this.searchX = new Float64Array(this.capacity);
+      this.lastRealX = -Infinity;
       if (gl !== null) {
         this.prepareColumns(gl, columns.length);
         // One slot per ring slot, plus the copy of slot 0. bufferData with a size and no data
@@ -1577,7 +1596,18 @@ export class Glscope {
     }
     /** The slot that the first kept row goes to. */
     const slot = this.ring.append(columns);
-    if (gl === null || slot === undefined) {
+    if (slot === undefined) {
+      return;
+    }
+    this.lastRealX = writeSearchX(
+      columns[0],
+      first,
+      this.searchX,
+      slot,
+      this.capacity,
+      this.lastRealX,
+    );
+    if (gl === null) {
       return;
     }
     // Only the kept rows are uploaded, into the slots the ring gave them.
@@ -1600,6 +1630,7 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [];
+    this.searchX = new Float64Array(0);
     this.requestDraw();
   }
 
@@ -1801,11 +1832,9 @@ export class Glscope {
     }
     /** Where the rows lie in the storage of every column. */
     const span = this.rowSpan();
-    /** The storage of the x column. */
-    const xStorage = this.columnStorage(0);
     /** The number of rows inside the visible x. Two binary searches count them. */
     const visibleRows =
-      lowerBound(xStorage, span, view.xMax) - lowerBound(xStorage, span, view.xMin);
+      lowerBound(this.searchX, span, view.xMax) - lowerBound(this.searchX, span, view.xMin);
     /**
      * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
      * column, they paint the same picture with far fewer points.
@@ -1871,6 +1900,7 @@ export class Glscope {
     /** The number of points the reduction wrote. */
     const points = reduceMinMax(
       this.columnStorage(0),
+      this.searchX,
       this.columnStorage(column),
       span,
       view.xMin,

@@ -898,6 +898,11 @@ export class Glscope {
   private traceColors: Rgba[];
   /** The scales by name, in the order their axes stack. */
   private scales: Map<string, CheckedScale>;
+  /**
+   * The home range of each scale: the last range the page set. A reset puts a scale back to it. A
+   * range the mouse sets does not change it.
+   */
+  private homeRanges = new Map<string, [number, number]>();
   /** The rule that gives each trace a lane. */
   private layout: GlscopeLayout;
   /** The gap between two lanes, in CSS pixels. */
@@ -1114,6 +1119,7 @@ export class Glscope {
     this.theme = checkTheme(options.theme ?? lightTheme);
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(options.traces ?? []));
     this.scales = checkScales(options.scales ?? DEFAULT_SCALES);
+    this.keepHomeRanges();
     this.layout = checkLayout(options.layout ?? 'one');
     this.laneGap = checkLaneGap(options.laneGap ?? DEFAULT_LANE_GAP);
     this.hoverLineWidth = checkSize(
@@ -1262,7 +1268,7 @@ export class Glscope {
         this.cursorsBeforeClicks = { ...this.cursors };
       }
     });
-    this.root.addEventListener('dblclick', () => this.doubleClick());
+    this.root.addEventListener('dblclick', (event) => this.doubleClick(event));
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -2483,10 +2489,24 @@ export class Glscope {
   }
 
   /**
-   * Takes a double-click: it places no cursor, so the cursors from before its first click come
-   * back. A single click still places its cursor at once, with no wait for a second click.
+   * Takes a double-click. On the x axis it makes x follow the data again, and on a y axis it puts
+   * that scale back to its home range. Elsewhere it places no cursor, so the cursors from before
+   * its first click come back. A single click still places its cursor at once, with no wait for a
+   * second click.
+   *
+   * @param event The mouse event.
    */
-  private doubleClick(): void {
+  private doubleClick(event: MouseEvent): void {
+    /** The part of the chart under the mouse. */
+    const region = this.regionAt(this.pointOf(event));
+    if (region?.kind === 'x-axis') {
+      this.resetX();
+      return;
+    }
+    if (region?.kind === 'y-axis') {
+      this.resetScale(region.scale);
+      return;
+    }
     /** The cursors before the first click. */
     const before = this.cursorsBeforeClicks;
     if (before.a === this.cursors.a && before.b === this.cursors.b) {
@@ -3373,7 +3393,7 @@ export class Glscope {
 
   /**
    * Changes the visible range of one scale, in every lane that shows it, and draws in the next
-   * frame. The data stays.
+   * frame. The data stays. The range is also the new home range, which a reset goes back to.
    *
    * @param name The name of the scale.
    * @param min The value at the bottom of the plot.
@@ -3388,6 +3408,7 @@ export class Glscope {
       throw new Error(`glscope has no scale ${name}`);
     }
     scale.range = checkRange([min, max]);
+    this.homeRanges.set(name, [scale.range[0], scale.range[1]]);
     this.requestDraw();
   }
 
@@ -3544,14 +3565,60 @@ export class Glscope {
 
   /**
    * Changes every scale, and draws in the next frame. The data stays. A trace whose scale no
-   * longer exists draws nothing.
+   * longer exists draws nothing. The range of each scale is also its new home range, which a reset
+   * goes back to.
    *
    * @param scales The new scales, by name, in the order their axes stack.
    * @throws When a scale is not valid. The scales then stay as they were.
    */
   setScales(scales: Record<string, GlscopeScale>): void {
     this.scales = checkScales(scales);
+    this.keepHomeRanges();
     this.requestDraw();
+  }
+
+  /** Takes the range of every scale as its home range. */
+  private keepHomeRanges(): void {
+    this.homeRanges = new Map(
+      [...this.scales].map(([name, scale]) => [name, [scale.range[0], scale.range[1]]]),
+    );
+  }
+
+  /**
+   * Resets the view: x follows the data again, and every scale goes back to its home range, the
+   * last range the page set. Each scale whose range changes is reported through `onScaleRange`.
+   */
+  resetView(): void {
+    this.resetX();
+    for (const name of this.scales.keys()) {
+      this.resetScale(name);
+    }
+  }
+
+  /** Makes x follow the data again, after a zoom, a pan or a hold. */
+  resetX(): void {
+    this.xRange = null;
+    this.requestDraw();
+  }
+
+  /**
+   * Puts one scale back to its home range, the last range the page set. The change is reported
+   * through `onScaleRange`, unless the scale is already there.
+   *
+   * @param name The name of the scale.
+   * @throws When the scale does not exist.
+   */
+  resetScale(name: string): void {
+    /** The scale. */
+    const scale = this.scales.get(name);
+    if (scale === undefined) {
+      throw new Error(`glscope has no scale ${name}`);
+    }
+    /** The home range. */
+    const home = this.homeRanges.get(name)!;
+    if (scale.range[0] !== home[0] || scale.range[1] !== home[1]) {
+      this.changeScaleRange(name, [home[0], home[1]]);
+    }
   }
 
   /**

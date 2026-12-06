@@ -1790,6 +1790,9 @@ export default function App() {
           <Button className={CONTROL} onClick={() => scopeRef.current?.toggleLive()}>
             {info?.following === false ? 'Follow' : 'Hold'}
           </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.resetView()}>
+            Reset view
+          </Button>
           <ValueField
             label="Zoom step"
             value={viewTexts.zoomStep}

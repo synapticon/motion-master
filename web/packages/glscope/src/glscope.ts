@@ -3,7 +3,7 @@ import { gridShown } from './grid.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
-import { writeSearchX } from './search.ts';
+import { nearestRow, writeSearchX } from './search.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
@@ -61,6 +61,22 @@ export interface GlscopeOptions {
    * keeps the grid the user chose.
    */
   onGridChange?: (scale: string, shown: boolean) => void;
+  /**
+   * The width of the hover line, in CSS pixels. 1 when not set. `setHoverLineWidth` changes it
+   * later.
+   */
+  hoverLineWidth?: number;
+  /**
+   * The dash pattern of the hover line, as lengths of dash and gap in CSS pixels, as in the
+   * `setLineDash` of a 2D canvas. `[4, 3]` when not set. `[]` draws a solid line.
+   * `setHoverLineDash` changes it later.
+   */
+  hoverLineDash?: number[];
+  /**
+   * The radius of the point where a trace crosses the hover line, in CSS pixels. 3.5 when not set.
+   * 0 draws no points. `setHoverPointRadius` changes it later.
+   */
+  hoverPointRadius?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -236,6 +252,45 @@ function checkRange(range: [number, number]): [number, number] {
     throw new Error(`glscope needs a range whose max is larger than its min, not ${min} to ${max}`);
   }
   return [min, max];
+}
+
+/** The width of the hover line when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_LINE_WIDTH = 1;
+
+/** The dash pattern of the hover line when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_LINE_DASH = [4, 3];
+
+/** The radius of a hover point when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_POINT_RADIUS = 3.5;
+
+/**
+ * Checks a size in CSS pixels.
+ *
+ * @param size The size.
+ * @param name What the size is, for the message.
+ * @param smallest The smallest size allowed.
+ * @returns The same size.
+ * @throws When the size is not a finite number of at least `smallest`.
+ */
+function checkSize(size: number, name: string, smallest: number): number {
+  if (!(size >= smallest) || !Number.isFinite(size)) {
+    throw new Error(`glscope needs a ${name} of ${smallest} or more, not ${size}`);
+  }
+  return size;
+}
+
+/**
+ * Checks a dash pattern.
+ *
+ * @param dash The lengths of dash and gap, in CSS pixels.
+ * @returns A copy of the pattern, so a later change of the page's array changes nothing here.
+ * @throws When a length is not a finite number of 0 or more.
+ */
+function checkDash(dash: readonly number[]): number[] {
+  for (const length of dash) {
+    checkSize(length, 'dash length', 0);
+  }
+  return [...dash];
 }
 
 /**
@@ -549,6 +604,26 @@ export class Glscope {
   private readonly onGridChange: ((scale: string, shown: boolean) => void) | undefined;
   /** The scale of the grid toggle under the mouse, or `null` when the mouse is over none. */
   private hoveredToggle: string | null = null;
+  /** The width of the hover line, in CSS pixels. */
+  private hoverLineWidth: number;
+  /** The dash pattern of the hover line, in CSS pixels. */
+  private hoverLineDash: number[];
+  /** The radius of a hover point, in CSS pixels. */
+  private hoverPointRadius: number;
+  /**
+   * The mouse over the canvases, in device pixels from their top left corner, or `null` when the
+   * mouse is not over the chart. The row under it is picked again at every draw, because live
+   * data moves under a mouse that does not.
+   */
+  private mouse: { x: number; y: number } | null = null;
+  /** The row under the mouse, where 0 is the oldest row, or `undefined` for none. */
+  private hoverRow: number | undefined = undefined;
+  /** The lanes of the last draw, which the overlay draws on. */
+  private lastLanes: Lane[] = [];
+  /** The visible x of the last draw, or `null` when it showed no x range. */
+  private lastView: View | null = null;
+  /** The pending frame request of the overlay alone, or `null` when none is pending. */
+  private overlayFrame: number | null = null;
 
   /** The linked shader program that draws the traces. */
   private readonly program: WebGLProgram;
@@ -676,6 +751,17 @@ export class Glscope {
     this.scales = checkScales(options.scales ?? DEFAULT_SCALES);
     this.layout = checkLayout(options.layout ?? 'one');
     this.laneGap = checkLaneGap(options.laneGap ?? DEFAULT_LANE_GAP);
+    this.hoverLineWidth = checkSize(
+      options.hoverLineWidth ?? DEFAULT_HOVER_LINE_WIDTH,
+      'hover line width',
+      0,
+    );
+    this.hoverLineDash = checkDash(options.hoverLineDash ?? DEFAULT_HOVER_LINE_DASH);
+    this.hoverPointRadius = checkSize(
+      options.hoverPointRadius ?? DEFAULT_HOVER_POINT_RADIUS,
+      'hover point radius',
+      0,
+    );
     this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
@@ -742,7 +828,7 @@ export class Glscope {
 
     // The root takes the mouse for every canvas. The handlers find what lies under the mouse.
     this.root.addEventListener('pointermove', (event) => this.pointerMove(event));
-    this.root.addEventListener('pointerleave', () => this.setHoveredToggle(null));
+    this.root.addEventListener('pointerleave', () => this.pointerLeave());
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
 
     container.append(this.root);
@@ -1361,6 +1447,21 @@ export class Glscope {
    */
   private pointerMove(event: PointerEvent): void {
     this.setHoveredToggle(this.gridToggleAt(event)?.scale ?? null);
+    /** The root on the page, in CSS pixels. */
+    const box = this.root.getBoundingClientRect();
+    this.mouse = {
+      x: (event.clientX - box.left) * this.pixelRatio,
+      y: (event.clientY - box.top) * this.pixelRatio,
+    };
+    // Only the overlay changes, so the traces are not drawn again.
+    this.requestOverlay();
+  }
+
+  /** Forgets the mouse when it leaves the chart. */
+  private pointerLeave(): void {
+    this.setHoveredToggle(null);
+    this.mouse = null;
+    this.requestOverlay();
   }
 
   /**
@@ -1417,11 +1518,127 @@ export class Glscope {
   }
 
   /**
-   * Draws the overlay, in front of the traces. It holds nothing yet: the hover line and the
-   * cursors come in a later step. It is cleared, so it never shows an old mark.
+   * Asks the browser to draw the overlay alone before the next frame. A mouse move needs only
+   * this, so it never draws the traces again. A full draw in the same frame draws the overlay
+   * too, so the request then does nothing more.
+   */
+  private requestOverlay(): void {
+    if (this.overlayFrame !== null || this.gl === null) {
+      return;
+    }
+    this.overlayFrame = requestAnimationFrame(() => {
+      this.overlayFrame = null;
+      this.drawOverlay();
+    });
+  }
+
+  /**
+   * Finds the row under the mouse: the real row nearest to the x of the mouse, while the mouse is
+   * over the plot, from the top of the first lane to the bottom of the last.
+   *
+   * @returns The row, where 0 is the oldest row, or `undefined` for none.
+   */
+  private rowUnderMouse(): number | undefined {
+    /** The mouse, the lanes and the visible x. */
+    const [mouse, lanes, view] = [this.mouse, this.lastLanes, this.lastView];
+    if (mouse === null || view === null || lanes.length === 0) {
+      return undefined;
+    }
+    /** The rectangle of the first lane, whose left edge and width every lane shares. */
+    const first = lanes[0].rect;
+    /** The rectangle of the last lane. */
+    const last = lanes.at(-1)!.rect;
+    if (
+      mouse.x < first.left ||
+      mouse.x > first.left + first.width ||
+      mouse.y < first.top ||
+      mouse.y > last.top + last.height
+    ) {
+      return undefined;
+    }
+    /** The x under the mouse. */
+    const x = view.xMin + ((mouse.x - first.left) / first.width) * (view.xMax - view.xMin);
+    return nearestRow(this.columnStorage(0), this.searchX, this.rowSpan(), x);
+  }
+
+  /**
+   * Draws the overlay, in front of the traces: the hover line at the row under the mouse, and a
+   * point where each trace crosses it. The point shows the recorded value of the row, also where
+   * the trace is drawn as the min and max of each pixel column, so it can sit inside the band.
    */
   private drawOverlay(): void {
-    this.overlayContext.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    /** The 2D context of the overlay. */
+    const context = this.overlayContext;
+    context.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    this.hoverRow = this.rowUnderMouse();
+    /** The lanes and the visible x. */
+    const [lanes, view] = [this.lastLanes, this.lastView];
+    if (this.hoverRow === undefined || view === null) {
+      return;
+    }
+    /** Where the rows lie in the storage of every column. */
+    const span = this.rowSpan();
+    /** The slot of the hovered row. */
+    const slot = (span.start + this.hoverRow) % span.capacity;
+    /** The rectangle of the first lane. */
+    const first = lanes[0].rect;
+    /** The x of the hovered row in device pixels. */
+    const x =
+      first.left +
+      ((this.columnStorage(0)[slot] - view.xMin) / (view.xMax - view.xMin)) * first.width;
+    if (x < first.left || x > first.left + first.width) {
+      // The nearest row lies outside the visible x, such as left of a live window.
+      return;
+    }
+    /** The device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The width of the line in whole device pixels, at least 1 when the line is drawn. */
+    const lineWidth =
+      this.hoverLineWidth > 0 ? Math.max(1, Math.round(this.hoverLineWidth * ratio)) : 0;
+    if (lineWidth > 0) {
+      // A line of an odd width is sharp through the middle of a pixel, one of an even width
+      // through the edge between two.
+      /** The x of the line, on the pixel grid. */
+      const lineX = lineWidth % 2 === 1 ? crisp(x) : Math.round(x);
+      context.strokeStyle = this.theme.hoverLine;
+      context.lineWidth = lineWidth;
+      context.setLineDash(this.hoverLineDash.map((length) => length * ratio));
+      context.beginPath();
+      context.moveTo(lineX, first.top);
+      context.lineTo(lineX, lanes.at(-1)!.rect.top + lanes.at(-1)!.rect.height);
+      context.stroke();
+      context.setLineDash([]);
+    }
+    if (this.hoverPointRadius <= 0) {
+      return;
+    }
+    /** The number of data columns, x included. */
+    const columns = this.columnCount();
+    for (const lane of lanes) {
+      /** The rectangle of the lane. */
+      const rect = lane.rect;
+      for (const index of lane.traces) {
+        /** The trace. */
+        const trace = this.traces[index];
+        if (trace.column >= columns) {
+          continue;
+        }
+        /** The recorded value of the trace at the hovered row. */
+        const value = this.columnStorage(trace.column)[slot];
+        /** The range of the trace's scale. */
+        const [min, max] = this.scales.get(this.scaleName(trace))!.range;
+        /** The y of the value in device pixels. */
+        const y = rect.top + ((max - value) / (max - min)) * rect.height;
+        // A row without a value, or a value outside its lane, gets no point.
+        if (!Number.isFinite(y) || y < rect.top || y > rect.top + rect.height) {
+          continue;
+        }
+        context.fillStyle = toCssColor(boostColor(this.traceColors[index], this.theme.boost));
+        context.beginPath();
+        context.arc(x, y, this.hoverPointRadius * ratio, 0, 2 * Math.PI);
+        context.fill();
+      }
+    }
   }
 
   /**
@@ -1705,6 +1922,39 @@ export class Glscope {
   }
 
   /**
+   * Changes the width of the hover line, and draws the overlay in the next frame.
+   *
+   * @param width The width, in CSS pixels. 0 draws no line.
+   * @throws When the width is not a finite number of 0 or more. The width then stays as it was.
+   */
+  setHoverLineWidth(width: number): void {
+    this.hoverLineWidth = checkSize(width, 'hover line width', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the dash pattern of the hover line, and draws the overlay in the next frame.
+   *
+   * @param dash The lengths of dash and gap, in CSS pixels. `[]` draws a solid line.
+   * @throws When a length is not a finite number of 0 or more. The pattern then stays as it was.
+   */
+  setHoverLineDash(dash: readonly number[]): void {
+    this.hoverLineDash = checkDash(dash);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the radius of the hover points, and draws the overlay in the next frame.
+   *
+   * @param radius The radius, in CSS pixels. 0 draws no points.
+   * @throws When the radius is not a finite number of 0 or more. The radius then stays as it was.
+   */
+  setHoverPointRadius(radius: number): void {
+    this.hoverPointRadius = checkSize(radius, 'hover point radius', 0);
+    this.requestOverlay();
+  }
+
+  /**
    * Changes every scale, and draws in the next frame. The data stays. A trace whose scale no
    * longer exists draws nothing.
    *
@@ -1819,6 +2069,8 @@ export class Glscope {
     const lanes = this.lanes();
     /** The visible x. Both layers use this one value, so the grid and the traces agree. */
     const view = this.view();
+    this.lastLanes = lanes;
+    this.lastView = view;
     this.drawAxes(lanes, view);
     this.drawOverlay();
     // The traces canvas clears to transparent, so the axes canvas behind shows through wherever
@@ -1980,6 +2232,10 @@ export class Glscope {
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
       this.frame = null;
+    }
+    if (this.overlayFrame !== null) {
+      cancelAnimationFrame(this.overlayFrame);
+      this.overlayFrame = null;
     }
     this.prepareColumns(gl, 0);
     gl.deleteVertexArray(this.reducedVertexArray);

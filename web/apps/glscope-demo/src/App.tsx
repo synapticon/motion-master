@@ -183,6 +183,13 @@ function demoTraces(shape: TraceShape): GlscopeTrace[] {
   });
 }
 
+/** The look of the hover line and its points, in CSS pixels, as the chart options name them. */
+interface HoverStyle {
+  lineWidth: number;
+  lineDash: number[];
+  pointRadius: number;
+}
+
 /** One scale as the scale panel holds it: the side, the range as typed, and the axis switch. */
 interface ScaleRow {
   side: 'left' | 'right';
@@ -851,6 +858,7 @@ function Chart({
   scalesRef,
   layoutRef,
   laneGapRef,
+  hoverRef,
   gridTogglesRef,
   gridChangeRef,
   themeRef,
@@ -864,6 +872,7 @@ function Chart({
   scalesRef: RefObject<Record<string, GlscopeScale>>;
   layoutRef: RefObject<GlscopeLayout>;
   laneGapRef: RefObject<number>;
+  hoverRef: RefObject<HoverStyle>;
   gridTogglesRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   yFormatRef: RefObject<TickFormat>;
@@ -887,6 +896,9 @@ function Chart({
       scales: scalesRef.current,
       layout: layoutRef.current,
       laneGap: laneGapRef.current,
+      hoverLineWidth: hoverRef.current.lineWidth,
+      hoverLineDash: hoverRef.current.lineDash,
+      hoverPointRadius: hoverRef.current.pointRadius,
       gridToggles: gridTogglesRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
@@ -904,6 +916,7 @@ function Chart({
     capacity,
     gridChangeRef,
     gridTogglesRef,
+    hoverRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -949,6 +962,14 @@ export default function App() {
   // The lane gap as typed, and the last valid gap.
   const [laneGapText, setLaneGapText] = useState('12');
   const laneGapRef = useRef(12);
+  // The hover fields as typed, the last valid hover style, and the message of a bad value.
+  const [hoverTexts, setHoverTexts] = useState({
+    lineWidth: '1',
+    lineDash: '4, 3',
+    pointRadius: '3.5',
+  });
+  const hoverRef = useRef<HoverStyle>({ lineWidth: 1, lineDash: [4, 3], pointRadius: 3.5 });
+  const [hoverError, setHoverError] = useState<string | null>(null);
   // The generator settings of each quantity and the shared fields, as typed, the quantity the
   // panel edits, and the last good settings, which the live timer reads.
   const [generatorTexts, setGeneratorTexts] = useState(() =>
@@ -1131,6 +1152,34 @@ export default function App() {
     setLayout(next);
     layoutRef.current = next;
     scopeRef.current?.setLayout(next);
+  }
+
+  /**
+   * Takes a typed hover field. The chart checks the value; a bad one shows its message and keeps
+   * the style the chart has.
+   */
+  function changeHover(field: keyof HoverStyle, text: string) {
+    setHoverTexts({ ...hoverTexts, [field]: text });
+    try {
+      if (field === 'lineDash') {
+        /** The lengths, or an empty pattern for an empty field. */
+        const dash = text.trim() === '' ? [] : text.split(',').map((part) => Number(part));
+        scopeRef.current?.setHoverLineDash(dash);
+        hoverRef.current = { ...hoverRef.current, lineDash: dash };
+      } else {
+        /** The number, or not a number for an empty field. */
+        const value = text.trim() === '' ? NaN : Number(text);
+        if (field === 'lineWidth') {
+          scopeRef.current?.setHoverLineWidth(value);
+        } else {
+          scopeRef.current?.setHoverPointRadius(value);
+        }
+        hoverRef.current = { ...hoverRef.current, [field]: value };
+      }
+      setHoverError(null);
+    } catch (error) {
+      setHoverError((error as Error).message);
+    }
   }
 
   function changeLaneGap(text: string) {
@@ -1321,6 +1370,21 @@ export default function App() {
             min={0}
             onChange={changeLaneGap}
           />
+          <ValueField
+            label="Hover line width (CSS px)"
+            value={hoverTexts.lineWidth}
+            onChange={(text) => changeHover('lineWidth', text)}
+          />
+          <ValueField
+            label="Hover line dash (CSS px)"
+            value={hoverTexts.lineDash}
+            onChange={(text) => changeHover('lineDash', text)}
+          />
+          <ValueField
+            label="Hover point radius (CSS px)"
+            value={hoverTexts.pointRadius}
+            onChange={(text) => changeHover('pointRadius', text)}
+          />
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             y labels
             <select
@@ -1389,6 +1453,7 @@ export default function App() {
           </div>
         ))}
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
+        {hoverError !== null && <p className="text-sm text-status-bad">{hoverError}</p>}
         <InfoLine info={info} />
         <Chart
           capacity={capacity}
@@ -1399,6 +1464,7 @@ export default function App() {
           scalesRef={scalesRef}
           layoutRef={layoutRef}
           laneGapRef={laneGapRef}
+          hoverRef={hoverRef}
           gridTogglesRef={gridTogglesRef}
           gridChangeRef={gridChangeRef}
           yFormatRef={yFormatRef}

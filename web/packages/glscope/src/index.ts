@@ -18,5 +18,5 @@ export type { GlscopeAction, GlscopeKeys } from './keys.ts';
 export { darkTheme, lightTheme } from './theme.ts';
 export type { GlscopeTheme } from './theme.ts';
 export { fullTickFormat, siTickFormat } from './format.ts';
-export type { TickFormat } from './format.ts';
+export type { TickFormat, ValueFormat } from './format.ts';
 export type { Ticks } from './ticks.ts';

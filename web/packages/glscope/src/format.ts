@@ -6,9 +6,21 @@ import type { Ticks } from './ticks.ts';
  *
  * @param value The value of the tick.
  * @param ticks Every tick of the axis, with the step and the decimals that show it exactly.
+ * @param locale The language of the chart, such as `de-DE`, or `undefined` for the language of
+ *   the browser.
  * @returns The label.
  */
-export type TickFormat = (value: number, ticks: Ticks) => string;
+export type TickFormat = (value: number, ticks: Ticks, locale: string | undefined) => string;
+
+/**
+ * Writes a value, such as the value in a hover label or a limit label.
+ *
+ * @param value The value.
+ * @param locale The language of the chart, such as `de-DE`, or `undefined` for the language of
+ *   the browser.
+ * @returns The text.
+ */
+export type ValueFormat = (value: number, locale: string | undefined) => string;
 
 /** An SI prefix: the letter, and the factor it stands for. */
 export interface SiPrefix {

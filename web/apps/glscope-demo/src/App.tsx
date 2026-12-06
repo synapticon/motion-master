@@ -17,6 +17,7 @@ import {
   type GlscopeTheme,
   type GlscopeTrace,
   type TickFormat,
+  type ValueFormat,
 } from 'glscope';
 import { Button, PageHeader } from '@synapticon/ui';
 import {
@@ -206,9 +207,9 @@ interface HoverStyle {
 }
 
 /** The value formats the demo offers for the hover labels. A page can pass any function. */
-const HOVER_VALUE_FORMATS: Record<string, (value: number) => string> = {
-  '1 decimal': (value) => (Number(value.toFixed(1)) + 0).toLocaleString(),
-  'Full number': (value) => value.toLocaleString(undefined, { maximumFractionDigits: 20 }),
+const HOVER_VALUE_FORMATS: Record<string, ValueFormat> = {
+  '1 decimal': (value, locale) => (Number(value.toFixed(1)) + 0).toLocaleString(locale),
+  'Full number': (value, locale) => value.toLocaleString(locale, { maximumFractionDigits: 20 }),
 };
 
 /** One scale as the scale panel holds it: the side, the range as typed, and the axis switch. */
@@ -652,8 +653,8 @@ function ThemePanel({
 
 /** The label formats the demo offers for the y axis. A page can pass any function. */
 const Y_FORMATS: Record<string, TickFormat> = {
-  'SI prefix': (value, ticks) => siTickFormat(value, ticks),
-  'Full number': (value, ticks) => fullTickFormat(value, ticks),
+  'SI prefix': siTickFormat,
+  'Full number': fullTickFormat,
 };
 
 /** A text input for any number, with a label above it. */
@@ -1260,6 +1261,7 @@ function Chart({
   themeRef,
   windowRef,
   yFormatRef,
+  localeRef,
   scopeRef,
 }: {
   capacity: number;
@@ -1287,6 +1289,7 @@ function Chart({
   limitStyleRef: RefObject<LimitStyle>;
   keysRef: RefObject<GlscopeKeys>;
   yFormatRef: RefObject<TickFormat>;
+  localeRef: RefObject<string | undefined>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
   scopeRef: RefObject<Glscope | null>;
@@ -1343,6 +1346,7 @@ function Chart({
       limitFadeAlpha: limitStyleRef.current.fadeAlpha,
       keys: keysRef.current,
       yTickFormat: yFormatRef.current,
+      locale: localeRef.current,
       capacity,
       window: windowRef.current,
       reduction: reductionRef.current,
@@ -1376,6 +1380,7 @@ function Chart({
     tracesRef,
     windowRef,
     yFormatRef,
+    localeRef,
   ]);
 
   // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
@@ -1560,6 +1565,11 @@ export default function App() {
   });
   const [yFormatName, setYFormatName] = useState('SI prefix');
   const yFormatRef = useRef<TickFormat>(Y_FORMATS['SI prefix']);
+  // The language as typed, the language the chart took, and the message of a bad one. Empty takes
+  // the language of the browser.
+  const [localeText, setLocaleText] = useState('');
+  const localeRef = useRef<string | undefined>(undefined);
+  const [localeError, setLocaleError] = useState<string | null>(null);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
   useEffect(() => {
@@ -1951,6 +1961,20 @@ export default function App() {
     scopeRef.current?.setYTickFormat(Y_FORMATS[name]);
   }
 
+  /** Takes a typed language. The chart checks it; a bad one shows its message. */
+  function changeLocale(text: string) {
+    setLocaleText(text);
+    /** The language, or `undefined` for the language of the browser. */
+    const locale = text.trim() === '' ? undefined : text.trim();
+    try {
+      scopeRef.current?.setLocale(locale);
+      localeRef.current = locale;
+      setLocaleError(null);
+    } catch (error) {
+      setLocaleError((error as Error).message);
+    }
+  }
+
   function switchGridToggles() {
     gridTogglesRef.current = !gridToggles;
     setGridToggles(!gridToggles);
@@ -2113,6 +2137,7 @@ export default function App() {
               ))}
             </select>
           </label>
+          <ValueField label="Locale (empty: browser)" value={localeText} onChange={changeLocale} />
           <label className="flex h-[38px] items-center gap-2 text-sm">
             <input type="checkbox" checked={gridToggles} onChange={switchGridToggles} />
             Grid toggles
@@ -2180,6 +2205,7 @@ export default function App() {
             </label>
           </div>
         ))}
+        {localeError !== null && <p className="text-sm text-status-bad">{localeError}</p>}
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
         {hoverError !== null && <p className="text-sm text-status-bad">{hoverError}</p>}
         <InfoLine info={info} />
@@ -2206,6 +2232,7 @@ export default function App() {
           limitStyleRef={limitStyleRef}
           keysRef={keysRef}
           yFormatRef={yFormatRef}
+          localeRef={localeRef}
           scopeRef={scopeRef}
         />
         <HoverLine hover={hoverReport} />

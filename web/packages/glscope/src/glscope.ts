@@ -6,7 +6,13 @@ import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from
 import { labelSide, spreadLabels } from './labels.ts';
 import { fadeAlphas, placeLimitLabels, type LimitLabel } from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
-import { formatTime, siTickFormat, timeDecimals, type TickFormat } from './format.ts';
+import {
+  formatTime,
+  siTickFormat,
+  timeDecimals,
+  type TickFormat,
+  type ValueFormat,
+} from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { nearestRow, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
@@ -122,10 +128,15 @@ export interface GlscopeOptions {
   /** The gap between the hover line and its labels, in CSS pixels. 8 when not set. */
   hoverLabelGap?: number;
   /**
-   * Writes the value in a hover label. When not set, the value is rounded to 1 decimal and written
-   * with the separators of the browser's language, such as 1,234.5.
+   * Writes the value in a hover label and in a limit label. When not set, the value is rounded to
+   * 1 decimal and written with the separators of `locale`, such as 1,234.5.
    */
-  hoverValueFormat?: (value: number) => string;
+  hoverValueFormat?: ValueFormat;
+  /**
+   * The language of every number the chart writes, such as `de-DE`, which writes 1.234,5. A format
+   * the page sets gets it too. The language of the browser when not set. `setLocale` changes it.
+   */
+  locale?: string;
   /**
    * Called each time a measurement cursor is placed, moved or cleared, with both cursors and the
    * values of every trace at them.
@@ -579,10 +590,34 @@ const LEADER_THRESHOLD = 2;
 
 /**
  * Writes a value in a hover label when the page sets no format: rounded to 1 decimal, with the
- * separators of the browser's language. `+ 0` turns -0 into 0.
+ * separators of the language. `+ 0` turns -0 into 0.
+ *
+ * @param value The value.
+ * @param locale The language, or `undefined` for the language of the browser.
  */
-function defaultHoverValueFormat(value: number): string {
-  return (Number(value.toFixed(1)) + 0).toLocaleString();
+function defaultHoverValueFormat(value: number, locale: string | undefined): string {
+  return (Number(value.toFixed(1)) + 0).toLocaleString(locale);
+}
+
+/**
+ * Checks a language.
+ *
+ * @param locale The language, such as `de-DE`, or `undefined` for the language of the browser.
+ * @returns The same language.
+ * @throws When the browser does not take it as a language tag.
+ */
+function checkLocale(locale: string | undefined): string | undefined {
+  if (locale === undefined) {
+    return undefined;
+  }
+  try {
+    new Intl.NumberFormat(locale);
+  } catch (error) {
+    throw new Error(`glscope needs a language tag such as en-US as its locale, not "${locale}"`, {
+      cause: error,
+    });
+  }
+  return locale;
 }
 
 /**
@@ -1173,8 +1208,10 @@ export class Glscope {
   private hoverLabelHeight: number;
   /** The gap between the hover line and its labels, in CSS pixels. */
   private hoverLabelGap: number;
-  /** Writes the value in a hover label. */
-  private hoverValueFormat: (value: number) => string;
+  /** Writes the value in a hover label and in a limit label. */
+  private hoverValueFormat: ValueFormat;
+  /** The language of every number the chart writes, or `undefined` for the browser's. */
+  private locale: string | undefined;
   /** The gap before `B−A` in a hover label, in CSS pixels. */
   private hoverDeltaGap: number;
   /**
@@ -1405,6 +1442,7 @@ export class Glscope {
       0,
     );
     this.hoverValueFormat = options.hoverValueFormat ?? defaultHoverValueFormat;
+    this.locale = checkLocale(options.locale);
     this.zoomStep = checkShare(options.zoomStep ?? DEFAULT_ZOOM_STEP, 'zoom step');
     this.panStep = checkShare(options.panStep ?? DEFAULT_PAN_STEP, 'pan step');
     this.minXSpan = checkPositive(options.minXSpan ?? DEFAULT_MIN_X_SPAN, 'smallest x span');
@@ -1445,7 +1483,7 @@ export class Glscope {
       'hover point radius',
       0,
     );
-    this.yTickFormat = options.yTickFormat ?? ((value, axis) => siTickFormat(value, axis));
+    this.yTickFormat = options.yTickFormat ?? siTickFormat;
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
       throw new Error(`glscope needs a capacity of at least 1 row, not ${this.capacity}`);
@@ -1874,7 +1912,7 @@ export class Glscope {
       /** The unit in the label. */
       const unit = limit.unit ?? this.scaleUnit(limit.scale);
       /** The text of the label. */
-      const text = [limit.label ?? '', this.hoverValueFormat(limit.value), unit]
+      const text = [limit.label ?? '', this.hoverValueFormat(limit.value, this.locale), unit]
         .filter((part) => part !== '')
         .join(' ');
       drawn.push({
@@ -2004,7 +2042,7 @@ export class Glscope {
       /** The width of the widest label, in device pixels. */
       const widest = Math.max(
         ...result.values.map(
-          (value) => this.axesContext.measureText(formatTime(value, decimals)).width,
+          (value) => this.axesContext.measureText(formatTime(value, decimals, this.locale)).width,
         ),
       );
       /** The distance between two ticks, in device pixels. */
@@ -2131,7 +2169,7 @@ export class Glscope {
       context.moveTo(x, bottom);
       context.lineTo(x, bottom + TICK_LENGTH * ratio);
       /** The label of the tick. */
-      const label = formatTime(value, timeDecimals(xTicks.step));
+      const label = formatTime(value, timeDecimals(xTicks.step), this.locale);
       /** Half the width of the label, which is centred on its tick. */
       const half = context.measureText(label).width / 2;
       // A label near an edge of the plot moves inside it, so it is not cut off at the edge of the
@@ -2197,7 +2235,7 @@ export class Glscope {
     context.textAlign = side === 'left' ? 'right' : 'left';
     for (const value of yTicks.values) {
       /** The label. */
-      const text = this.yTickFormat(value, yTicks);
+      const text = this.yTickFormat(value, yTicks, this.locale);
       /** The y of the tick. */
       const y = yToPixel(value, range, plot);
       /** The size of the label's ink. */
@@ -3595,21 +3633,28 @@ export class Glscope {
     const differenceOf = (column: number): string | null => {
       /** The values at A and B. */
       const [atA, atB] = [a?.values[column] ?? NaN, b?.values[column] ?? NaN];
-      return Number.isFinite(atA) && Number.isFinite(atB) ? this.hoverValueFormat(atB - atA) : null;
+      return Number.isFinite(atA) && Number.isFinite(atB)
+        ? this.hoverValueFormat(atB - atA, this.locale)
+        : null;
     };
     /** The parts of each label, in the order of `points`. */
     const labels = points.map(({ trace, value, color }) => [
-      { text: `${trace.label} ${this.hoverValueFormat(value)} ${trace.unit ?? ''}`.trim(), color },
+      {
+        text: `${trace.label} ${this.hoverValueFormat(value, this.locale)} ${trace.unit ?? ''}`.trim(),
+        color,
+      },
       ...deltaParts(differenceOf(trace.column), color),
     ]);
     /** The parts of the label at the foot of the line. */
     const foot: LabelPart[] = [
       {
-        text: `${formatTime(x, this.hoverTimeDecimals())}  row ${row.toLocaleString()}`,
+        text: `${formatTime(x, this.hoverTimeDecimals(), this.locale)}  row ${row.toLocaleString(this.locale)}`,
         color: this.theme.axisText,
       },
       ...deltaParts(
-        a !== null && b !== null ? formatTime(b.x - a.x, this.hoverTimeDecimals()) : null,
+        a !== null && b !== null
+          ? formatTime(b.x - a.x, this.hoverTimeDecimals(), this.locale)
+          : null,
         this.theme.axisText,
       ),
     ];
@@ -4231,13 +4276,24 @@ export class Glscope {
   }
 
   /**
-   * Changes how a hover label writes its value, and draws the overlay in the next frame.
+   * Changes how a hover label and a limit label write their value, and draws in the next frame.
    *
    * @param format Writes a value.
    */
-  setHoverValueFormat(format: (value: number) => string): void {
+  setHoverValueFormat(format: ValueFormat): void {
     this.hoverValueFormat = format;
-    this.requestOverlay();
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the language of every number the chart writes, and draws in the next frame.
+   *
+   * @param locale The language, such as `de-DE`, or `undefined` for the language of the browser.
+   * @throws When the browser does not take it as a language tag. It then stays as it was.
+   */
+  setLocale(locale: string | undefined): void {
+    this.locale = checkLocale(locale);
+    this.requestDraw();
   }
 
   /**

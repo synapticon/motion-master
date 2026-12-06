@@ -1,5 +1,7 @@
 import { mixColor, parseHexColor, toCssColor, type Rgba } from './color.ts';
+import { fitRange, visibleMinMax } from './fit.ts';
 import { gridShown } from './grid.ts';
+import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from './keys.ts';
 import { labelSide, spreadLabels } from './labels.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
@@ -152,6 +154,12 @@ export interface GlscopeOptions {
    * width. A notch away divides by it. 0.9 when not set. `setWheelZoomFactor` changes it.
    */
   wheelZoomFactor?: number;
+  /**
+   * The keys of some actions, each a list of `KeyboardEvent.code` values, over the default keys.
+   * An empty list turns an action off. The chart takes keys only while it has the focus, which a
+   * click on it gives. `setKeys` changes them.
+   */
+  keys?: GlscopeKeys;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -425,6 +433,9 @@ const DEFAULT_MIN_X_SPAN = 1;
 
 /** The share of the width that one notch of the mouse wheel keeps when the page sets none. */
 const DEFAULT_WHEEL_ZOOM_FACTOR = 0.9;
+
+/** The margin that a fit of y leaves on each side, as a share of the range of the data. */
+const FIT_MARGIN = 0.05;
 
 /** The gap before `B−A` in a hover label when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_DELTA_GAP = 12;
@@ -968,6 +979,8 @@ export class Glscope {
   private viewDrag: ViewDrag | null = null;
   /** The drag that selects a range to zoom to, or `null` while there is none. */
   private selection: Selection | null = null;
+  /** The keys of every action. */
+  private keys: KeyMap = DEFAULT_KEYS;
   /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
@@ -1149,6 +1162,7 @@ export class Glscope {
     this.zoomStep = checkShare(options.zoomStep ?? DEFAULT_ZOOM_STEP, 'zoom step');
     this.panStep = checkShare(options.panStep ?? DEFAULT_PAN_STEP, 'pan step');
     this.minXSpan = checkPositive(options.minXSpan ?? DEFAULT_MIN_X_SPAN, 'smallest x span');
+    this.keys = mergeKeys(options.keys ?? {});
     this.wheelZoomFactor = checkShare(
       options.wheelZoomFactor ?? DEFAULT_WHEEL_ZOOM_FACTOR,
       'wheel zoom factor',
@@ -2437,10 +2451,8 @@ export class Glscope {
   }
 
   /**
-   * Takes a key while the chart has the focus. Escape cancels the action in progress: a selection
-   * is dropped, a drag of the ranges puts them back, a cursor being moved goes back to where the
-   * drag began, and a cursor A that waits for B is removed. C removes both cursors. Shift turns a
-   * selection into a box.
+   * Takes a key while the chart has the focus, and runs the action the key map gives it. Shift
+   * turns a selection into a box.
    *
    * @param event The keyboard event.
    */
@@ -2452,40 +2464,57 @@ export class Glscope {
       this.shiftChange(event);
       return;
     }
-    if (event.key === 'Escape') {
-      if (this.selection !== null) {
-        this.selection = null;
-        event.preventDefault();
-        this.requestOverlay();
-        return;
-      }
-      if (this.viewDrag !== null) {
-        /** The drag, which ends here. */
-        const drag = this.viewDrag;
-        this.viewDrag = null;
-        this.xRange = drag.xRangeBefore;
-        for (const [name, range] of drag.scales) {
-          this.changeScaleRange(name, range);
-        }
-        event.preventDefault();
-        this.requestDraw();
-        return;
-      }
-      if (this.cursorDrag !== null) {
-        this.cursors = { ...this.cursors, [this.cursorDrag.which]: this.cursorDrag.from };
-        this.cursorDrag = null;
-      } else if (this.cursors.a !== null && this.cursors.b === null) {
-        this.cursors = { a: null, b: null };
-      } else {
-        return;
-      }
-      event.preventDefault();
-      this.requestOverlay();
-      this.reportCursors();
-    } else if (event.key === 'c' || event.key === 'C') {
-      event.preventDefault();
-      this.clearCursors();
+    /** The action of the key. */
+    const action = actionOf(this.keys, event.code);
+    if (action === undefined) {
+      return;
     }
+    if (action === 'cancel') {
+      if (!this.cancel()) {
+        return;
+      }
+    } else {
+      this[action]();
+    }
+    // The key does not also scroll the page, as Space and the arrow keys would.
+    event.preventDefault();
+  }
+
+  /**
+   * Cancels the action in progress: a selection is dropped, a drag of the ranges puts them back, a
+   * cursor being moved goes back to where the drag began, and a cursor A that waits for B is
+   * removed.
+   *
+   * @returns Whether there was an action to cancel.
+   */
+  private cancel(): boolean {
+    if (this.selection !== null) {
+      this.selection = null;
+      this.requestOverlay();
+      return true;
+    }
+    if (this.viewDrag !== null) {
+      /** The drag, which ends here. */
+      const drag = this.viewDrag;
+      this.viewDrag = null;
+      this.xRange = drag.xRangeBefore;
+      for (const [name, range] of drag.scales) {
+        this.changeScaleRange(name, range);
+      }
+      this.requestDraw();
+      return true;
+    }
+    if (this.cursorDrag !== null) {
+      this.cursors = { ...this.cursors, [this.cursorDrag.which]: this.cursorDrag.from };
+      this.cursorDrag = null;
+    } else if (this.cursors.a !== null && this.cursors.b === null) {
+      this.cursors = { a: null, b: null };
+    } else {
+      return false;
+    }
+    this.requestOverlay();
+    this.reportCursors();
+    return true;
   }
 
   /**
@@ -3593,6 +3622,61 @@ export class Glscope {
     for (const name of this.scales.keys()) {
       this.resetScale(name);
     }
+  }
+
+  /**
+   * Fits every scale to the data in the visible x: from the smallest to the largest value of its
+   * traces, with a margin of 5 % on each side. A scale with no value in the visible x stays. Each
+   * new range is reported through `onScaleRange`. The home ranges stay, so a reset goes back to
+   * them.
+   */
+  fitY(): void {
+    /** The visible x. */
+    const view = this.view();
+    if (view === null) {
+      return;
+    }
+    /** Where the rows lie in the storage of every column. */
+    const span = this.rowSpan();
+    /** The number of columns. */
+    const columns = this.columnCount();
+    for (const name of this.scales.keys()) {
+      /** The smallest and the largest value of the scale's traces so far. */
+      let [min, max] = [Infinity, -Infinity];
+      for (const trace of this.traces) {
+        if (this.scaleName(trace) !== name || trace.column < 1 || trace.column >= columns) {
+          continue;
+        }
+        /** The smallest and the largest value of the trace. */
+        const found = visibleMinMax(
+          this.columnStorage(0),
+          this.searchX,
+          this.columnStorage(trace.column),
+          span,
+          view.xMin,
+          view.xMax,
+        );
+        if (found !== null) {
+          [min, max] = [Math.min(min, found[0]), Math.max(max, found[1])];
+        }
+      }
+      if (min <= max) {
+        this.changeScaleRange(name, fitRange(min, max, FIT_MARGIN));
+      }
+    }
+  }
+
+  /**
+   * Changes the keys of some actions, over the default keys. An action left out gets its default
+   * keys again.
+   *
+   * @param keys The keys, each a list of `KeyboardEvent.code` values. An empty list turns an action
+   *   off.
+   * @throws When an action is not known, when a key is not a non-empty string, or when one key is
+   *   given to two actions. The keys then stay as they were.
+   */
+  setKeys(keys: GlscopeKeys): void {
+    this.keys = mergeKeys(keys);
   }
 
   /** Makes x follow the data again, after a zoom, a pan or a hold. */

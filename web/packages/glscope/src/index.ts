@@ -12,6 +12,8 @@ export type {
   GlscopeScale,
   GlscopeTrace,
 } from './glscope.ts';
+export { DEFAULT_KEYS } from './keys.ts';
+export type { GlscopeAction, GlscopeKeys } from './keys.ts';
 export { darkTheme, lightTheme } from './theme.ts';
 export type { GlscopeTheme } from './theme.ts';
 export { fullTickFormat, siTickFormat } from './format.ts';

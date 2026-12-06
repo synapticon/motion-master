@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   darkTheme,
+  DEFAULT_KEYS,
   fullTickFormat,
   Glscope,
   lightTheme,
   siTickFormat,
+  type GlscopeAction,
   type GlscopeCursors,
   type GlscopeDataInfo,
   type GlscopeHover,
+  type GlscopeKeys,
   type GlscopeLayout,
   type GlscopeScale,
   type GlscopeTheme,
@@ -810,6 +813,47 @@ function GeneratorPanel({
 /** A text input inside a table cell, with no label. */
 const CELL_INPUT = 'h-[38px] w-full border border-grey-700 bg-transparent px-2 text-sm';
 
+/** The key actions, in the order of the key table. */
+const KEY_ACTIONS = Object.keys(DEFAULT_KEYS) as GlscopeAction[];
+
+/** The key map as text: per action, its key codes separated by commas. */
+function keyTexts(keys: Record<GlscopeAction, readonly string[]>): Record<GlscopeAction, string> {
+  return Object.fromEntries(
+    KEY_ACTIONS.map((action) => [action, keys[action].join(', ')]),
+  ) as Record<GlscopeAction, string>;
+}
+
+/**
+ * The key table: one field per action, with its key codes separated by commas. An empty field
+ * turns the action off. Folded at start.
+ */
+function KeyTable({
+  texts,
+  error,
+  onChange,
+}: {
+  texts: Record<GlscopeAction, string>;
+  error: string | null;
+  onChange: (action: GlscopeAction, text: string) => void;
+}) {
+  return (
+    <details className="flex flex-col gap-3">
+      <summary className="cursor-pointer font-display text-sm uppercase">Keys</summary>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        {KEY_ACTIONS.map((action) => (
+          <ValueField
+            key={action}
+            label={action}
+            value={texts[action]}
+            onChange={(text) => onChange(action, text)}
+          />
+        ))}
+      </div>
+      {error !== null && <p className="text-sm text-status-bad">{error}</p>}
+    </details>
+  );
+}
+
 /**
  * The trace list: one row per trace, to change its label, colour, unit, scale, group and lane, or
  * to remove it, and a row to add a trace for any data column. Folded at start, because 64 rows are
@@ -968,6 +1012,7 @@ function Chart({
   cursorsChangeRef,
   cursorStyleRef,
   viewStyleRef,
+  keysRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -987,6 +1032,7 @@ function Chart({
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
   cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
   viewStyleRef: RefObject<ViewStyle>;
+  keysRef: RefObject<GlscopeKeys>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -1033,6 +1079,7 @@ function Chart({
       panStep: viewStyleRef.current.panStep,
       minXSpan: viewStyleRef.current.minXSpan,
       wheelZoomFactor: viewStyleRef.current.wheelZoomFactor,
+      keys: keysRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -1053,6 +1100,7 @@ function Chart({
     cursorsChangeRef,
     cursorStyleRef,
     viewStyleRef,
+    keysRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -1165,6 +1213,10 @@ export default function App() {
     wheelZoomFactor: 0.9,
   });
   const [viewError, setViewError] = useState<string | null>(null);
+  // The key fields as typed, the keys the chart took, and the message of a bad key.
+  const [keyFields, setKeyFields] = useState(() => keyTexts(DEFAULT_KEYS));
+  const keysRef = useRef<GlscopeKeys>({});
+  const [keyError, setKeyError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
   const themeName = dark ? 'dark' : 'light';
@@ -1427,6 +1479,25 @@ export default function App() {
       setViewError(null);
     } catch (error) {
       setViewError((error as Error).message);
+    }
+  }
+
+  /** Takes a typed key field. The chart checks the keys; a bad key shows its message. */
+  function changeKeys(action: GlscopeAction, text: string) {
+    setKeyFields({ ...keyFields, [action]: text });
+    /** The key codes of the field. */
+    const codes = text
+      .split(',')
+      .map((code) => code.trim())
+      .filter((code) => code !== '');
+    /** The keys with the change. */
+    const keys = { ...keysRef.current, [action]: codes };
+    try {
+      scopeRef.current?.setKeys(keys);
+      keysRef.current = keys;
+      setKeyError(null);
+    } catch (error) {
+      setKeyError((error as Error).message);
     }
   }
 
@@ -1770,6 +1841,7 @@ export default function App() {
           cursorsChangeRef={cursorsChangeRef}
           cursorStyleRef={cursorStyleRef}
           viewStyleRef={viewStyleRef}
+          keysRef={keysRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />
@@ -1793,6 +1865,9 @@ export default function App() {
           <Button className={CONTROL} onClick={() => scopeRef.current?.resetView()}>
             Reset view
           </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.fitY()}>
+            Fit y
+          </Button>
           <ValueField
             label="Zoom step"
             value={viewTexts.zoomStep}
@@ -1815,6 +1890,7 @@ export default function App() {
           />
         </div>
         {viewError !== null && <p className="text-sm text-status-bad">{viewError}</p>}
+        <KeyTable texts={keyFields} error={keyError} onChange={changeKeys} />
         <div className="flex flex-wrap items-end gap-3">
           <Button className={CONTROL} onClick={() => scopeRef.current?.clearCursors()}>
             Clear cursors

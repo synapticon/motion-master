@@ -1800,6 +1800,13 @@ export default function App() {
         title="Demo"
         description="A time-series chart that draws with WebGL2."
       />
+      <p className="px-8 pt-4 text-sm">
+        {/* BASE_URL is the base of the demo, so the link works where the demo is deployed. */}
+        <a className="underline" href={`${import.meta.env.BASE_URL}bench.html`}>
+          Benchmark
+        </a>
+        : the time of a draw for many traces, widths and the reduction.
+      </p>
       <div className="flex flex-col gap-4 px-8 py-7">
         <div className="flex flex-wrap items-end gap-3">
           <Button className={CONTROL} onClick={switchTheme}>

@@ -21,9 +21,18 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ### Added
 
-- The npm package `glscope` is published at the version of this repository. It will hold the
-  WebGL2 chart that the Console uses, and it is MIT-licensed for use outside Motion Master. This
-  version holds no chart yet (#266).
+- The npm package `glscope`, a time-series chart that draws with WebGL2, published at the version
+  of this repository and MIT-licensed for use outside Motion Master (#266). It shows live data in a
+  ring of a fixed number of rows, or fixed data of any length, in lanes with their own y axes. It
+  has zoom and pan with the mouse and the keyboard, scales with a fixed or an automatic range, a
+  hover readout, two measurement cursors, limit lines, a light and a dark theme, and numbers in a
+  chosen language. A pause holds the view while new rows are collected. Lines can be wider than 1
+  pixel, with round joins and smooth edges. Dense rows are drawn as the minimum and maximum of each
+  pixel column. The chart draws again after the browser restores a lost WebGL context, with no data
+  lost. `glscope/react` holds `GlscopeReact`, the chart as a React component. The Console does not
+  use the chart yet.
+- The glscope demo, with a control for every option of the chart, and a benchmark page that times
+  a draw by the number of traces, the visible span, the line width and the reduction.
 
 ## [6.0.0-alpha.132] - 2026-11-27
 

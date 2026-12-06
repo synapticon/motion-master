@@ -12,6 +12,7 @@ import {
   type GlscopeHover,
   type GlscopeKeys,
   type GlscopeLayout,
+  type GlscopeLimit,
   type GlscopeScale,
   type GlscopeTheme,
   type GlscopeTrace,
@@ -518,6 +519,7 @@ const COLOR_FIELDS = [
   ['cursorB', 'Cursor B'],
   ['cursorSpan', 'Cursor span'],
   ['selection', 'Selection'],
+  ['limit', 'Limit'],
   ['labelBackground', 'Label background'],
 ] as const;
 
@@ -537,13 +539,16 @@ function longHex(hex: string): string {
 function ColorField({
   label,
   value,
+  fallback,
   onChange,
 }: {
   label: string;
   value: string;
+  /** The colour the picker shows while the text is empty, and the hint in the empty text. */
+  fallback?: string;
   onChange: (value: string) => void;
 }) {
-  const long = longHex(value);
+  const long = longHex(value === '' && fallback !== undefined ? fallback : value);
   return (
     <label className="flex flex-col gap-1 text-xs text-grey-600">
       {label}
@@ -558,6 +563,7 @@ function ColorField({
           type="text"
           className={HEX_INPUT}
           value={value}
+          placeholder={fallback === undefined ? undefined : 'theme'}
           onChange={(event) => onChange(event.target.value)}
         />
       </span>
@@ -861,6 +867,233 @@ function KeyTable({
   );
 }
 
+/** One limit as the limit panel holds it: every field as typed. */
+interface LimitRow {
+  scale: string;
+  side: 'upper' | 'lower';
+  label: string;
+  valueText: string;
+  // Empty for the unit of the traces on the scale.
+  unit: string;
+  // Empty for every lane with the scale.
+  group: string;
+  // Empty for the limit colour of the theme.
+  color: string;
+  // Empty for the default width.
+  widthText: string;
+}
+
+/** The limits at start: the upper and the lower software position limit of every drive. */
+const DEFAULT_LIMIT_ROWS: LimitRow[] = [
+  { side: 'upper', valueText: '90000' },
+  { side: 'lower', valueText: '-95000' },
+].map(({ side, valueText }) => ({
+  scale: 'Position',
+  side: side as 'upper' | 'lower',
+  label: 'Software position limit',
+  valueText,
+  unit: '',
+  group: '',
+  color: '',
+  widthText: '',
+}));
+
+/**
+ * Turns the limit rows into limits for the chart. An empty field is left out, so the chart takes
+ * its default. An empty value reads as not a number, which the chart refuses.
+ */
+function toLimits(rows: LimitRow[]): GlscopeLimit[] {
+  return rows.map((row) => ({
+    scale: row.scale,
+    side: row.side,
+    value: row.valueText.trim() === '' ? NaN : Number(row.valueText),
+    ...(row.label === '' ? {} : { label: row.label }),
+    ...(row.unit === '' ? {} : { unit: row.unit }),
+    ...(row.group === '' ? {} : { group: row.group }),
+    ...(row.color === '' ? {} : { color: row.color }),
+    ...(row.widthText.trim() === '' ? {} : { width: Number(row.widthText) }),
+  }));
+}
+
+/** The look of the limits, as the demo keeps it for a chart built later. */
+interface LimitStyle {
+  show: boolean;
+  grain: number;
+  fadeHeight: number;
+  fadeAlpha: number;
+}
+
+/** The number fields of the limit look, with the label the panel shows for each. */
+const LIMIT_STYLE_FIELDS = [
+  ['grain', 'Grain (0 to 1)'],
+  ['fadeHeight', 'Fade height (CSS px)'],
+  ['fadeAlpha', 'Fade alpha (0 to 1)'],
+] as const;
+
+/** A number field of the limit look. */
+type LimitStyleField = (typeof LIMIT_STYLE_FIELDS)[number][0];
+
+/**
+ * The limit panel: the switch and the look of the limits, then one row per limit, to change it or
+ * to remove it, and a button to add one. Open at start, because the list is short.
+ */
+function LimitPanel({
+  rows,
+  scales,
+  themeLimit,
+  show,
+  styleTexts,
+  error,
+  onRowsChange,
+  onShowChange,
+  onStyleChange,
+}: {
+  rows: LimitRow[];
+  /** The names of the scales in use. */
+  scales: string[];
+  /** The limit colour of the theme, which a row without a colour of its own takes. */
+  themeLimit: string;
+  show: boolean;
+  styleTexts: Record<LimitStyleField, string>;
+  error: string | null;
+  onRowsChange: (rows: LimitRow[]) => void;
+  onShowChange: (show: boolean) => void;
+  onStyleChange: (field: LimitStyleField, text: string) => void;
+}) {
+  /** Changes one field of the limit in row `row`. */
+  function edit(row: number, change: Partial<LimitRow>) {
+    onRowsChange(rows.map((limit, index) => (index === row ? { ...limit, ...change } : limit)));
+  }
+
+  /** A text cell for one field of a limit. */
+  function textCell(row: number, field: 'label' | 'valueText' | 'unit' | 'group' | 'widthText') {
+    return (
+      <td className="p-1">
+        <input
+          type="text"
+          className={CELL_INPUT}
+          value={rows[row][field]}
+          onChange={(event) => edit(row, { [field]: event.target.value })}
+        />
+      </td>
+    );
+  }
+
+  return (
+    <details open className="flex flex-col gap-3">
+      <summary className="cursor-pointer font-display text-sm uppercase">
+        Limits ({rows.length})
+      </summary>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="flex h-[38px] items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={show}
+            onChange={(event) => onShowChange(event.target.checked)}
+          />
+          Show limits
+        </label>
+        {LIMIT_STYLE_FIELDS.map(([field, label]) => (
+          <ValueField
+            key={field}
+            label={label}
+            value={styleTexts[field]}
+            onChange={(text) => onStyleChange(field, text)}
+          />
+        ))}
+      </div>
+      <table className="mt-3 text-sm">
+        <thead>
+          <tr className="text-left text-xs text-grey-600">
+            <th className="p-1 font-normal">Scale</th>
+            <th className="p-1 font-normal">Side</th>
+            <th className="p-1 font-normal">Label</th>
+            <th className="p-1 font-normal">Value</th>
+            <th className="p-1 font-normal">Unit</th>
+            <th className="p-1 font-normal">Group</th>
+            <th className="p-1 font-normal">Colour</th>
+            <th className="p-1 font-normal">Width (CSS px)</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((limit, row) => (
+            <tr key={row}>
+              <td className="p-1">
+                <select
+                  className={`${CELL_INPUT} min-w-[168px]`}
+                  value={limit.scale}
+                  onChange={(event) => edit(row, { scale: event.target.value })}
+                >
+                  {/* A scale that is no longer in use stays in the list, so the row keeps it. */}
+                  {[...new Set([...scales, limit.scale])].map((scale) => (
+                    <option key={scale}>{scale}</option>
+                  ))}
+                </select>
+              </td>
+              <td className="p-1">
+                <select
+                  className={CELL_INPUT}
+                  value={limit.side}
+                  onChange={(event) => edit(row, { side: event.target.value as 'upper' | 'lower' })}
+                >
+                  <option>upper</option>
+                  <option>lower</option>
+                </select>
+              </td>
+              {textCell(row, 'label')}
+              {textCell(row, 'valueText')}
+              {textCell(row, 'unit')}
+              {textCell(row, 'group')}
+              <td className="p-1">
+                <ColorField
+                  label=""
+                  value={limit.color}
+                  fallback={themeLimit}
+                  onChange={(color) => edit(row, { color })}
+                />
+              </td>
+              {textCell(row, 'widthText')}
+              <td className="p-1">
+                <Button
+                  className={CONTROL}
+                  onClick={() => onRowsChange(rows.filter((_, index) => index !== row))}
+                >
+                  Remove
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-3 flex items-end gap-3">
+        <Button
+          className={CONTROL}
+          onClick={() =>
+            onRowsChange([
+              ...rows,
+              {
+                scale: scales[0],
+                side: 'upper',
+                label: 'Limit',
+                valueText: '0',
+                unit: '',
+                group: '',
+                color: '',
+                widthText: '',
+              },
+            ])
+          }
+        >
+          Add limit
+        </Button>
+      </div>
+      {/* The chart refuses a bad limit and keeps its limits. The message says why. */}
+      {error !== null && <p className="mt-3 text-sm text-status-bad">{error}</p>}
+    </details>
+  );
+}
+
 /**
  * The trace list: one row per trace, to change its label, colour, unit, scale, group and lane, or
  * to remove it, and a row to add a trace for any data column. Folded at start, because 64 rows are
@@ -1021,6 +1254,8 @@ function Chart({
   cursorsChangeRef,
   cursorStyleRef,
   viewStyleRef,
+  limitsRef,
+  limitStyleRef,
   keysRef,
   themeRef,
   windowRef,
@@ -1048,6 +1283,8 @@ function Chart({
     shade: boolean;
   }>;
   viewStyleRef: RefObject<ViewStyle>;
+  limitsRef: RefObject<GlscopeLimit[]>;
+  limitStyleRef: RefObject<LimitStyle>;
   keysRef: RefObject<GlscopeKeys>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
@@ -1099,6 +1336,11 @@ function Chart({
       minXSpan: viewStyleRef.current.minXSpan,
       wheelZoomFactor: viewStyleRef.current.wheelZoomFactor,
       autoShrinkDelay: viewStyleRef.current.autoShrinkDelay,
+      limits: limitsRef.current,
+      showLimits: limitStyleRef.current.show,
+      limitGrain: limitStyleRef.current.grain,
+      limitFadeHeight: limitStyleRef.current.fadeHeight,
+      limitFadeAlpha: limitStyleRef.current.fadeAlpha,
       keys: keysRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
@@ -1122,6 +1364,8 @@ function Chart({
     cursorsChangeRef,
     cursorStyleRef,
     viewStyleRef,
+    limitsRef,
+    limitStyleRef,
     keysRef,
     laneGapRef,
     layoutRef,
@@ -1238,6 +1482,23 @@ export default function App() {
     autoShrinkDelay: 1000,
   });
   const [viewError, setViewError] = useState<string | null>(null);
+  // The limits as typed, the limits the chart took, and the message of a bad limit.
+  const [limitRows, setLimitRows] = useState(DEFAULT_LIMIT_ROWS);
+  const limitsRef = useRef(toLimits(DEFAULT_LIMIT_ROWS));
+  const [limitError, setLimitError] = useState<string | null>(null);
+  // The look of the limits as typed, and the last valid values.
+  const [showLimits, setShowLimits] = useState(true);
+  const [limitStyleTexts, setLimitStyleTexts] = useState<Record<LimitStyleField, string>>({
+    grain: '0.6',
+    fadeHeight: '48',
+    fadeAlpha: '0.15',
+  });
+  const limitStyleRef = useRef<LimitStyle>({
+    show: true,
+    grain: 0.6,
+    fadeHeight: 48,
+    fadeAlpha: 0.15,
+  });
   // The key fields as typed, the keys the chart took, and the message of a bad key.
   const [keyFields, setKeyFields] = useState(() => keyTexts(DEFAULT_KEYS));
   const keysRef = useRef<GlscopeKeys>({});
@@ -1518,6 +1779,47 @@ export default function App() {
       setViewError(null);
     } catch (error) {
       setViewError((error as Error).message);
+    }
+  }
+
+  /** Takes the limit rows as typed. The chart checks them; a bad limit shows its message. */
+  function changeLimitRows(rows: LimitRow[]) {
+    setLimitRows(rows);
+    /** The limits for the chart. */
+    const limits = toLimits(rows);
+    try {
+      scopeRef.current?.setLimits(limits);
+      limitsRef.current = limits;
+      setLimitError(null);
+    } catch (error) {
+      setLimitError((error as Error).message);
+    }
+  }
+
+  /** Shows or hides the limits. */
+  function changeShowLimits(show: boolean) {
+    limitStyleRef.current = { ...limitStyleRef.current, show };
+    setShowLimits(show);
+    scopeRef.current?.setShowLimits(show);
+  }
+
+  /** Takes a typed field of the limit look. The chart checks it; a bad value shows its message. */
+  function changeLimitStyle(field: LimitStyleField, text: string) {
+    setLimitStyleTexts({ ...limitStyleTexts, [field]: text });
+    /** The number, or not a number for an empty field. */
+    const value = text.trim() === '' ? NaN : Number(text);
+    try {
+      if (field === 'grain') {
+        scopeRef.current?.setLimitGrain(value);
+      } else if (field === 'fadeHeight') {
+        scopeRef.current?.setLimitFadeHeight(value);
+      } else {
+        scopeRef.current?.setLimitFadeAlpha(value);
+      }
+      limitStyleRef.current = { ...limitStyleRef.current, [field]: value };
+      setLimitError(null);
+    } catch (error) {
+      setLimitError((error as Error).message);
     }
   }
 
@@ -1900,6 +2202,8 @@ export default function App() {
           cursorsChangeRef={cursorsChangeRef}
           cursorStyleRef={cursorStyleRef}
           viewStyleRef={viewStyleRef}
+          limitsRef={limitsRef}
+          limitStyleRef={limitStyleRef}
           keysRef={keysRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
@@ -1989,6 +2293,17 @@ export default function App() {
         </div>
         {cursorError !== null && <p className="text-sm text-status-bad">{cursorError}</p>}
         <CursorTable cursors={cursorReport} />
+        <LimitPanel
+          rows={limitRows}
+          scales={QUANTITIES.slice(0, shapeRef.current.quantities).map((quantity) => quantity.name)}
+          themeLimit={themes[themeName].limit}
+          show={showLimits}
+          styleTexts={limitStyleTexts}
+          error={limitError}
+          onRowsChange={changeLimitRows}
+          onShowChange={changeShowLimits}
+          onStyleChange={changeLimitStyle}
+        />
         <TraceList
           traces={listTraces}
           shape={shapeRef.current}

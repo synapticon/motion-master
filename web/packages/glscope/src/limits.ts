@@ -103,3 +103,46 @@ export function placeLimitLabels(
     return { top, right };
   });
 }
+
+/**
+ * When a limit label names the group of its limit. See `GlscopeOptions.limitGroups`.
+ *
+ * - `'auto'`: only in a lane that shows traces of more than one group.
+ * - `'always'`: in every lane.
+ * - `'never'`: in no lane.
+ */
+export type GlscopeLimitGroups = 'auto' | 'always' | 'never';
+
+/** The values of `GlscopeLimitGroups`, for the check. */
+export const LIMIT_GROUPS: readonly GlscopeLimitGroups[] = ['auto', 'always', 'never'];
+
+/**
+ * Whether the limit labels of a lane name their groups.
+ *
+ * @param mode When a label names its group.
+ * @param groupCount The number of groups of the traces in the lane. Traces without a group count as
+ *   one group of their own.
+ * @returns Whether the labels name their groups.
+ */
+export function limitLabelsNameGroups(mode: GlscopeLimitGroups, groupCount: number): boolean {
+  return mode === 'always' || (mode === 'auto' && groupCount > 1);
+}
+
+/**
+ * Writes the text of a limit label: the group when asked for, the name, the value and the unit.
+ * An empty part is left out.
+ *
+ * @param parts The group, the name, the value as text, and the unit of the limit.
+ * @param withGroup Whether to write the group in front.
+ * @returns The text, such as `Drive 2 · Software position limit 85,000 inc`.
+ */
+export function limitLabelText(
+  parts: { group?: string; label?: string; value: string; unit: string },
+  withGroup: boolean,
+): string {
+  /** The name, the value and the unit. */
+  const text = [parts.label ?? '', parts.value, parts.unit].filter((part) => part !== '').join(' ');
+  return withGroup && parts.group !== undefined && parts.group !== ''
+    ? `${parts.group} · ${text}`
+    : text;
+}

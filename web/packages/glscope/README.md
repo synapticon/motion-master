@@ -266,6 +266,12 @@ random alpha breaks the bands up. `limitGrain` sets its strength from 0 to 1, 0.
 `limitFadeHeight` and `limitFadeAlpha` set the height and the strength of the gradient.
 `showLimits` hides and shows all limits.
 
+A lane can show traces of several groups, such as two drives, each with its own limits. A label
+then names the group of its limit, such as `Drive 2 · Software position limit 85,000 inc`.
+`limitGroups` sets when: `'auto'`, the default, names the group only in a lane that shows more than
+one group. `'always'` names it in every lane, and `'never'` in none. A limit without a group is
+never named.
+
 ## Themes, formats and locale
 
 `lightTheme` and `darkTheme` hold every colour that is not a trace, and the font. A page can copy
@@ -333,6 +339,7 @@ valid. The chart then keeps the value it had.
 | `cursorGrabDistance` | 5 CSS px                     | `setCursorGrabDistance`                                      |
 | `limits`             | none                         | `setLimits`                                                  |
 | `showLimits`         | on                           | `setShowLimits`                                              |
+| `limitGroups`        | `'auto'`                     | `setLimitGroups`                                             |
 | `limitGrain`         | 0.6                          | `setLimitGrain`                                              |
 | `limitFadeHeight`    | 48 CSS px                    | `setLimitFadeHeight`                                         |
 | `limitFadeAlpha`     | 0.15                         | `setLimitFadeAlpha`                                          |

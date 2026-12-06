@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fadeAlphas, placeLimitLabels } from '../src/limits.ts';
+import {
+  fadeAlphas,
+  limitLabelsNameGroups,
+  limitLabelText,
+  placeLimitLabels,
+} from '../src/limits.ts';
 
 describe('fadeAlphas', () => {
   it('falls from the full strength to 0 along (1 - t)²', () => {
@@ -63,5 +68,45 @@ describe('placeLimitLabels', () => {
       { y: 150, out: 1, thick: 2, width: 50 },
     ] as const;
     expect(placeLimitLabels(labels, room, sizes).map((box) => box.right)).toEqual([500, 500]);
+  });
+});
+
+describe('limitLabelsNameGroups', () => {
+  it('names the groups in auto mode only in a lane of more than one group', () => {
+    expect(limitLabelsNameGroups('auto', 1)).toBe(false);
+    expect(limitLabelsNameGroups('auto', 2)).toBe(true);
+  });
+
+  it('always or never names them in the other modes', () => {
+    expect(limitLabelsNameGroups('always', 1)).toBe(true);
+    expect(limitLabelsNameGroups('never', 3)).toBe(false);
+  });
+});
+
+describe('limitLabelText', () => {
+  /** The parts of a limit of drive 2. */
+  const parts = {
+    group: 'Drive 2',
+    label: 'Software position limit',
+    value: '85,000',
+    unit: 'inc',
+  };
+
+  it('writes the name, the value and the unit', () => {
+    expect(limitLabelText(parts, false)).toBe('Software position limit 85,000 inc');
+  });
+
+  it('writes the group in front when asked for', () => {
+    expect(limitLabelText(parts, true)).toBe('Drive 2 · Software position limit 85,000 inc');
+  });
+
+  it('writes no group for a limit without one', () => {
+    expect(limitLabelText({ ...parts, group: undefined }, true)).toBe(
+      'Software position limit 85,000 inc',
+    );
+  });
+
+  it('leaves out an empty name and an empty unit', () => {
+    expect(limitLabelText({ group: 'Drive 1', value: '5', unit: '' }, true)).toBe('Drive 1 · 5');
   });
 });

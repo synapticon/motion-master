@@ -4,7 +4,15 @@ import { fitRange, visibleMinMax } from './fit.ts';
 import { gridShown } from './grid.ts';
 import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from './keys.ts';
 import { labelSide, spreadLabels } from './labels.ts';
-import { fadeAlphas, placeLimitLabels, type LimitLabel } from './limits.ts';
+import {
+  fadeAlphas,
+  placeLimitLabels,
+  type LimitLabel,
+  LIMIT_GROUPS,
+  limitLabelsNameGroups,
+  limitLabelText,
+  type GlscopeLimitGroups,
+} from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import {
   formatTime,
@@ -222,6 +230,13 @@ export interface GlscopeOptions {
   /** Whether the limits are drawn. They stay set while they are hidden. On when not set. */
   showLimits?: boolean;
   /**
+   * When a limit label names the group of its limit, such as `Drive 2 · Software position limit`.
+   * `'auto'` names it only in a lane that shows traces of more than one group, where a label could
+   * belong to either. A limit without a group is never named. `'auto'` when not set.
+   * `setLimitGroups` changes it.
+   */
+  limitGroups?: GlscopeLimitGroups;
+  /**
    * How strong the grain in the gradient of a limit is, from 0 to 1. The grain breaks up the bands
    * that a smooth fade at low alpha shows. 0 turns it off. 0.6 when not set. `setLimitGrain`
    * changes it.
@@ -320,6 +335,20 @@ function checkLayout(layout: GlscopeLayout): GlscopeLayout {
     throw new Error(`glscope has no layout ${String(layout)}, only ${LAYOUTS.join(', ')}`);
   }
   return layout;
+}
+
+/**
+ * Checks when a limit label names its group.
+ *
+ * @param mode The mode.
+ * @returns The same mode.
+ * @throws When it is not one of the modes.
+ */
+function checkLimitGroups(mode: GlscopeLimitGroups): GlscopeLimitGroups {
+  if (!LIMIT_GROUPS.includes(mode)) {
+    throw new Error(`glscope has no limit groups ${String(mode)}, only ${LIMIT_GROUPS.join(', ')}`);
+  }
+  return mode;
 }
 
 /** How two segments of a wide trace meet. See `GlscopeOptions.joins`. */
@@ -1534,6 +1563,8 @@ export class Glscope {
   private limits: CheckedLimit[];
   /** Whether the limits are drawn. */
   private showLimits: boolean;
+  /** When a limit label names the group of its limit. */
+  private limitGroups: GlscopeLimitGroups;
   /** The strength of the grain in the gradient of a limit, from 0 to 1. */
   private limitGrain: number;
   /** How far the gradient of a limit reaches outside its line, in CSS pixels. */
@@ -1755,6 +1786,7 @@ export class Glscope {
     this.onScaleAuto = options.onScaleAuto;
     this.limits = checkLimits(options.limits ?? []);
     this.showLimits = options.showLimits ?? true;
+    this.limitGroups = checkLimitGroups(options.limitGroups ?? 'auto');
     this.limitGrain = checkUnit(options.limitGrain ?? DEFAULT_LIMIT_GRAIN, 'limit grain');
     this.limitFadeHeight = checkSize(
       options.limitFadeHeight ?? DEFAULT_LIMIT_FADE_HEIGHT,
@@ -2260,8 +2292,10 @@ export class Glscope {
     const ratio = this.pixelRatio;
     /** The rectangle of the lane. */
     const rect = lane.rect;
-    /** The groups of the traces in the lane. */
+    /** The groups of the traces in the lane. Traces without a group add `undefined`. */
     const groups = new Set(lane.traces.map((index) => this.traces[index].group));
+    /** Whether the labels name their groups in this lane. */
+    const withGroup = limitLabelsNameGroups(this.limitGroups, groups.size);
     /** The limits the lane draws, each with its text, its colour and its label to place. */
     const drawn: { text: string; color: Rgba; label: LimitLabel }[] = [];
     context.save();
@@ -2296,9 +2330,15 @@ export class Glscope {
       /** The unit in the label. */
       const unit = limit.unit ?? this.scaleUnit(limit.scale);
       /** The text of the label. */
-      const text = [limit.label ?? '', this.hoverValueFormat(limit.value, this.locale), unit]
-        .filter((part) => part !== '')
-        .join(' ');
+      const text = limitLabelText(
+        {
+          group: limit.group,
+          label: limit.label,
+          value: this.hoverValueFormat(limit.value, this.locale),
+          unit,
+        },
+        withGroup,
+      );
       drawn.push({
         text,
         color,
@@ -4930,6 +4970,17 @@ export class Glscope {
    */
   setShowLimits(on: boolean): void {
     this.showLimits = on;
+    this.requestDraw();
+  }
+
+  /**
+   * Changes when a limit label names the group of its limit, and draws in the next frame.
+   *
+   * @param mode `'auto'`, `'always'` or `'never'`. See `GlscopeOptions.limitGroups`.
+   * @throws When it is not one of the three. The mode then stays as it was.
+   */
+  setLimitGroups(mode: GlscopeLimitGroups): void {
+    this.limitGroups = checkLimitGroups(mode);
     this.requestDraw();
   }
 

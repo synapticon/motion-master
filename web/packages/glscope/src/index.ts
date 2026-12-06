@@ -14,6 +14,7 @@ export type {
   GlscopeScale,
   GlscopeTrace,
 } from './glscope.ts';
+export type { GlscopeLimitGroups } from './limits.ts';
 export { DEFAULT_KEYS } from './keys.ts';
 export type { GlscopeAction, GlscopeKeys } from './keys.ts';
 export { darkTheme, lightTheme } from './theme.ts';

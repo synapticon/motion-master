@@ -68,6 +68,7 @@ export const OPTION_SETTERS: { [K in SettableOption]-?: Setter<K> } = {
   autoShrinkDelay: (target, value) => target.setAutoShrinkDelay(value),
   limits: (target, value) => target.setLimits(value),
   showLimits: (target, value) => target.setShowLimits(value),
+  limitGroups: (target, value) => target.setLimitGroups(value),
   limitGrain: (target, value) => target.setLimitGrain(value),
   limitFadeHeight: (target, value) => target.setLimitFadeHeight(value),
   limitFadeAlpha: (target, value) => target.setLimitFadeAlpha(value),

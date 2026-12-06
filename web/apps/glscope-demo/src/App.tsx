@@ -184,12 +184,26 @@ function demoTraces(shape: TraceShape): GlscopeTrace[] {
   });
 }
 
-/** The look of the hover line and its points, in CSS pixels, as the chart options name them. */
+/**
+ * The look of the hover line, its points and its labels, as the chart options name them. Sizes
+ * are in CSS pixels.
+ */
 interface HoverStyle {
   lineWidth: number;
   lineDash: number[];
   pointRadius: number;
+  labels: boolean;
+  labelPadding: number;
+  labelHeight: number;
+  labelGap: number;
+  valueFormat: string;
 }
+
+/** The value formats the demo offers for the hover labels. A page can pass any function. */
+const HOVER_VALUE_FORMATS: Record<string, (value: number) => string> = {
+  '1 decimal': (value) => (Number(value.toFixed(1)) + 0).toLocaleString(),
+  'Full number': (value) => value.toLocaleString(undefined, { maximumFractionDigits: 20 }),
+};
 
 /** One scale as the scale panel holds it: the side, the range as typed, and the axis switch. */
 interface ScaleRow {
@@ -923,6 +937,11 @@ function Chart({
       hoverLineWidth: hoverRef.current.lineWidth,
       hoverLineDash: hoverRef.current.lineDash,
       hoverPointRadius: hoverRef.current.pointRadius,
+      hoverLabels: hoverRef.current.labels,
+      hoverLabelPadding: hoverRef.current.labelPadding,
+      hoverLabelHeight: hoverRef.current.labelHeight,
+      hoverLabelGap: hoverRef.current.labelGap,
+      hoverValueFormat: HOVER_VALUE_FORMATS[hoverRef.current.valueFormat],
       gridToggles: gridTogglesRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
@@ -996,8 +1015,22 @@ export default function App() {
     lineWidth: '1',
     lineDash: '4, 3',
     pointRadius: '3.5',
+    labelPadding: '4',
+    labelHeight: '16',
+    labelGap: '8',
   });
-  const hoverRef = useRef<HoverStyle>({ lineWidth: 1, lineDash: [4, 3], pointRadius: 3.5 });
+  const hoverRef = useRef<HoverStyle>({
+    lineWidth: 1,
+    lineDash: [4, 3],
+    pointRadius: 3.5,
+    labels: true,
+    labelPadding: 4,
+    labelHeight: 16,
+    labelGap: 8,
+    valueFormat: '1 decimal',
+  });
+  const [hoverLabels, setHoverLabels] = useState(true);
+  const [hoverValueFormat, setHoverValueFormat] = useState('1 decimal');
   const [hoverError, setHoverError] = useState<string | null>(null);
   // The generator settings of each quantity and the shared fields, as typed, the quantity the
   // panel edits, and the last good settings, which the live timer reads.
@@ -1187,11 +1220,20 @@ export default function App() {
     scopeRef.current?.setLayout(next);
   }
 
+  /** The set method of the chart for each typed hover size. */
+  const HOVER_SETTERS = {
+    lineWidth: (scope: Glscope, value: number) => scope.setHoverLineWidth(value),
+    pointRadius: (scope: Glscope, value: number) => scope.setHoverPointRadius(value),
+    labelPadding: (scope: Glscope, value: number) => scope.setHoverLabelPadding(value),
+    labelHeight: (scope: Glscope, value: number) => scope.setHoverLabelHeight(value),
+    labelGap: (scope: Glscope, value: number) => scope.setHoverLabelGap(value),
+  };
+
   /**
    * Takes a typed hover field. The chart checks the value; a bad one shows its message and keeps
    * the style the chart has.
    */
-  function changeHover(field: keyof HoverStyle, text: string) {
+  function changeHover(field: keyof typeof hoverTexts, text: string) {
     setHoverTexts({ ...hoverTexts, [field]: text });
     try {
       if (field === 'lineDash') {
@@ -1202,10 +1244,8 @@ export default function App() {
       } else {
         /** The number, or not a number for an empty field. */
         const value = text.trim() === '' ? NaN : Number(text);
-        if (field === 'lineWidth') {
-          scopeRef.current?.setHoverLineWidth(value);
-        } else {
-          scopeRef.current?.setHoverPointRadius(value);
+        if (scopeRef.current !== null) {
+          HOVER_SETTERS[field](scopeRef.current, value);
         }
         hoverRef.current = { ...hoverRef.current, [field]: value };
       }
@@ -1213,6 +1253,18 @@ export default function App() {
     } catch (error) {
       setHoverError((error as Error).message);
     }
+  }
+
+  function switchHoverLabels() {
+    hoverRef.current = { ...hoverRef.current, labels: !hoverLabels };
+    setHoverLabels(!hoverLabels);
+    scopeRef.current?.setHoverLabels(!hoverLabels);
+  }
+
+  function changeHoverValueFormat(name: string) {
+    hoverRef.current = { ...hoverRef.current, valueFormat: name };
+    setHoverValueFormat(name);
+    scopeRef.current?.setHoverValueFormat(HOVER_VALUE_FORMATS[name]);
   }
 
   function changeLaneGap(text: string) {
@@ -1418,6 +1470,39 @@ export default function App() {
             value={hoverTexts.pointRadius}
             onChange={(text) => changeHover('pointRadius', text)}
           />
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input type="checkbox" checked={hoverLabels} onChange={switchHoverLabels} />
+            Hover labels
+          </label>
+          <ValueField
+            label="Label padding (CSS px)"
+            value={hoverTexts.labelPadding}
+            onChange={(text) => changeHover('labelPadding', text)}
+          />
+          <ValueField
+            label="Label height (CSS px)"
+            value={hoverTexts.labelHeight}
+            onChange={(text) => changeHover('labelHeight', text)}
+          />
+          <ValueField
+            label="Label gap (CSS px)"
+            value={hoverTexts.labelGap}
+            onChange={(text) => changeHover('labelGap', text)}
+          />
+          <label className="flex flex-col gap-1 text-xs text-grey-600">
+            Label values
+            <select
+              className={INPUT}
+              value={hoverValueFormat}
+              onChange={(event) => changeHoverValueFormat(event.target.value)}
+            >
+              {Object.keys(HOVER_VALUE_FORMATS).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             y labels
             <select

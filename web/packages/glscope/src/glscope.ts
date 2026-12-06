@@ -1,5 +1,6 @@
 import { mixColor, parseHexColor, toCssColor, type Rgba } from './color.ts';
 import { gridShown } from './grid.ts';
+import { labelSide, spreadLabels } from './labels.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
@@ -83,6 +84,23 @@ export interface GlscopeOptions {
    * called up to once per frame. The chart draws no legend; a page shows the values here.
    */
   onHover?: (hover: GlscopeHover | null) => void;
+  /**
+   * Whether to draw a label beside each hover point, with the label, the value and the unit of
+   * its trace, and a label at the foot of the hover line with x and the row. On when not set.
+   * `setHoverLabels` changes it later.
+   */
+  hoverLabels?: boolean;
+  /** The space left and right of the text of a hover label, in CSS pixels. 4 when not set. */
+  hoverLabelPadding?: number;
+  /** The height of a hover label, in CSS pixels. 16 when not set. */
+  hoverLabelHeight?: number;
+  /** The gap between the hover line and its labels, in CSS pixels. 8 when not set. */
+  hoverLabelGap?: number;
+  /**
+   * Writes the value in a hover label. When not set, the value is rounded to 1 decimal and written
+   * with the separators of the browser's language, such as 1,234.5.
+   */
+  hoverValueFormat?: (value: number) => string;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -290,6 +308,29 @@ const DEFAULT_HOVER_LINE_DASH = [4, 3];
 /** The radius of a hover point when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_POINT_RADIUS = 3.5;
 
+/** The space beside the text of a hover label when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_LABEL_PADDING = 4;
+
+/** The height of a hover label when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_LABEL_HEIGHT = 16;
+
+/** The gap between the hover line and its labels when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_LABEL_GAP = 8;
+
+/**
+ * How far a label must move from its point before a line joins them, in CSS pixels. Below this,
+ * the reader sees which point the label belongs to without the line.
+ */
+const LEADER_THRESHOLD = 2;
+
+/**
+ * Writes a value in a hover label when the page sets no format: rounded to 1 decimal, with the
+ * separators of the browser's language. `+ 0` turns -0 into 0.
+ */
+function defaultHoverValueFormat(value: number): string {
+  return (Number(value.toFixed(1)) + 0).toLocaleString();
+}
+
 /**
  * Checks a size in CSS pixels.
  *
@@ -367,6 +408,20 @@ interface Lane {
   scales: string[];
   /** The indices of its traces in the list of traces. */
   traces: number[];
+}
+
+/** A point where a trace crosses the hover line. */
+interface HoverPoint {
+  /** The lane the point is in. */
+  lane: Lane;
+  /** The trace. */
+  trace: GlscopeTrace;
+  /** The recorded value of the trace at the hovered row. */
+  value: number;
+  /** The y of the point, in device pixels. */
+  y: number;
+  /** The colour of the trace, as CSS. */
+  color: string;
 }
 
 /** A rectangle in device pixels, measured from the top left corner of the canvas. */
@@ -654,6 +709,18 @@ export class Glscope {
   private lastLanes: Lane[] = [];
   /** The visible x of the last draw, or `null` when it showed no x range. */
   private lastView: View | null = null;
+  /** Whether to draw the hover labels. */
+  private hoverLabels: boolean;
+  /** The space beside the text of a hover label, in CSS pixels. */
+  private hoverLabelPadding: number;
+  /** The height of a hover label, in CSS pixels. */
+  private hoverLabelHeight: number;
+  /** The gap between the hover line and its labels, in CSS pixels. */
+  private hoverLabelGap: number;
+  /** Writes the value in a hover label. */
+  private hoverValueFormat: (value: number) => string;
+  /** The x tick step of the last draw. The label at the foot of the hover line writes x with it. */
+  private lastXStep = 1;
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
   private overlayFrame: number | null = null;
 
@@ -790,6 +857,23 @@ export class Glscope {
     );
     this.hoverLineDash = checkDash(options.hoverLineDash ?? DEFAULT_HOVER_LINE_DASH);
     this.onHover = options.onHover;
+    this.hoverLabels = options.hoverLabels ?? true;
+    this.hoverLabelPadding = checkSize(
+      options.hoverLabelPadding ?? DEFAULT_HOVER_LABEL_PADDING,
+      'hover label padding',
+      0,
+    );
+    this.hoverLabelHeight = checkSize(
+      options.hoverLabelHeight ?? DEFAULT_HOVER_LABEL_HEIGHT,
+      'hover label height',
+      1,
+    );
+    this.hoverLabelGap = checkSize(
+      options.hoverLabelGap ?? DEFAULT_HOVER_LABEL_GAP,
+      'hover label gap',
+      0,
+    );
+    this.hoverValueFormat = options.hoverValueFormat ?? defaultHoverValueFormat;
     this.hoverPointRadius = checkSize(
       options.hoverPointRadius ?? DEFAULT_HOVER_POINT_RADIUS,
       'hover point radius',
@@ -1147,6 +1231,9 @@ export class Glscope {
       view === null
         ? null
         : ticks(view.xMin, view.xMax, lanes[0].rect.width / (X_LABEL_ROOM * ratio));
+    if (xTicks !== null) {
+      this.lastXStep = xTicks.step;
+    }
 
     for (const lane of lanes) {
       /** The rectangle of the lane. */
@@ -1686,9 +1773,8 @@ export class Glscope {
       context.stroke();
       context.setLineDash([]);
     }
-    if (this.hoverPointRadius <= 0) {
-      return;
-    }
+    /** Every point on the hover line, for the labels. */
+    const points: HoverPoint[] = [];
     /** The number of data columns, x included. */
     const columns = this.columnCount();
     for (const lane of lanes) {
@@ -1710,12 +1796,113 @@ export class Glscope {
         if (!Number.isFinite(y) || y < rect.top || y > rect.top + rect.height) {
           continue;
         }
-        context.fillStyle = toCssColor(boostColor(this.traceColors[index], this.theme.boost));
-        context.beginPath();
-        context.arc(x, y, this.hoverPointRadius * ratio, 0, 2 * Math.PI);
-        context.fill();
+        /** The colour of the trace, as the GPU draws it. */
+        const color = toCssColor(boostColor(this.traceColors[index], this.theme.boost));
+        points.push({ lane, trace, value, y, color });
+        if (this.hoverPointRadius > 0) {
+          context.fillStyle = color;
+          context.beginPath();
+          context.arc(x, y, this.hoverPointRadius * ratio, 0, 2 * Math.PI);
+          context.fill();
+        }
       }
     }
+    if (this.hoverLabels) {
+      this.drawHoverLabels(x, this.columnStorage(0)[slot], row, points);
+    }
+  }
+
+  /**
+   * Draws a label beside each hover point, and a label at the foot of the hover line with x and
+   * the row. All labels sit on one side of the line. Inside one lane they keep the order of their
+   * points and do not overlap. A label that moved away from its point gets a line to it.
+   *
+   * @param lineX The x of the hover line, in device pixels.
+   * @param x The x of the hovered row.
+   * @param row The hovered row.
+   * @param points The points on the hover line.
+   */
+  private drawHoverLabels(lineX: number, x: number, row: number, points: HoverPoint[]): void {
+    /** The 2D context of the overlay. */
+    const context = this.overlayContext;
+    /** The device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The lanes. */
+    const lanes = this.lastLanes;
+    /** The rectangle of the first lane, whose left edge and width every lane shares. */
+    const first = lanes[0].rect;
+    /** The last lane. */
+    const last = lanes.at(-1)!;
+    /** The space beside the text, in device pixels. */
+    const padding = this.hoverLabelPadding * ratio;
+    /** The height of a label, in device pixels. */
+    const height = this.hoverLabelHeight * ratio;
+    /** The gap between the line and a label, in device pixels. */
+    const gap = this.hoverLabelGap * ratio;
+    context.font = `${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
+    context.textBaseline = 'middle';
+    context.textAlign = 'left';
+    /** The text of each label, in the order of `points`. */
+    const texts = points.map(({ trace, value }) =>
+      `${trace.label} ${this.hoverValueFormat(value)} ${trace.unit ?? ''}`.trim(),
+    );
+    /** The text of the label at the foot of the line. */
+    const footText = `${formatTime(x, this.lastXStep)}  row ${row.toLocaleString()}`;
+    /** The width of a label with its text. */
+    const widthOf = (text: string) => context.measureText(text).width + 2 * padding;
+    /** The width of each label. */
+    const widths = texts.map(widthOf);
+    /** The width of the label at the foot. */
+    const footWidth = widthOf(footText);
+    /** The side of the line every label sits on. */
+    const side = labelSide(lineX, Math.max(footWidth, ...widths), gap, first.left + first.width);
+    /** The left edge of a label of a width. */
+    const leftOf = (width: number) => (side === 'right' ? lineX + gap : lineX - gap - width);
+    /** The new y of each label, in the order of `points`. */
+    const ys = points.map((point) => point.y);
+    for (const lane of lanes) {
+      /** The places in `points` of the points of this lane. */
+      const mine = points.flatMap((point, index) => (point.lane === lane ? [index] : []));
+      // In the last lane the labels stop one label above the label at the foot.
+      /** The bottom of the room for labels. */
+      const bottom = lane.rect.top + lane.rect.height - (lane === last ? height : 0);
+      /** The spread y of the labels of this lane. */
+      const spread = spreadLabels(
+        mine.map((index) => points[index].y),
+        height,
+        lane.rect.top,
+        bottom,
+      );
+      mine.forEach((index, place) => {
+        ys[index] = spread[place];
+      });
+    }
+    /** The width of a leader line, in whole device pixels. */
+    const leaderWidth = Math.max(1, Math.round(ratio));
+    points.forEach((point, index) => {
+      /** The left edge of the label. */
+      const left = leftOf(widths[index]);
+      if (Math.abs(ys[index] - point.y) > LEADER_THRESHOLD * ratio) {
+        context.strokeStyle = point.color;
+        context.lineWidth = leaderWidth;
+        context.beginPath();
+        context.moveTo(lineX, point.y);
+        context.lineTo(side === 'right' ? left : left + widths[index], ys[index]);
+        context.stroke();
+      }
+      context.fillStyle = this.theme.labelBackground;
+      context.fillRect(left, ys[index] - height / 2, widths[index], height);
+      context.fillStyle = point.color;
+      context.fillText(texts[index], left + padding, ys[index]);
+    });
+    /** The middle of the label at the foot, at the bottom of the last lane. */
+    const footY = last.rect.top + last.rect.height - height / 2;
+    /** The left edge of the label at the foot. */
+    const footLeft = leftOf(footWidth);
+    context.fillStyle = this.theme.labelBackground;
+    context.fillRect(footLeft, footY - height / 2, footWidth, height);
+    context.fillStyle = this.theme.axisText;
+    context.fillText(footText, footLeft + padding, footY);
   }
 
   /**
@@ -2030,6 +2217,59 @@ export class Glscope {
    */
   setHoverPointRadius(radius: number): void {
     this.hoverPointRadius = checkSize(radius, 'hover point radius', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Shows or hides the hover labels, and draws the overlay in the next frame.
+   *
+   * @param on Whether to draw them.
+   */
+  setHoverLabels(on: boolean): void {
+    this.hoverLabels = on;
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the space beside the text of a hover label, and draws the overlay in the next frame.
+   *
+   * @param padding The space, in CSS pixels.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setHoverLabelPadding(padding: number): void {
+    this.hoverLabelPadding = checkSize(padding, 'hover label padding', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the height of a hover label, and draws the overlay in the next frame.
+   *
+   * @param height The height, in CSS pixels.
+   * @throws When it is not a finite number of 1 or more. It then stays as it was.
+   */
+  setHoverLabelHeight(height: number): void {
+    this.hoverLabelHeight = checkSize(height, 'hover label height', 1);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the gap between the hover line and its labels, and draws the overlay in the next frame.
+   *
+   * @param gap The gap, in CSS pixels.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setHoverLabelGap(gap: number): void {
+    this.hoverLabelGap = checkSize(gap, 'hover label gap', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes how a hover label writes its value, and draws the overlay in the next frame.
+   *
+   * @param format Writes a value.
+   */
+  setHoverValueFormat(format: (value: number) => string): void {
+    this.hoverValueFormat = format;
     this.requestOverlay();
   }
 

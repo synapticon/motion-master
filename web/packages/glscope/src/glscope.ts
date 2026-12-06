@@ -4,6 +4,7 @@ import { fitRange, visibleMinMax } from './fit.ts';
 import { gridShown } from './grid.ts';
 import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from './keys.ts';
 import { labelSide, spreadLabels } from './labels.ts';
+import { fadeAlphas, placeLimitLabels, type LimitLabel } from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
@@ -185,6 +186,51 @@ export interface GlscopeOptions {
    * set. 0 shrinks at once. `setAutoShrinkDelay` changes it.
    */
   autoShrinkDelay?: number;
+  /** The limits, drawn behind the traces. None when not set. `setLimits` changes them. */
+  limits?: GlscopeLimit[];
+  /** Whether the limits are drawn. They stay set while they are hidden. On when not set. */
+  showLimits?: boolean;
+  /**
+   * How strong the grain in the gradient of a limit is, from 0 to 1. The grain breaks up the bands
+   * that a smooth fade at low alpha shows. 0 turns it off. 0.6 when not set. `setLimitGrain`
+   * changes it.
+   */
+  limitGrain?: number;
+  /**
+   * How far the gradient of a limit reaches outside its line, in CSS pixels. 48 when not set.
+   * `setLimitFadeHeight` changes it.
+   */
+  limitFadeHeight?: number;
+  /**
+   * The strength of the gradient of a limit at its line, from 0 to 1. 0.15 when not set.
+   * `setLimitFadeAlpha` changes it.
+   */
+  limitFadeAlpha?: number;
+}
+
+/**
+ * A value of one scale that the data must not pass, such as a software position limit. The chart
+ * draws a line at the value, a gradient that fades from the line to the outside, and a label at
+ * the right end of the line. A lane draws a limit when it shows the limit's scale, and when it
+ * holds a trace of the limit's group, if the limit has one.
+ */
+export interface GlscopeLimit {
+  /** The name of the scale the value belongs to. */
+  scale: string;
+  /** The value. */
+  value: number;
+  /** Which way is outside: above an upper limit, below a lower one. */
+  side: 'upper' | 'lower';
+  /** The name in the label, before the value. No name when not set. */
+  label?: string;
+  /** The unit in the label, after the value. The unit of the traces on the scale when not set. */
+  unit?: string;
+  /** The group of the traces the limit belongs to. Every lane with the scale when not set. */
+  group?: string;
+  /** The colour, as a hex colour. The `limit` colour of the theme when not set. */
+  color?: string;
+  /** The thickness of the line, in CSS pixels. 2 when not set. */
+  width?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -482,6 +528,36 @@ const AUTO_DIVISIONS = 20;
 /** How long the data must fit a smaller range before an auto scale shrinks, in ms, by default. */
 const DEFAULT_AUTO_SHRINK_DELAY = 1000;
 
+/** The thickness of a limit line that sets none, in CSS pixels. */
+const DEFAULT_LIMIT_WIDTH = 2;
+
+/** The strength of the grain in the gradient of a limit when the page sets none. */
+const DEFAULT_LIMIT_GRAIN = 0.6;
+
+/** How far the gradient of a limit reaches outside its line, in CSS pixels, when the page sets none. */
+const DEFAULT_LIMIT_FADE_HEIGHT = 48;
+
+/** The strength of the gradient of a limit at its line when the page sets none. */
+const DEFAULT_LIMIT_FADE_ALPHA = 0.15;
+
+/** The number of steps of the gradient of a limit. The gradient takes one more colour stop. */
+const LIMIT_FADE_STEPS = 20;
+
+/** The side of the grain tile, in grains. One grain is one CSS pixel. */
+const GRAIN_TILE = 128;
+
+/** The height of a limit label, in CSS pixels: one line of text with a little room. */
+const LIMIT_LABEL_HEIGHT = 13;
+
+/** The gap between a limit line and its label, in CSS pixels. */
+const LIMIT_LABEL_GAP = 2;
+
+/** The gap between two limit labels side by side, in CSS pixels. */
+const LIMIT_LABEL_MARGIN = 12;
+
+/** The gap between the right edge of the plot and a limit label, in CSS pixels. */
+const LIMIT_LABEL_INSET = 4;
+
 /** The reduced points of one trace, kept from the reduction to the draw of the same frame. */
 interface Reduction {
   /** The points, as x, y, x, y, …, relative to the left edge of the view and to `originY`. */
@@ -538,6 +614,86 @@ function checkShare(share: number, name: string): number {
     throw new Error(`glscope needs a ${name} larger than 0 and smaller than 1, not ${share}`);
   }
   return share;
+}
+
+/**
+ * Checks a number from 0 to 1, such as the strength of the grain.
+ *
+ * @param value The number.
+ * @param name What the number is, for the message.
+ * @returns The same number.
+ * @throws When the number is not from 0 to 1.
+ */
+function checkUnit(value: number, name: string): number {
+  if (!(value >= 0 && value <= 1)) {
+    throw new Error(`glscope needs a ${name} from 0 to 1, not ${value}`);
+  }
+  return value;
+}
+
+/** A limit after `checkLimits`, with its colour parsed. */
+interface CheckedLimit extends GlscopeLimit {
+  /** The parsed colour, or `null` for the `limit` colour of the theme. */
+  rgba: Rgba | null;
+}
+
+/**
+ * Checks the limits, so that a bad limit fails when the page sets it, not later in a draw. A limit
+ * whose scale does not exist is not an error: the page may set the scales later, and no lane
+ * draws the limit until then.
+ *
+ * @param limits The limits.
+ * @returns A copy of each limit, so a later change to the page's objects does not reach the chart.
+ * @throws When a value is not finite, a side is not `upper` or `lower`, a colour is not a hex
+ *   colour, or a width is not larger than 0. The message names the limit.
+ */
+function checkLimits(limits: readonly GlscopeLimit[]): CheckedLimit[] {
+  return limits.map((limit, index) => {
+    if (!Number.isFinite(limit.value)) {
+      throw new Error(`glscope limit ${index} needs a finite value, not ${limit.value}`);
+    }
+    if (limit.side !== 'upper' && limit.side !== 'lower') {
+      throw new Error(
+        `glscope limit ${index} needs the side upper or lower, not ${String(limit.side)}`,
+      );
+    }
+    if (limit.width !== undefined && !(limit.width > 0 && Number.isFinite(limit.width))) {
+      throw new Error(`glscope limit ${index} needs a width larger than 0, not ${limit.width}`);
+    }
+    /** The parsed colour, or `null` for the theme's colour. */
+    let rgba: Rgba | null = null;
+    if (limit.color !== undefined) {
+      try {
+        rgba = parseHexColor(limit.color);
+      } catch (error) {
+        throw new Error(`glscope limit ${index}: ${(error as Error).message}`, { cause: error });
+      }
+    }
+    return { ...limit, rgba };
+  });
+}
+
+/**
+ * Makes the grain tile: a canvas whose every pixel holds black with a random alpha. It removes
+ * alpha from a gradient, so it never adds colour.
+ *
+ * @returns The tile.
+ */
+function makeGrainTile(): HTMLCanvasElement {
+  /** The tile. */
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = GRAIN_TILE;
+  /** The 2D context of the tile. */
+  const context = tile.getContext('2d');
+  if (context !== null) {
+    /** The pixels of the tile. */
+    const image = context.createImageData(GRAIN_TILE, GRAIN_TILE);
+    for (let i = 3; i < image.data.length; i += 4) {
+      image.data[i] = Math.random() * 256;
+    }
+    context.putImageData(image, 0, 0);
+  }
+  return tile;
 }
 
 /**
@@ -1123,6 +1279,24 @@ export class Glscope {
   private autoJump = new Set<string>();
   /** The timer that draws again when an auto scale may shrink, or `null` when none waits. */
   private shrinkTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The limits. */
+  private limits: CheckedLimit[];
+  /** Whether the limits are drawn. */
+  private showLimits: boolean;
+  /** The strength of the grain in the gradient of a limit, from 0 to 1. */
+  private limitGrain: number;
+  /** How far the gradient of a limit reaches outside its line, in CSS pixels. */
+  private limitFadeHeight: number;
+  /** The strength of the gradient of a limit at its line. */
+  private limitFadeAlpha: number;
+  /**
+   * The canvas the gradient of one limit is drawn on first, so the grain removes alpha from the
+   * gradient only. On the axes canvas it would also cut holes into the grid behind it. It is
+   * created on the first draw of a limit.
+   */
+  private fadeCanvas: HTMLCanvasElement | null = null;
+  /** The grain, as a pattern of the fade canvas, or `null` before the first draw of a limit. */
+  private grainPattern: CanvasPattern | null = null;
   /**
    * Where the uniform `u_min` lives in the program. A uniform is set through its location. The
    * location is `null` when the linker removed a uniform that the shader does not use.
@@ -1289,6 +1463,18 @@ export class Glscope {
     this.onGridChange = options.onGridChange;
     this.onScaleRange = options.onScaleRange;
     this.onScaleAuto = options.onScaleAuto;
+    this.limits = checkLimits(options.limits ?? []);
+    this.showLimits = options.showLimits ?? true;
+    this.limitGrain = checkUnit(options.limitGrain ?? DEFAULT_LIMIT_GRAIN, 'limit grain');
+    this.limitFadeHeight = checkSize(
+      options.limitFadeHeight ?? DEFAULT_LIMIT_FADE_HEIGHT,
+      'limit fade height',
+      0,
+    );
+    this.limitFadeAlpha = checkUnit(
+      options.limitFadeAlpha ?? DEFAULT_LIMIT_FADE_ALPHA,
+      'limit fade alpha',
+    );
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -1524,9 +1710,16 @@ export class Glscope {
    * @param name The name of the scale.
    */
   private unitOf(name: string): string {
-    if (!this.axisUnits) {
-      return '';
-    }
+    return this.axisUnits ? this.scaleUnit(name) : '';
+  }
+
+  /**
+   * The unit of the traces on a scale, whether the axis shows it or not.
+   *
+   * @param name The name of the scale.
+   * @returns The unit, or '' when the traces have no unit or different units.
+   */
+  private scaleUnit(name: string): string {
     /** The units of the traces on the scale, each once. */
     const units = new Set(
       this.traces
@@ -1634,6 +1827,170 @@ export class Glscope {
   }
 
   /**
+   * Draws the limits of one lane on the axes canvas, behind the traces, so a trace that crosses a
+   * limit stays visible. Each limit gets a line at its value, a gradient that fades from the line
+   * to the outside, and a label. The labels come after every line and gradient, so no gradient
+   * covers a label. Nothing reaches outside the plot of the lane.
+   *
+   * @param lane The lane.
+   */
+  private drawLimits(lane: Lane): void {
+    if (!this.showLimits || this.limits.length === 0) {
+      return;
+    }
+    /** The 2D context of the axes canvas. */
+    const context = this.axesContext;
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The rectangle of the lane. */
+    const rect = lane.rect;
+    /** The groups of the traces in the lane. */
+    const groups = new Set(lane.traces.map((index) => this.traces[index].group));
+    /** The limits the lane draws, each with its text, its colour and its label to place. */
+    const drawn: { text: string; color: Rgba; label: LimitLabel }[] = [];
+    context.save();
+    context.beginPath();
+    context.rect(rect.left, rect.top, rect.width, rect.height);
+    context.clip();
+    context.font = `${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
+    for (const limit of this.limits) {
+      /** The scale of the limit, or `undefined` when there is no such scale. */
+      const scale = this.scales.get(limit.scale);
+      if (
+        scale === undefined ||
+        !lane.scales.includes(limit.scale) ||
+        (limit.group !== undefined && !groups.has(limit.group))
+      ) {
+        continue;
+      }
+      /** The y of the middle of the line, on a whole pixel. */
+      const y = Math.round(yToPixel(limit.value, scale.range, rect));
+      if (!Number.isFinite(y) || y < rect.top || y > rect.top + rect.height) {
+        continue;
+      }
+      /** The colour of the limit. */
+      const color = limit.rgba ?? parseHexColor(this.theme.limit);
+      /** The thickness of the line in whole device pixels, so the line is sharp. */
+      const thick = Math.max(1, Math.round((limit.width ?? DEFAULT_LIMIT_WIDTH) * ratio));
+      /** The direction of the outside, in pixels. */
+      const out = limit.side === 'upper' ? -1 : 1;
+      this.drawLimitFade(color, rect, y + (out * thick) / 2, out);
+      context.fillStyle = toCssColor(color);
+      context.fillRect(rect.left, Math.round(y - thick / 2), rect.width, thick);
+      /** The unit in the label. */
+      const unit = limit.unit ?? this.scaleUnit(limit.scale);
+      /** The text of the label. */
+      const text = [limit.label ?? '', this.hoverValueFormat(limit.value), unit]
+        .filter((part) => part !== '')
+        .join(' ');
+      drawn.push({
+        text,
+        color,
+        label: { y, out, thick, width: context.measureText(text).width },
+      });
+    }
+    /** The place of each label. */
+    const places = placeLimitLabels(
+      drawn.map((entry) => entry.label),
+      {
+        top: rect.top,
+        bottom: rect.top + rect.height,
+        right: rect.left + rect.width - LIMIT_LABEL_INSET * ratio,
+      },
+      {
+        height: LIMIT_LABEL_HEIGHT * ratio,
+        gap: LIMIT_LABEL_GAP * ratio,
+        margin: LIMIT_LABEL_MARGIN * ratio,
+      },
+    );
+    context.textAlign = 'right';
+    context.textBaseline = 'middle';
+    drawn.forEach((entry, index) => {
+      context.fillStyle = toCssColor(entry.color);
+      context.fillText(
+        entry.text,
+        places[index].right,
+        places[index].top + (LIMIT_LABEL_HEIGHT * ratio) / 2,
+      );
+    });
+    context.restore();
+  }
+
+  /**
+   * Draws the gradient of one limit: it fades from the edge of the line to the outside, along the
+   * curve of `fadeAlphas`, with the grain taken out of it. The gradient is drawn on the fade canvas
+   * first, with the edge of the line at its top for a lower limit and at its bottom for an upper
+   * one. The grain is fixed to that canvas, so it moves with the line on a zoom or a pan and does
+   * not slide under it.
+   *
+   * @param color The colour of the limit.
+   * @param rect The rectangle of the lane.
+   * @param edge The y of the outer edge of the line.
+   * @param out The direction of the outside: -1 up, 1 down.
+   */
+  private drawLimitFade(color: Rgba, rect: PixelRect, edge: number, out: -1 | 1): void {
+    /** The number of device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The width of the gradient, in whole device pixels. */
+    const width = Math.ceil(rect.width);
+    /** The height of the gradient, in whole device pixels. */
+    const height = Math.ceil(this.limitFadeHeight * ratio);
+    if (width === 0 || height === 0) {
+      return;
+    }
+    if (this.fadeCanvas === null) {
+      this.fadeCanvas = document.createElement('canvas');
+    }
+    /** The fade canvas. */
+    const canvas = this.fadeCanvas;
+    if (canvas.width < width || canvas.height < height) {
+      canvas.width = Math.max(canvas.width, width);
+      canvas.height = Math.max(canvas.height, height);
+    }
+    /** The 2D context of the fade canvas. */
+    const fade = canvas.getContext('2d');
+    if (fade === null) {
+      return;
+    }
+    this.grainPattern ??= fade.createPattern(makeGrainTile(), 'repeat');
+    fade.globalCompositeOperation = 'source-over';
+    fade.clearRect(0, 0, width, height);
+    /** The y on the fade canvas where the gradient starts, at the line. */
+    const start = out > 0 ? 0 : height;
+    /** The gradient. */
+    const gradient = fade.createLinearGradient(0, start, 0, start + out * height);
+    fadeAlphas(this.limitFadeAlpha * color[3], LIMIT_FADE_STEPS).forEach((alpha, index) => {
+      gradient.addColorStop(
+        index / LIMIT_FADE_STEPS,
+        toCssColor([color[0], color[1], color[2], alpha]),
+      );
+    });
+    fade.fillStyle = gradient;
+    fade.fillRect(0, 0, width, height);
+    if (this.limitGrain > 0 && this.grainPattern !== null) {
+      fade.globalCompositeOperation = 'destination-out';
+      fade.globalAlpha = this.limitGrain;
+      fade.imageSmoothingEnabled = false;
+      // One grain is one CSS pixel, so the grain looks the same on every screen.
+      this.grainPattern.setTransform(new DOMMatrix().scale(ratio));
+      fade.fillStyle = this.grainPattern;
+      fade.fillRect(0, 0, width, height);
+      fade.globalAlpha = 1;
+    }
+    this.axesContext.drawImage(
+      canvas,
+      0,
+      0,
+      width,
+      height,
+      rect.left,
+      out > 0 ? edge : edge - height,
+      width,
+      height,
+    );
+  }
+
+  /**
    * Draws the axes canvas, behind the traces: per lane its background, grid, border and y axes,
    * and the x axis once under the last lane. Outside the lanes the canvas stays transparent, so
    * the page shows through.
@@ -1708,6 +2065,7 @@ export class Glscope {
           context.stroke();
         }
 
+        this.drawLimits(lane);
         context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
         for (const side of ['left', 'right'] as const) {
           this.axesOn(lane.scales, side).forEach((name, place) =>
@@ -4026,6 +4384,60 @@ export class Glscope {
    */
   setAxisUnits(on: boolean): void {
     this.axisUnits = on;
+    this.requestDraw();
+  }
+
+  /**
+   * Replaces the limits, and draws in the next frame.
+   *
+   * @param limits The limits. The chart keeps a copy.
+   * @throws When a limit is not valid, as `GlscopeLimit` says. The limits then stay as they were.
+   */
+  setLimits(limits: GlscopeLimit[]): void {
+    this.limits = checkLimits(limits);
+    this.requestDraw();
+  }
+
+  /**
+   * Shows or hides the limits, and draws in the next frame. They stay set while they are hidden.
+   *
+   * @param on Whether to show them.
+   */
+  setShowLimits(on: boolean): void {
+    this.showLimits = on;
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the strength of the grain in the gradient of a limit, and draws in the next frame.
+   *
+   * @param grain The strength, from 0 to 1. 0 turns the grain off.
+   * @throws When it is not from 0 to 1. It then stays as it was.
+   */
+  setLimitGrain(grain: number): void {
+    this.limitGrain = checkUnit(grain, 'limit grain');
+    this.requestDraw();
+  }
+
+  /**
+   * Changes how far the gradient of a limit reaches outside its line, and draws in the next frame.
+   *
+   * @param height The height, in CSS pixels. 0 draws no gradient.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setLimitFadeHeight(height: number): void {
+    this.limitFadeHeight = checkSize(height, 'limit fade height', 0);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the strength of the gradient of a limit at its line, and draws in the next frame.
+   *
+   * @param alpha The strength, from 0 to 1.
+   * @throws When it is not from 0 to 1. It then stays as it was.
+   */
+  setLimitFadeAlpha(alpha: number): void {
+    this.limitFadeAlpha = checkUnit(alpha, 'limit fade alpha');
     this.requestDraw();
   }
 

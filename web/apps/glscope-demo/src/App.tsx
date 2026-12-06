@@ -698,6 +698,136 @@ function GeneratorPanel({
   );
 }
 
+/** A text input inside a table cell, with no label. */
+const CELL_INPUT = 'h-[38px] w-full border border-grey-700 bg-transparent px-2 text-sm';
+
+/**
+ * The trace list: one row per trace, to change its label, colour, unit, scale, group and lane, or
+ * to remove it, and a row to add a trace for any data column. Folded at start, because 64 rows are
+ * long.
+ */
+function TraceList({
+  traces,
+  shape,
+  error,
+  onChange,
+}: {
+  traces: GlscopeTrace[];
+  /** The drives and quantities, which give the data columns and the scales in use. */
+  shape: TraceShape;
+  error: string | null;
+  onChange: (traces: GlscopeTrace[]) => void;
+}) {
+  // The data column the add button adds a trace for.
+  const [addColumn, setAddColumn] = useState(1);
+  /** The trace each data column has at start, from column 1. */
+  const defaults = demoTraces(shape);
+  /** The names of the scales in use. */
+  const scales = QUANTITIES.slice(0, shape.quantities).map((quantity) => quantity.name);
+
+  /** Changes one field of the trace in row `row`. */
+  function edit(row: number, change: Partial<GlscopeTrace>) {
+    onChange(traces.map((trace, index) => (index === row ? { ...trace, ...change } : trace)));
+  }
+
+  /** A text cell for one field of a trace. */
+  function textCell(row: number, field: 'label' | 'unit' | 'group' | 'lane') {
+    return (
+      <td className="p-1">
+        <input
+          type="text"
+          className={CELL_INPUT}
+          value={traces[row][field] ?? ''}
+          onChange={(event) => edit(row, { [field]: event.target.value })}
+        />
+      </td>
+    );
+  }
+
+  return (
+    <details className="flex flex-col gap-3">
+      <summary className="cursor-pointer font-display text-sm uppercase">
+        Traces ({traces.length})
+      </summary>
+      <table className="mt-3 text-sm">
+        <thead>
+          <tr className="text-left text-xs text-grey-600">
+            <th className="p-1 font-normal">Column</th>
+            <th className="p-1 font-normal">Label</th>
+            <th className="p-1 font-normal">Colour</th>
+            <th className="p-1 font-normal">Unit</th>
+            <th className="p-1 font-normal">Scale</th>
+            <th className="p-1 font-normal">Group</th>
+            <th className="p-1 font-normal">Lane</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {traces.map((trace, row) => (
+            <tr key={row}>
+              <td className="p-1">{trace.column}</td>
+              {textCell(row, 'label')}
+              <td className="p-1">
+                <ColorField
+                  label=""
+                  value={trace.color}
+                  onChange={(color) => edit(row, { color })}
+                />
+              </td>
+              {textCell(row, 'unit')}
+              <td className="p-1">
+                <select
+                  className={`${CELL_INPUT} min-w-[168px]`}
+                  value={trace.scale}
+                  onChange={(event) => edit(row, { scale: event.target.value })}
+                >
+                  {scales.map((scale) => (
+                    <option key={scale}>{scale}</option>
+                  ))}
+                </select>
+              </td>
+              {textCell(row, 'group')}
+              {textCell(row, 'lane')}
+              <td className="p-1">
+                <Button
+                  className={CONTROL}
+                  onClick={() => onChange(traces.filter((_, index) => index !== row))}
+                >
+                  Remove
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-3 flex items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Data column
+          <select
+            className={`${INPUT} w-[240px]`}
+            value={addColumn}
+            onChange={(event) => setAddColumn(Number(event.target.value))}
+          >
+            {defaults.map((trace) => (
+              <option key={trace.column} value={trace.column}>
+                {trace.column}: {trace.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          className={CONTROL}
+          onClick={() => onChange([...traces, defaults[Math.min(addColumn, defaults.length) - 1]])}
+        >
+          Add trace
+        </Button>
+      </div>
+      {/* The chart refuses a bad value and keeps its traces. The message says why. */}
+      {error !== null && <p className="mt-3 text-sm text-status-bad">{error}</p>}
+    </details>
+  );
+}
+
 /** Returns the text as a finite number of 0 or more, or `undefined` when it is not one. */
 function nonNegativeNumber(text: string): number | undefined {
   const value = Number(text);
@@ -809,7 +939,11 @@ export default function App() {
   const [driveCountText, setDriveCountText] = useState('1');
   const [quantityCountText, setQuantityCountText] = useState('1');
   const shapeRef = useRef<TraceShape>({ drives: 1, quantities: 1 });
+  // The traces of the chart, and the traces of the list as typed. A bad value in the list keeps
+  // the chart's traces.
   const tracesRef = useRef<GlscopeTrace[]>(demoTraces(shapeRef.current));
+  const [listTraces, setListTraces] = useState(tracesRef.current);
+  const [traceError, setTraceError] = useState<string | null>(null);
   const [layout, setLayout] = useState<GlscopeLayout>('one');
   const layoutRef = useRef<GlscopeLayout>('one');
   // The lane gap as typed, and the last valid gap.
@@ -949,7 +1083,7 @@ export default function App() {
 
   /** Starts live data again from time 0, for a chart that starts empty. */
   function restartLive() {
-    generatorsRef.current = newGenerators(tracesRef.current.length);
+    generatorsRef.current = newGenerators(traceCount(shapeRef.current));
     startRef.current = performance.now();
     sentRef.current = 0;
   }
@@ -977,9 +1111,20 @@ export default function App() {
     if (field === 'quantities') {
       applyScales(scaleRows);
     }
-    tracesRef.current = demoTraces(shapeRef.current);
-    scopeRef.current?.setTraces(tracesRef.current);
+    applyTraces(demoTraces(shapeRef.current));
     clearData();
+  }
+
+  /** Gives traces to the list and to the chart. A bad value shows its message. */
+  function applyTraces(traces: GlscopeTrace[]) {
+    setListTraces(traces);
+    try {
+      scopeRef.current?.setTraces(traces);
+      tracesRef.current = traces;
+      setTraceError(null);
+    } catch (error) {
+      setTraceError((error as Error).message);
+    }
   }
 
   function changeLayout(next: GlscopeLayout) {
@@ -1103,7 +1248,7 @@ export default function App() {
     const data = dataRef.current;
     scopeRef.current?.setData(
       generateColumns(
-        newGenerators(tracesRef.current.length),
+        newGenerators(traceCount(shapeRef.current)),
         shapeRef.current,
         data,
         data.timing.fixedSeconds * 1000,
@@ -1258,6 +1403,12 @@ export default function App() {
           gridChangeRef={gridChangeRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
+        />
+        <TraceList
+          traces={listTraces}
+          shape={shapeRef.current}
+          error={traceError}
+          onChange={applyTraces}
         />
         <GeneratorPanel
           shared={sharedTexts}

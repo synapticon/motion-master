@@ -663,6 +663,19 @@ interface ViewDrag {
   scales: Map<string, [number, number]>;
 }
 
+/**
+ * A drag of the main button in the plot that selects a range to zoom to. A band selects x across
+ * the whole lane. A box, with Shift held, selects x and the range of every scale of the lane.
+ */
+interface Selection {
+  /** Where the drag began, in device pixels. */
+  from: { x: number; y: number };
+  /** The lane the drag began in. The selection stays inside its plot area. */
+  lane: Lane;
+  /** Whether the selection is a box, because Shift is held. */
+  box: boolean;
+}
+
 /** The visible range of the data, in data units, at full precision. */
 interface View {
   /** The x at the left edge of the plot area. */
@@ -948,6 +961,8 @@ export class Glscope {
   private wheelZoomFactor: number;
   /** The drag that moves the visible ranges, or `null` while there is none. */
   private viewDrag: ViewDrag | null = null;
+  /** The drag that selects a range to zoom to, or `null` while there is none. */
+  private selection: Selection | null = null;
   /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
@@ -1232,6 +1247,7 @@ export class Glscope {
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
     this.root.addEventListener('keydown', (event) => this.keyDown(event));
+    this.root.addEventListener('keyup', (event) => this.shiftChange(event));
     // Not passive, so that a wheel the chart takes does not also scroll the page.
     this.root.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
     // A mouse event's `detail` counts the clicks of a series: 1 for a first click, 2 for the second
@@ -1873,6 +1889,11 @@ export class Glscope {
     if (this.viewDrag !== null) {
       this.moveViewDrag();
     }
+    if (this.selection !== null) {
+      this.selection.box = event.shiftKey;
+    } else if (this.press !== null && (event.buttons & 1) !== 0) {
+      this.startSelection(event);
+    }
     this.root.style.cursor = this.pointerShape(this.mouse);
     // Only the overlay changes, so the traces are not drawn again.
     this.requestOverlay();
@@ -1889,6 +1910,9 @@ export class Glscope {
   private pointerShape(point: { x: number; y: number }): string {
     if (this.viewDrag !== null) {
       return 'grabbing';
+    }
+    if (this.selection !== null) {
+      return 'crosshair';
     }
     if (this.hoveredToggle !== null) {
       return 'pointer';
@@ -1983,6 +2007,139 @@ export class Glscope {
     };
     this.root.setPointerCapture(event.pointerId);
     this.root.style.cursor = 'grabbing';
+  }
+
+  /**
+   * Starts a selection when the main button, pressed in a plot area, has moved further than the
+   * click distance. A shorter move is still a click, which places a cursor.
+   *
+   * @param event The mouse event of the move.
+   */
+  private startSelection(event: PointerEvent): void {
+    /** Where the button went down. */
+    const press = this.press!;
+    /** The mouse now. */
+    const point = this.pointOf(event);
+    if (Math.hypot(point.x - press.x, point.y - press.y) <= this.clickDistance * this.pixelRatio) {
+      return;
+    }
+    /** The part of the chart where the button went down. */
+    const region = this.regionAt(press);
+    if (region?.kind !== 'plot') {
+      return;
+    }
+    this.press = null;
+    this.selection = { from: press, lane: region.lane, box: event.shiftKey };
+    // The chart keeps receiving the moves while the button is held, also outside it.
+    this.root.setPointerCapture(event.pointerId);
+  }
+
+  /**
+   * The rectangle of the selection, inside the plot area of its lane. A band covers the full
+   * height of the lane.
+   *
+   * @returns The rectangle in device pixels, or `null` when there is no selection or no mouse.
+   */
+  private selectionRect(): PixelRect | null {
+    /** The selection and the mouse. */
+    const [selection, mouse] = [this.selection, this.mouse];
+    if (selection === null || mouse === null) {
+      return null;
+    }
+    /** The plot area of the lane. */
+    const plot = selection.lane.rect;
+    /** Holds a value between two bounds. */
+    const clamp = (value: number, low: number, high: number) =>
+      Math.min(high, Math.max(low, value));
+    /** The two x ends, inside the plot. */
+    const [x0, x1] = [selection.from.x, mouse.x].map((x) =>
+      clamp(x, plot.left, plot.left + plot.width),
+    );
+    /** The two y ends: the mouse inside the plot for a box, the plot edges for a band. */
+    const [y0, y1] = selection.box
+      ? [selection.from.y, mouse.y].map((y) => clamp(y, plot.top, plot.top + plot.height))
+      : [plot.top, plot.top + plot.height];
+    return {
+      left: Math.min(x0, x1),
+      top: Math.min(y0, y1),
+      width: Math.abs(x1 - x0),
+      height: Math.abs(y1 - y0),
+    };
+  }
+
+  /**
+   * Ends the selection and zooms to it: x to its width, which stops following the data, and for
+   * a box every scale of the lane to its height. A selection less than one device pixel wide, or
+   * for a box less than one high, zooms nothing.
+   */
+  private finishSelection(): void {
+    /** The rectangle of the selection. */
+    const rect = this.selectionRect();
+    /** The lane of the selection. */
+    const lane = this.selection!.lane;
+    /** Whether the selection is a box. */
+    const box = this.selection!.box;
+    this.selection = null;
+    this.requestOverlay();
+    /** The visible x now. */
+    const view = this.view();
+    if (rect === null || view === null || rect.width < 1 || (box && rect.height < 1)) {
+      return;
+    }
+    /** The x at the two ends of the selection. */
+    const [xMin, xMax] = [rect.left, rect.left + rect.width].map((x) =>
+      pixelToX(x, view, lane.rect),
+    );
+    this.xRange = zoomRange([xMin, xMax], 1, (xMin + xMax) / 2, this.minXSpan);
+    if (box) {
+      for (const name of lane.scales) {
+        /** The range of the scale. */
+        const range = this.scales.get(name)!.range;
+        this.changeScaleRange(name, [
+          pixelToY(rect.top + rect.height, range, lane.rect),
+          pixelToY(rect.top, range, lane.rect),
+        ]);
+      }
+    }
+    this.requestDraw();
+  }
+
+  /**
+   * Draws the selection on the overlay: a fill in the selection colour, with an outline in the
+   * colour of the hover line so that a light fill still shows its edges.
+   */
+  private drawSelection(): void {
+    /** The rectangle of the selection. */
+    const rect = this.selectionRect();
+    if (rect === null) {
+      return;
+    }
+    /** The 2D context of the overlay. */
+    const context = this.overlayContext;
+    context.fillStyle = this.theme.selection;
+    context.fillRect(rect.left, rect.top, rect.width, rect.height);
+    context.strokeStyle = this.theme.hoverLine;
+    context.lineWidth = 1;
+    context.strokeRect(
+      crisp(rect.left),
+      crisp(rect.top),
+      Math.round(rect.width),
+      Math.round(rect.height),
+    );
+  }
+
+  /**
+   * Switches the selection between a band and a box when Shift goes down or up, with no move of
+   * the mouse.
+   *
+   * @param event The keyboard event.
+   */
+  private shiftChange(event: KeyboardEvent): void {
+    if (event.key !== 'Shift' || this.selection === null) {
+      return;
+    }
+    this.selection.box = event.type === 'keydown';
+    this.requestOverlay();
   }
 
   /**
@@ -2152,12 +2309,26 @@ export class Glscope {
   }
 
   /**
-   * Takes the release of a mouse button. A press and release of the main button that moved less
-   * than the click distance is a click, and a click in the plot places a cursor.
+   * Takes the release of a mouse button. It ends a selection, which zooms to it, or a drag. A press
+   * and release of the main button that moved less than the click distance is a click, and a
+   * click in the plot places a cursor.
    *
    * @param event The mouse event.
    */
   private pointerUp(event: PointerEvent): void {
+    if (this.selection !== null) {
+      if (event.button !== 0) {
+        return;
+      }
+      this.mouse = this.pointOf(event);
+      this.selection.box = event.shiftKey;
+      this.finishSelection();
+      if (this.root.hasPointerCapture(event.pointerId)) {
+        this.root.releasePointerCapture(event.pointerId);
+      }
+      this.root.style.cursor = this.pointerShape(this.mouse);
+      return;
+    }
     if (this.viewDrag !== null) {
       this.viewDrag = null;
       if (this.root.hasPointerCapture(event.pointerId)) {
@@ -2260,9 +2431,10 @@ export class Glscope {
   }
 
   /**
-   * Takes a key while the chart has the focus. Escape cancels the action in progress: a cursor
-   * being moved goes back to where the drag began, and a cursor A that waits for B is removed. C
-   * removes both cursors.
+   * Takes a key while the chart has the focus. Escape cancels the action in progress: a selection
+   * is dropped, a drag of the ranges puts them back, a cursor being moved goes back to where the
+   * drag began, and a cursor A that waits for B is removed. C removes both cursors. Shift turns a
+   * selection into a box.
    *
    * @param event The keyboard event.
    */
@@ -2270,7 +2442,17 @@ export class Glscope {
     if (event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
+    if (event.key === 'Shift') {
+      this.shiftChange(event);
+      return;
+    }
     if (event.key === 'Escape') {
+      if (this.selection !== null) {
+        this.selection = null;
+        event.preventDefault();
+        this.requestOverlay();
+        return;
+      }
       if (this.viewDrag !== null) {
         /** The drag, which ends here. */
         const drag = this.viewDrag;
@@ -2601,6 +2783,12 @@ export class Glscope {
     const context = this.overlayContext;
     context.clearRect(0, 0, this.overlay.width, this.overlay.height);
     this.drawCursors();
+    if (this.selection !== null) {
+      // The hover line and its labels would hide the edges of the selection.
+      this.drawSelection();
+      this.reportHover(undefined, 0);
+      return;
+    }
     /** The row under the mouse. */
     const row = this.visibleRowUnderMouse();
     /** The lanes and the visible x. */

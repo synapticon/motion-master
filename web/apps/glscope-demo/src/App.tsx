@@ -6,6 +6,7 @@ import {
   lightTheme,
   siTickFormat,
   type GlscopeDataInfo,
+  type GlscopeHover,
   type GlscopeLayout,
   type GlscopeScale,
   type GlscopeTheme,
@@ -393,6 +394,27 @@ function InfoLine({ info }: { info: Info | null }) {
       </p>
       <p>{drawn}</p>
     </div>
+  );
+}
+
+/** Writes a value of the hover report, with at most 3 decimals. */
+function hoverValue(value: number): string {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 3 });
+}
+
+/** The values of the row under the mouse, from the hover event of the chart. */
+function HoverLine({ hover }: { hover: GlscopeHover | null }) {
+  if (hover === null) {
+    return <p className="text-sm text-grey-600">Hover: no row under the mouse</p>;
+  }
+  /** Each trace as "label value unit", or "label –" without a value. */
+  const traces = hover.traces.map(({ label, unit, value }) =>
+    value === null ? `${label} –` : `${label} ${hoverValue(value)} ${unit ?? ''}`.trim(),
+  );
+  return (
+    <p className="text-sm text-grey-600">
+      Hover: x {hoverValue(hover.x)} ms · row {count(hover.row)} · {traces.join(' · ')}
+    </p>
   );
 }
 
@@ -861,6 +883,7 @@ function Chart({
   hoverRef,
   gridTogglesRef,
   gridChangeRef,
+  hoverReportRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -875,6 +898,7 @@ function Chart({
   hoverRef: RefObject<HoverStyle>;
   gridTogglesRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
+  hoverReportRef: RefObject<GlscopeHover | null>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -902,6 +926,10 @@ function Chart({
       gridToggles: gridTogglesRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
+      // The demo keeps the newest report, and the info timer shows it.
+      onHover: (hover) => {
+        hoverReportRef.current = hover;
+      },
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -917,6 +945,7 @@ function Chart({
     gridChangeRef,
     gridTogglesRef,
     hoverRef,
+    hoverReportRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -985,6 +1014,9 @@ export default function App() {
   const [generatorError, setGeneratorError] = useState<string | null>(null);
   const [sharedError, setSharedError] = useState<string | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
+  // The newest hover report of the chart, and the copy the page shows.
+  const hoverReportRef = useRef<GlscopeHover | null>(null);
+  const [hoverReport, setHoverReport] = useState<GlscopeHover | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
   const themeName = dark ? 'dark' : 'light';
@@ -1019,6 +1051,7 @@ export default function App() {
     const timer = setInterval(() => {
       const scope = scopeRef.current;
       setInfo(scope === null ? null : { ...scope.dataInfo, sent: sentRef.current });
+      setHoverReport(hoverReportRef.current);
     }, INFO_MS);
     return () => clearInterval(timer);
   }, []);
@@ -1467,9 +1500,11 @@ export default function App() {
           hoverRef={hoverRef}
           gridTogglesRef={gridTogglesRef}
           gridChangeRef={gridChangeRef}
+          hoverReportRef={hoverReportRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />
+        <HoverLine hover={hoverReport} />
         <TraceList
           traces={listTraces}
           shape={shapeRef.current}

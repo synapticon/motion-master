@@ -4,6 +4,7 @@
 export { Glscope } from './glscope.ts';
 export type {
   GlscopeDataInfo,
+  GlscopeHover,
   GlscopeLayout,
   GlscopeOptions,
   GlscopeScale,

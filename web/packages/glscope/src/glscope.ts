@@ -77,6 +77,12 @@ export interface GlscopeOptions {
    * 0 draws no points. `setHoverPointRadius` changes it later.
    */
   hoverPointRadius?: number;
+  /**
+   * Called when the row under the mouse changes, or its values: with the row, or with `null` when
+   * no row is under the mouse. In live mode the data moves under a mouse that does not, so it is
+   * called up to once per frame. The chart draws no legend; a page shows the values here.
+   */
+  onHover?: (hover: GlscopeHover | null) => void;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -216,6 +222,27 @@ function checkTraces(traces: readonly GlscopeTrace[]): {
     }
   });
   return { traces: traces.map((trace) => ({ ...trace })), colors };
+}
+
+/** The row under the mouse, as `onHover` reports it. */
+export interface GlscopeHover {
+  /** The x of the row. */
+  x: number;
+  /**
+   * The index of the row, where 0 is the oldest row the chart holds. In live mode the same row
+   * gets a lower index as new rows arrive and old rows leave.
+   */
+  row: number;
+  /** One entry per trace, in the order of the traces. */
+  traces: {
+    label: string;
+    unit: string | undefined;
+    /**
+     * The recorded value of the trace at the row, or `null` when the row has no value or the data
+     * has no column for the trace.
+     */
+    value: number | null;
+  }[];
 }
 
 /** What the chart holds, as `Glscope.dataInfo` reports it. */
@@ -616,8 +643,13 @@ export class Glscope {
    * data moves under a mouse that does not.
    */
   private mouse: { x: number; y: number } | null = null;
-  /** The row under the mouse, where 0 is the oldest row, or `undefined` for none. */
-  private hoverRow: number | undefined = undefined;
+  /** Called when the row under the mouse changes, or `undefined` when the page passed nothing. */
+  private readonly onHover: ((hover: GlscopeHover | null) => void) | undefined;
+  /**
+   * What `onHover` last reported, as the row's index and x, or `null` for no row. The chart
+   * reports again only when this changes, or when the traces change.
+   */
+  private reportedHover: { row: number; x: number } | null = null;
   /** The lanes of the last draw, which the overlay draws on. */
   private lastLanes: Lane[] = [];
   /** The visible x of the last draw, or `null` when it showed no x range. */
@@ -757,6 +789,7 @@ export class Glscope {
       0,
     );
     this.hoverLineDash = checkDash(options.hoverLineDash ?? DEFAULT_HOVER_LINE_DASH);
+    this.onHover = options.onHover;
     this.hoverPointRadius = checkSize(
       options.hoverPointRadius ?? DEFAULT_HOVER_POINT_RADIUS,
       'hover point radius',
@@ -1562,6 +1595,46 @@ export class Glscope {
   }
 
   /**
+   * Calls `onHover` when the row under the mouse changed since the last call, or its x.
+   *
+   * @param row The row under the mouse, or `undefined` for none.
+   * @param slot The slot of the row in the storage of every column.
+   */
+  private reportHover(row: number | undefined, slot: number): void {
+    if (this.onHover === undefined) {
+      return;
+    }
+    if (row === undefined) {
+      if (this.reportedHover !== null) {
+        this.reportedHover = null;
+        this.onHover(null);
+      }
+      return;
+    }
+    /** The x of the row. */
+    const x = this.columnStorage(0)[slot];
+    if (this.reportedHover?.row === row && this.reportedHover.x === x) {
+      return;
+    }
+    this.reportedHover = { row, x };
+    /** The number of data columns, x included. */
+    const columns = this.columnCount();
+    this.onHover({
+      x,
+      row,
+      traces: this.traces.map((trace) => {
+        /** The recorded value, when the data has the trace's column. */
+        const value = trace.column < columns ? this.columnStorage(trace.column)[slot] : NaN;
+        return {
+          label: trace.label,
+          unit: trace.unit,
+          value: Number.isFinite(value) ? value : null,
+        };
+      }),
+    });
+  }
+
+  /**
    * Draws the overlay, in front of the traces: the hover line at the row under the mouse, and a
    * point where each trace crosses it. The point shows the recorded value of the row, also where
    * the trace is drawn as the min and max of each pixel column, so it can sit inside the band.
@@ -1570,24 +1643,28 @@ export class Glscope {
     /** The 2D context of the overlay. */
     const context = this.overlayContext;
     context.clearRect(0, 0, this.overlay.width, this.overlay.height);
-    this.hoverRow = this.rowUnderMouse();
+    /** The row under the mouse. */
+    let row = this.rowUnderMouse();
     /** The lanes and the visible x. */
     const [lanes, view] = [this.lastLanes, this.lastView];
-    if (this.hoverRow === undefined || view === null) {
-      return;
-    }
     /** Where the rows lie in the storage of every column. */
     const span = this.rowSpan();
     /** The slot of the hovered row. */
-    const slot = (span.start + this.hoverRow) % span.capacity;
+    const slot = row === undefined ? 0 : (span.start + row) % span.capacity;
     /** The rectangle of the first lane. */
-    const first = lanes[0].rect;
+    const first = lanes[0]?.rect;
     /** The x of the hovered row in device pixels. */
     const x =
-      first.left +
-      ((this.columnStorage(0)[slot] - view.xMin) / (view.xMax - view.xMin)) * first.width;
-    if (x < first.left || x > first.left + first.width) {
-      // The nearest row lies outside the visible x, such as left of a live window.
+      row === undefined || view === null
+        ? NaN
+        : first.left +
+          ((this.columnStorage(0)[slot] - view.xMin) / (view.xMax - view.xMin)) * first.width;
+    if (!(x >= first?.left && x <= first.left + first.width)) {
+      // No row, or the nearest row lies outside the visible x, such as left of a live window.
+      row = undefined;
+    }
+    this.reportHover(row, slot);
+    if (row === undefined) {
       return;
     }
     /** The device pixels per CSS pixel. */
@@ -1859,6 +1936,8 @@ export class Glscope {
    */
   setTraces(traces: readonly GlscopeTrace[]): void {
     ({ traces: this.traces, colors: this.traceColors } = checkTraces(traces));
+    // The labels and the units may have changed, so the next draw reports the row again.
+    this.reportedHover = null;
     this.requestDraw();
   }
 

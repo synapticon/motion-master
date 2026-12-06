@@ -105,3 +105,27 @@ export function siTickFormat(value: number, ticks: Ticks, locale?: string): stri
 export function fullTickFormat(value: number, ticks: Ticks, locale?: string): string {
   return formatNumber(value, ticks.decimals, locale);
 }
+
+/**
+ * The number of decimals of a time in seconds that shows every x tick exactly: 0 for a step of
+ * 1 s or more, 1 for a step of 100 ms, 200 ms or 500 ms, 3 for a step of 1 ms, and so on.
+ *
+ * @param stepMs The distance between two x ticks, in ms, larger than 0.
+ */
+export function timeDecimals(stepMs: number): number {
+  return decimalsOf(stepMs / 1000);
+}
+
+/**
+ * Writes a time in seconds with a fixed number of decimals, such as `15.4 s`. Seconds keep the
+ * labels short at every zoom: `15.4 s` takes 6 characters, where `15,400 ms` takes 9.
+ *
+ * @param ms The time, in ms.
+ * @param decimals The number of decimals of the seconds.
+ * @param locale The language of the number. `undefined` takes the language of the browser.
+ * @returns The time, such as `15.4 s`.
+ */
+export function formatTime(ms: number, decimals: number, locale?: string): string {
+  // Adding 0 turns -0 into 0, so a time never reads "-0.0 s".
+  return `${formatNumber(ms / 1000 + 0, decimals, locale)} s`;
+}

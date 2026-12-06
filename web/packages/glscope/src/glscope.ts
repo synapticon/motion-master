@@ -6,11 +6,11 @@ import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from
 import { labelSide, spreadLabels } from './labels.ts';
 import { fadeAlphas, placeLimitLabels, type LimitLabel } from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
-import { siTickFormat, type TickFormat } from './format.ts';
+import { formatTime, siTickFormat, timeDecimals, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { nearestRow, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
-import { ticks } from './ticks.ts';
+import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
 /** The settings of a chart, given once to the constructor. */
@@ -820,6 +820,8 @@ interface PixelRect {
 
 /** About how much room one x label needs, in CSS pixels. It sets how many x ticks fit. */
 const X_LABEL_ROOM = 90;
+/** The smallest gap between two x labels, in CSS pixels. */
+const X_LABEL_GAP = 12;
 /** About how much room one y label needs, in CSS pixels. It sets how many y ticks fit. */
 const Y_LABEL_ROOM = 40;
 /** The length of a tick mark on an axis, in CSS pixels. */
@@ -975,19 +977,6 @@ function yToPixel(y: number, range: [number, number], plot: PixelRect): number {
  */
 function crisp(position: number): number {
   return Math.round(position) + 0.5;
-}
-
-/**
- * Writes an x value as a time. Below a tick step of 1 s it writes ms, from 1 s on it writes s.
- *
- * @param ms The time in ms.
- * @param step The tick step in ms.
- * @returns The label, such as `250 ms` or `1.5 s`.
- */
-function formatTime(ms: number, step: number): string {
-  /** Writes a number in the format of the browser's language, with up to 3 decimals. */
-  const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 3 });
-  return step >= 1000 ? `${number(ms / 1000)} s` : `${number(ms)} ms`;
 }
 
 /** The number of bytes of one value on the GPU: a 32-bit float. */
@@ -1996,6 +1985,47 @@ export class Glscope {
   }
 
   /**
+   * Finds the x ticks: about one per `X_LABEL_ROOM` CSS pixels at first, then a larger step until
+   * the widest label and `X_LABEL_GAP` fit between two ticks. So the labels never overlap, however
+   * long they are. The font of the axes canvas must be set.
+   *
+   * @param view The visible x.
+   * @param width The width of the plot, in device pixels.
+   * @returns The ticks.
+   */
+  private xTicks(view: View, width: number): Ticks {
+    /** The ticks so far. */
+    let result = ticks(view.xMin, view.xMax, width / (X_LABEL_ROOM * this.pixelRatio));
+    // Each round at least doubles the step, so the loop ends within a few rounds: at the latest
+    // when one tick or none is left.
+    while (result.values.length > 1) {
+      /** The number of decimals of the labels. */
+      const decimals = timeDecimals(result.step);
+      /** The width of the widest label, in device pixels. */
+      const widest = Math.max(
+        ...result.values.map(
+          (value) => this.axesContext.measureText(formatTime(value, decimals)).width,
+        ),
+      );
+      /** The distance between two ticks, in device pixels. */
+      const distance = (result.step / (view.xMax - view.xMin)) * width;
+      if (widest + X_LABEL_GAP * this.pixelRatio <= distance) {
+        break;
+      }
+      result = ticksWithStep(view.xMin, view.xMax, nextStep(result.step));
+    }
+    return result;
+  }
+
+  /**
+   * The number of decimals of a time at the hover line and of `B−A`: those of the x ticks, and at
+   * least 3, so a time shows its ms.
+   */
+  private hoverTimeDecimals(): number {
+    return Math.max(3, timeDecimals(this.lastXStep));
+  }
+
+  /**
    * Draws the axes canvas, behind the traces: per lane its background, grid, border and y axes,
    * and the x axis once under the last lane. Outside the lanes the canvas stays transparent, so
    * the page shows through.
@@ -2012,11 +2042,9 @@ export class Glscope {
     const theme = this.theme;
     context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
     context.lineWidth = 1;
-    /** The x ticks: about one per `X_LABEL_ROOM` CSS pixels. All lanes share them. */
-    const xTicks =
-      view === null
-        ? null
-        : ticks(view.xMin, view.xMax, lanes[0].rect.width / (X_LABEL_ROOM * ratio));
+    context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
+    /** The x ticks. All lanes share them. */
+    const xTicks = view === null ? null : this.xTicks(view, lanes[0].rect.width);
     if (xTicks !== null) {
       this.lastXStep = xTicks.step;
     }
@@ -2103,7 +2131,7 @@ export class Glscope {
       context.moveTo(x, bottom);
       context.lineTo(x, bottom + TICK_LENGTH * ratio);
       /** The label of the tick. */
-      const label = formatTime(value, xTicks.step);
+      const label = formatTime(value, timeDecimals(xTicks.step));
       /** Half the width of the label, which is centred on its tick. */
       const half = context.measureText(label).width / 2;
       // A label near an edge of the plot moves inside it, so it is not cut off at the edge of the
@@ -3577,11 +3605,11 @@ export class Glscope {
     /** The parts of the label at the foot of the line. */
     const foot: LabelPart[] = [
       {
-        text: `${formatTime(x, this.lastXStep)}  row ${row.toLocaleString()}`,
+        text: `${formatTime(x, this.hoverTimeDecimals())}  row ${row.toLocaleString()}`,
         color: this.theme.axisText,
       },
       ...deltaParts(
-        a !== null && b !== null ? formatTime(b.x - a.x, this.lastXStep) : null,
+        a !== null && b !== null ? formatTime(b.x - a.x, this.hoverTimeDecimals()) : null,
         this.theme.axisText,
       ),
     ];

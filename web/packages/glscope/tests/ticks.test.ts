@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ticks } from '../src/ticks.ts';
+import { nextStep, ticks, ticksWithStep } from '../src/ticks.ts';
 
 describe('ticks', () => {
   it('takes a step of 1, 2 or 5 times a power of ten', () => {
@@ -66,5 +66,31 @@ describe('ticks', () => {
     [0, Infinity],
   ])('gives no ticks for the range %d to %d', (min, max) => {
     expect(ticks(min, max, 5)).toEqual({ values: [], step: 0, decimals: 0 });
+  });
+});
+
+describe('nextStep', () => {
+  it.each([
+    [1, 2],
+    [2, 5],
+    [5, 10],
+    [10, 20],
+    [0.1, 0.2],
+    [0.2, 0.5],
+    [0.5, 1],
+    [500, 1000],
+  ])('goes from %f to %f', (step, next) => {
+    expect(nextStep(step)).toBeCloseTo(next, 12);
+  });
+});
+
+describe('ticksWithStep', () => {
+  it('gives every multiple of the step inside the range', () => {
+    expect(ticksWithStep(15_250, 16_050, 200).values).toEqual([15_400, 15_600, 15_800, 16_000]);
+  });
+
+  it('gives no ticks for an empty range or a step that is not larger than 0', () => {
+    expect(ticksWithStep(1, 1, 1).values).toEqual([]);
+    expect(ticksWithStep(0, 1, 0).values).toEqual([]);
   });
 });

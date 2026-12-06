@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fullTickFormat, siPrefix, siTickFormat } from '../src/format.ts';
+import { formatTime, fullTickFormat, siPrefix, siTickFormat, timeDecimals } from '../src/format.ts';
 import { ticks } from '../src/ticks.ts';
 
 /** The labels of an axis from min to max with about n ticks, in English. */
@@ -84,5 +84,32 @@ describe('fullTickFormat', () => {
       '2,000,000',
     ]);
     expect(labels(fullTickFormat, -1.2, 1.2, 5)).toEqual(['-1.0', '-0.5', '0.0', '0.5', '1.0']);
+  });
+});
+
+describe('timeDecimals', () => {
+  it.each([
+    [10_000, 0],
+    [1000, 0],
+    [500, 1],
+    [100, 1],
+    [20, 2],
+    [1, 3],
+    [0.5, 4],
+  ])('gives a step of %f ms %i decimals of a second', (step, decimals) => {
+    expect(timeDecimals(step)).toBe(decimals);
+  });
+});
+
+describe('formatTime', () => {
+  it('writes seconds with the decimals given', () => {
+    expect(formatTime(15_400, 1, 'en-US')).toBe('15.4 s');
+    expect(formatTime(15_000, 1, 'en-US')).toBe('15.0 s');
+    expect(formatTime(1_234_500, 0, 'en-US')).toBe('1,235 s');
+    expect(formatTime(15_437, 3, 'de-DE')).toBe('15,437 s');
+  });
+
+  it('never writes -0', () => {
+    expect(formatTime(-0, 1, 'en-US')).toBe('0.0 s');
   });
 });

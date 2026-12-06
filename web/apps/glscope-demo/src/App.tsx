@@ -1014,6 +1014,7 @@ function Chart({
   gridTogglesRef,
   gridChangeRef,
   scaleRangeRef,
+  scaleAutoRef,
   hoverReportRef,
   cursorsChangeRef,
   cursorStyleRef,
@@ -1034,6 +1035,7 @@ function Chart({
   gridTogglesRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   scaleRangeRef: RefObject<(scale: string, range: [number, number]) => void>;
+  scaleAutoRef: RefObject<(scale: string, on: boolean) => void>;
   hoverReportRef: RefObject<GlscopeHover | null>;
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
   cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
@@ -1073,6 +1075,7 @@ function Chart({
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
       onScaleRange: (scale, range) => scaleRangeRef.current(scale, range),
+      onScaleAuto: (scale, on) => scaleAutoRef.current(scale, on),
       // The demo keeps the newest report, and the info timer shows it.
       onHover: (hover) => {
         hoverReportRef.current = hover;
@@ -1101,6 +1104,7 @@ function Chart({
     capacity,
     gridChangeRef,
     scaleRangeRef,
+    scaleAutoRef,
     gridTogglesRef,
     hoverRef,
     hoverReportRef,
@@ -1267,6 +1271,16 @@ export default function App() {
     scalesRef.current = {
       ...scalesRef.current,
       [scale]: { ...scalesRef.current[scale], range },
+    };
+  });
+  // An auto range the chart turned on or off. The scale row and the chart's scales take it.
+  const scaleAutoRef = useRef((scale: string, on: boolean) => {
+    setScaleRows((rows) =>
+      rows.map((row, index) => (scaleName(index) === scale ? { ...row, auto: on } : row)),
+    );
+    scalesRef.current = {
+      ...scalesRef.current,
+      [scale]: { ...scalesRef.current[scale], auto: on },
     };
   });
   const [yFormatName, setYFormatName] = useState('SI prefix');
@@ -1856,6 +1870,7 @@ export default function App() {
           gridTogglesRef={gridTogglesRef}
           gridChangeRef={gridChangeRef}
           scaleRangeRef={scaleRangeRef}
+          scaleAutoRef={scaleAutoRef}
           hoverReportRef={hoverReportRef}
           cursorsChangeRef={cursorsChangeRef}
           cursorStyleRef={cursorStyleRef}

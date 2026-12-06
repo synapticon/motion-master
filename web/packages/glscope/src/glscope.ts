@@ -74,6 +74,12 @@ export interface GlscopeOptions {
    */
   onScaleRange?: (scale: string, range: [number, number]) => void;
   /**
+   * Called after the chart turned the auto range of a scale on or off, with the name of the scale
+   * and whether it is now on. A wheel, a drag, a box or a fit of y turns it off, and a reset puts
+   * back what the page set. A page that keeps its own copy of the scales updates it here.
+   */
+  onScaleAuto?: (scale: string, on: boolean) => void;
+  /**
    * The width of the hover line, in CSS pixels. 1 when not set. `setHoverLineWidth` changes it
    * later.
    */
@@ -708,6 +714,8 @@ interface ViewDrag {
   xRangeBefore: [number, number] | null;
   /** The scales the drag moves, each with its range when the drag began. */
   scales: Map<string, [number, number]>;
+  /** The auto flag of each scale the drag moves, when the drag began. */
+  autoBefore: Map<string, boolean>;
 }
 
 /**
@@ -950,6 +958,8 @@ export class Glscope {
    * range the mouse sets does not change it.
    */
   private homeRanges = new Map<string, [number, number]>();
+  /** The home auto flag of each scale: the last one the page set. A reset puts it back. */
+  private homeAuto = new Map<string, boolean>();
   /** The rule that gives each trace a lane. */
   private layout: GlscopeLayout;
   /** The gap between two lanes, in CSS pixels. */
@@ -962,6 +972,8 @@ export class Glscope {
   private readonly onGridChange: ((scale: string, shown: boolean) => void) | undefined;
   /** Called after the mouse changed the range of a scale, or `undefined` when the page passed none. */
   private readonly onScaleRange: ((scale: string, range: [number, number]) => void) | undefined;
+  /** Called after the chart turned an auto range on or off, or `undefined` when the page passed none. */
+  private readonly onScaleAuto: ((scale: string, on: boolean) => void) | undefined;
   /** The scale of the grid toggle under the mouse, or `null` when the mouse is over none. */
   private hoveredToggle: string | null = null;
   /** The width of the hover line, in CSS pixels. */
@@ -1086,6 +1098,11 @@ export class Glscope {
   private autoShrinkDelay: number;
   /** Since when the data of each auto scale fits a smaller range, in ms, by name. */
   private shrinkSince = new Map<string, number | null>();
+  /**
+   * The auto scales whose next range is the range the data needs, with no wait to shrink, because
+   * auto was just turned on.
+   */
+  private autoJump = new Set<string>();
   /** The timer that draws again when an auto scale may shrink, or `null` when none waits. */
   private shrinkTimer: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -1251,6 +1268,7 @@ export class Glscope {
     this.gridToggles = options.gridToggles ?? true;
     this.onGridChange = options.onGridChange;
     this.onScaleRange = options.onScaleRange;
+    this.onScaleAuto = options.onScaleAuto;
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -2072,6 +2090,7 @@ export class Glscope {
       view,
       xRangeBefore: this.xRange,
       scales: new Map(scales.map((name) => [name, [...this.scales.get(name)!.range]])),
+      autoBefore: new Map(scales.map((name) => [name, this.scales.get(name)!.auto])),
     };
     this.root.setPointerCapture(event.pointerId);
     this.root.style.cursor = 'grabbing';
@@ -2163,7 +2182,7 @@ export class Glscope {
       for (const name of lane.scales) {
         /** The range of the scale. */
         const range = this.scales.get(name)!.range;
-        this.changeScaleRange(name, [
+        this.chooseScaleRange(name, [
           pixelToY(rect.top + rect.height, range, lane.rect),
           pixelToY(rect.top, range, lane.rect),
         ]);
@@ -2229,9 +2248,43 @@ export class Glscope {
     }
     for (const [name, range] of drag.scales) {
       // The data moves down with the mouse, so the range moves up.
-      this.changeScaleRange(name, panRange(range, (mouse.y - drag.from.y) / drag.plot.height));
+      this.chooseScaleRange(name, panRange(range, (mouse.y - drag.from.y) / drag.plot.height));
     }
     this.requestDraw();
+  }
+
+  /**
+   * Gives a scale a range the user chose, with the mouse, a key or a fit of y. The range is
+   * fixed from then on, so the auto range of the scale turns off.
+   *
+   * @param name The name of the scale.
+   * @param range The new range, bottom and top.
+   */
+  private chooseScaleRange(name: string, range: [number, number]): void {
+    this.changeScaleAuto(name, false);
+    this.changeScaleRange(name, range);
+  }
+
+  /**
+   * Turns the auto range of a scale on or off for the user, and tells the page through
+   * `onScaleAuto`. Turned on, its next range is the range the data needs, with no wait.
+   *
+   * @param name The name of the scale.
+   * @param on Whether the range follows the data.
+   */
+  private changeScaleAuto(name: string, on: boolean): void {
+    /** The scale. */
+    const scale = this.scales.get(name)!;
+    if (scale.auto === on) {
+      return;
+    }
+    scale.auto = on;
+    this.shrinkSince.delete(name);
+    if (on) {
+      this.autoJump.add(name);
+    }
+    this.requestDraw();
+    this.onScaleAuto?.(name, on);
   }
 
   /**
@@ -2275,7 +2328,7 @@ export class Glscope {
     if (region.kind === 'y-axis') {
       /** The range of the scale. */
       const range = this.scales.get(region.scale)!.range;
-      this.changeScaleRange(
+      this.chooseScaleRange(
         region.scale,
         zoomRange(range, factor, pixelToY(point.y, range, region.lane.rect), 0),
       );
@@ -2548,6 +2601,7 @@ export class Glscope {
       this.xRange = drag.xRangeBefore;
       for (const [name, range] of drag.scales) {
         this.changeScaleRange(name, range);
+        this.changeScaleAuto(name, drag.autoBefore.get(name)!);
       }
       this.requestDraw();
       return true;
@@ -3470,7 +3524,8 @@ export class Glscope {
 
   /**
    * Changes the visible range of one scale, in every lane that shows it, and draws in the next
-   * frame. The data stays. The range is also the new home range, which a reset goes back to.
+   * frame. The data stays. The range is also the new home range, which a reset goes back to. The
+   * auto range of the scale turns off, because the page chose a fixed range.
    *
    * @param name The name of the scale.
    * @param min The value at the bottom of the plot.
@@ -3486,6 +3541,9 @@ export class Glscope {
     }
     scale.range = checkRange([min, max]);
     this.homeRanges.set(name, [scale.range[0], scale.range[1]]);
+    // The page chose a fixed range, so the range no longer follows the data.
+    scale.auto = false;
+    this.homeAuto.set(name, false);
     this.requestDraw();
   }
 
@@ -3660,11 +3718,14 @@ export class Glscope {
     this.homeRanges = new Map(
       [...this.scales].map(([name, scale]) => [name, [scale.range[0], scale.range[1]]]),
     );
+    this.homeAuto = new Map([...this.scales].map(([name, scale]) => [name, scale.auto]));
+    this.autoJump = new Set([...this.scales].filter(([, s]) => s.auto).map(([name]) => name));
   }
 
   /**
-   * Resets the view: x follows the data again, and every scale goes back to its home range, the
-   * last range the page set. Each scale whose range changes is reported through `onScaleRange`.
+   * Resets the view: x follows the data again, and every scale goes back to its home state, the
+   * last the page set: its auto range, or its home range. Each change is reported through
+   * `onScaleAuto` and `onScaleRange`.
    */
   resetView(): void {
     this.resetX();
@@ -3676,8 +3737,9 @@ export class Glscope {
   /**
    * Fits every scale to the data in the visible x: from the smallest to the largest value of its
    * traces, with a margin of 5 % on each side. A scale with no value in the visible x stays. Each
-   * new range is reported through `onScaleRange`. The home ranges stay, so a reset goes back to
-   * them.
+   * new range is reported through `onScaleRange`. A fitted scale no longer follows the data, so an
+   * auto range turns off and is reported through `onScaleAuto`. The home states stay, so a reset
+   * goes back to them.
    */
   fitY(): void {
     /** The visible x. */
@@ -3710,7 +3772,7 @@ export class Glscope {
         }
       }
       if (min <= max) {
-        this.changeScaleRange(name, fitRange(min, max, FIT_MARGIN));
+        this.chooseScaleRange(name, fitRange(min, max, FIT_MARGIN));
       }
     }
   }
@@ -3729,8 +3791,9 @@ export class Glscope {
   }
 
   /**
-   * Turns the auto range of one scale on or off, and draws in the next frame. Turned off, the
-   * scale keeps the range it has.
+   * Turns the auto range of one scale on or off, and draws in the next frame. Turned on, the range
+   * fits the data from the next frame, with no wait. Turned off, the scale keeps the range it has.
+   * The flag is also the new home flag, which a reset goes back to.
    *
    * @param name The name of the scale.
    * @param on Whether the range follows the data.
@@ -3743,7 +3806,11 @@ export class Glscope {
       throw new Error(`glscope has no scale ${name}`);
     }
     scale.auto = on;
+    this.homeAuto.set(name, on);
     this.shrinkSince.delete(name);
+    if (on) {
+      this.autoJump.add(name);
+    }
     this.requestDraw();
   }
 
@@ -3765,8 +3832,8 @@ export class Glscope {
   }
 
   /**
-   * Puts one scale back to its home range, the last range the page set. The change is reported
-   * through `onScaleRange`, unless the scale is already there.
+   * Puts one scale back to its home state, the last the page set: its auto range, or its home
+   * range. A change is reported through `onScaleAuto` and `onScaleRange`.
    *
    * @param name The name of the scale.
    * @throws When the scale does not exist.
@@ -3777,6 +3844,17 @@ export class Glscope {
     if (scale === undefined) {
       throw new Error(`glscope has no scale ${name}`);
     }
+    if (this.homeAuto.get(name)!) {
+      // The range then follows the data again, from the next frame on, with no wait to shrink.
+      if (scale.auto) {
+        this.autoJump.add(name);
+        this.requestDraw();
+      } else {
+        this.changeScaleAuto(name, true);
+      }
+      return;
+    }
+    this.changeScaleAuto(name, false);
     /** The home range. */
     const home = this.homeRanges.get(name)!;
     if (scale.range[0] !== home[0] || scale.range[1] !== home[1]) {
@@ -4087,12 +4165,14 @@ export class Glscope {
       /** The range the data needs now. */
       const wanted = snappedRange(min, max, FIT_MARGIN, AUTO_DIVISIONS);
       /** The next range, and since when the data fits a smaller one. */
-      const next = nextAutoRange(
-        { range: scale.range, shrinkSince: this.shrinkSince.get(name) ?? null },
-        wanted,
-        now,
-        this.autoShrinkDelay,
-      );
+      const next = this.autoJump.delete(name)
+        ? { range: wanted, shrinkSince: null }
+        : nextAutoRange(
+            { range: scale.range, shrinkSince: this.shrinkSince.get(name) ?? null },
+            wanted,
+            now,
+            this.autoShrinkDelay,
+          );
       this.shrinkSince.set(name, next.shrinkSince);
       if (next.range[0] !== scale.range[0] || next.range[1] !== scale.range[1]) {
         scale.range = next.range;

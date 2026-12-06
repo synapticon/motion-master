@@ -14,6 +14,7 @@ import {
   type GlscopeKeys,
   type GlscopeLayout,
   type GlscopeLimit,
+  type GlscopeLimitGroups,
   type GlscopeScale,
   type GlscopeTheme,
   type GlscopeTrace,
@@ -928,20 +929,26 @@ interface LimitRow {
   widthText: string;
 }
 
-/** The limits at start: the upper and the lower software position limit of every drive. */
-const DEFAULT_LIMIT_ROWS: LimitRow[] = [
-  { side: 'upper', valueText: '90000' },
-  { side: 'lower', valueText: '-95000' },
-].map(({ side, valueText }) => ({
-  scale: 'Position',
-  side: side as 'upper' | 'lower',
-  label: 'Software position limit',
-  valueText,
-  unit: '',
-  group: '',
-  color: '',
-  widthText: '',
-}));
+/**
+ * The limits at start: the upper and the lower software position limit of every drive, in the group
+ * of its traces, so a lane draws only the limits of its own drives. Each drive has other values, so
+ * the lanes show that. A drive that the demo does not show draws no limit.
+ */
+const DEFAULT_LIMIT_ROWS: LimitRow[] = Array.from({ length: MAX_DRIVES }, (_, drive) => [
+  { side: 'upper' as const, valueText: String(90000 - drive * 5000) },
+  { side: 'lower' as const, valueText: String(-95000 + drive * 5000) },
+]).flatMap((pair, drive) =>
+  pair.map(({ side, valueText }) => ({
+    scale: 'Position',
+    side,
+    label: 'Software position limit',
+    valueText,
+    unit: '',
+    group: `Drive ${drive + 1}`,
+    color: '',
+    widthText: '',
+  })),
+);
 
 /**
  * Turns the limit rows into limits for the chart. An empty field is left out, so the chart takes
@@ -987,10 +994,12 @@ function LimitPanel({
   scales,
   themeLimit,
   show,
+  groups,
   styleTexts,
   error,
   onRowsChange,
   onShowChange,
+  onGroupsChange,
   onStyleChange,
 }: {
   rows: LimitRow[];
@@ -999,10 +1008,13 @@ function LimitPanel({
   /** The limit colour of the theme, which a row without a colour of its own takes. */
   themeLimit: string;
   show: boolean;
+  /** When a label names the group of its limit. */
+  groups: GlscopeLimitGroups;
   styleTexts: Record<LimitStyleField, string>;
   error: string | null;
   onRowsChange: (rows: LimitRow[]) => void;
   onShowChange: (show: boolean) => void;
+  onGroupsChange: (groups: GlscopeLimitGroups) => void;
   onStyleChange: (field: LimitStyleField, text: string) => void;
 }) {
   /** Changes one field of the limit in row `row`. */
@@ -1037,6 +1049,18 @@ function LimitPanel({
             onChange={(event) => onShowChange(event.target.checked)}
           />
           Show limits
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-grey-600">
+          Group in label
+          <select
+            className={`${INPUT} w-[240px]`}
+            value={groups}
+            onChange={(event) => onGroupsChange(event.target.value as GlscopeLimitGroups)}
+          >
+            <option value="auto">Auto: in a lane of several groups</option>
+            <option value="always">Always</option>
+            <option value="never">Never</option>
+          </select>
         </label>
         {LIMIT_STYLE_FIELDS.map(([field, label]) => (
           <ValueField
@@ -1398,6 +1422,8 @@ export default function App() {
   const [limitError, setLimitError] = useState<string | null>(null);
   // The look of the limits as typed, and the values for the chart.
   const [showLimits, setShowLimits] = useState(true);
+  // When a limit label names the group of its limit.
+  const [limitGroups, setLimitGroups] = useState<GlscopeLimitGroups>('auto');
   const [limitStyleTexts, setLimitStyleTexts] = useState<Record<LimitStyleField, string>>({
     grain: '0.6',
     fadeHeight: '48',
@@ -2117,6 +2143,7 @@ export default function App() {
           keys={keys}
           limits={limits}
           showLimits={limitStyle.show}
+          limitGroups={limitGroups}
           limitGrain={limitStyle.grain}
           limitFadeHeight={limitStyle.fadeHeight}
           limitFadeAlpha={limitStyle.fadeAlpha}
@@ -2221,10 +2248,12 @@ export default function App() {
           scales={QUANTITIES.slice(0, shapeRef.current.quantities).map((quantity) => quantity.name)}
           themeLimit={themes[themeName].limit}
           show={showLimits}
+          groups={limitGroups}
           styleTexts={limitStyleTexts}
           error={limitError}
           onRowsChange={changeLimitRows}
           onShowChange={changeShowLimits}
+          onGroupsChange={setLimitGroups}
           onStyleChange={changeLimitStyle}
         />
         <TraceList

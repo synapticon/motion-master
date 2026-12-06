@@ -376,9 +376,28 @@ function NumberField({
  */
 const INFO_MS = 250;
 
-/** Writes a number with a separator between thousands, such as 47,213. */
-function count(value: number): string {
-  return value.toLocaleString('en-US');
+/**
+ * Gives a language that `toLocaleString` takes: the one typed, or `undefined`, the language of the
+ * browser, when the typed one is not a valid language tag. The chart shows its own message for a
+ * bad one, and the readouts of the demo go on in the language of the browser.
+ */
+function validLocale(locale: string | undefined): string | undefined {
+  try {
+    Intl.getCanonicalLocales(locale);
+    return locale;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes a number with a separator between thousands, such as 47,213 in English. */
+function count(value: number, locale: string | undefined): string {
+  return value.toLocaleString(locale);
+}
+
+/** Writes an x, which is a time in ms, in seconds with 3 decimals, as the chart writes x. */
+function seconds(x: number, locale: string | undefined): string {
+  return `${(x / 1000).toLocaleString(locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 })} s`;
 }
 
 /** What the info line shows: what the chart reports, and how many rows the demo sent. */
@@ -401,32 +420,32 @@ interface ViewStyle {
 }
 
 /** The info line under the controls. */
-function InfoLine({ info }: { info: Info | null }) {
+function InfoLine({ info, locale }: { info: Info | null; locale: string | undefined }) {
   if (info === null) {
     return <p className="text-sm text-grey-600">No chart</p>;
   }
   if (info.firstX === undefined || info.lastX === undefined) {
     return <p className="text-sm text-grey-600">Empty</p>;
   }
-  const range = `x from ${count(info.firstX)} to ${count(info.lastX)} ms`;
+  const range = `x from ${seconds(info.firstX, locale)} to ${seconds(info.lastX, locale)}`;
   // Whether the view follows the newest data, stays where a zoom or a pan left it, or is paused.
   const view = info.paused
-    ? `paused, ${count(info.pendingRows)} rows collected`
+    ? `paused, ${count(info.pendingRows, locale)} rows collected`
     : info.following
       ? 'following'
       : 'stopped';
   // What the last draw did: how many rows were visible, and how many points the GPU drew.
   const drawn = (
     <>
-      {count(info.visibleRows)} visible rows · {count(info.drawnPoints)} points drawn,{' '}
-      {info.reduced ? 'min and max per pixel column' : 'every row'}
+      {count(info.visibleRows, locale)} visible rows · {count(info.drawnPoints, locale)} points
+      drawn, {info.reduced ? 'min and max per pixel column' : 'every row'}
     </>
   );
   if (!info.live) {
     return (
       <div className="text-sm text-grey-600">
         <p>
-          Fixed · {count(info.rows)} rows · {range} · {view}
+          Fixed · {count(info.rows, locale)} rows · {range} · {view}
         </p>
         <p>{drawn}</p>
       </div>
@@ -438,8 +457,8 @@ function InfoLine({ info }: { info: Info | null }) {
   return (
     <div className="text-sm text-grey-600">
       <p>
-        Live · {count(info.rows)} of {count(info.capacity)} rows ({share} %) · {range} ·{' '}
-        {count(info.sent)} rows sent, {count(dropped)} dropped · {view}
+        Live · {count(info.rows, locale)} of {count(info.capacity, locale)} rows ({share} %) ·{' '}
+        {range} · {count(info.sent, locale)} rows sent, {count(dropped, locale)} dropped · {view}
       </p>
       <p>{drawn}</p>
     </div>
@@ -447,42 +466,59 @@ function InfoLine({ info }: { info: Info | null }) {
 }
 
 /** Writes a value of the hover report, with at most 3 decimals. */
-function hoverValue(value: number): string {
-  return value.toLocaleString('en-US', { maximumFractionDigits: 3 });
+function hoverValue(value: number, locale: string | undefined): string {
+  return value.toLocaleString(locale, { maximumFractionDigits: 3 });
 }
 
 /** The values of the row under the mouse, from the hover event of the chart. */
-function HoverLine({ hover }: { hover: GlscopeHover | null }) {
+function HoverLine({ hover, locale }: { hover: GlscopeHover | null; locale: string | undefined }) {
   if (hover === null) {
     return <p className="text-sm text-grey-600">Hover: no row under the mouse</p>;
   }
   /** Each trace as "label value unit", or "label –" without a value. */
   const traces = hover.traces.map(({ label, unit, value }) =>
-    value === null ? `${label} –` : `${label} ${hoverValue(value)} ${unit ?? ''}`.trim(),
+    value === null ? `${label} –` : `${label} ${hoverValue(value, locale)} ${unit ?? ''}`.trim(),
   );
   return (
     <p className="text-sm text-grey-600">
-      Hover: x {hoverValue(hover.x)} ms · row {count(hover.row)} · {traces.join(' · ')}
+      Hover: x {seconds(hover.x, locale)} · row {count(hover.row, locale)} · {traces.join(' · ')}
     </p>
   );
 }
 
 /** Writes a cursor value, or a dash for none. */
-function cursorValue(value: number | null): string {
-  return value === null ? '–' : hoverValue(value);
+function cursorValue(value: number | null, locale: string | undefined): string {
+  return value === null ? '–' : hoverValue(value, locale);
+}
+
+/** Turns an x in ms into seconds, or keeps `null`. */
+function toSeconds(x: number | null): number | null {
+  return x === null ? null : x / 1000;
 }
 
 /**
  * The cursor report of the chart as a table: one row per trace with its value at A, at B and the
  * difference, and a row for x.
  */
-function CursorTable({ cursors }: { cursors: GlscopeCursors | null }) {
+function CursorTable({
+  cursors,
+  locale,
+}: {
+  cursors: GlscopeCursors | null;
+  locale: string | undefined;
+}) {
   if (cursors === null || (cursors.a === null && cursors.b === null)) {
     return <p className="text-sm text-grey-600">Cursors: click the plot to place A, then B</p>;
   }
   /** One table row: a name, the value at A, at B, and B − A. */
   const rows: [string, number | null, number | null, number | null][] = [
-    ['x (ms)', cursors.a?.x ?? null, cursors.b?.x ?? null, cursors.dx],
+    // x in seconds, as the chart writes it.
+    [
+      'x (s)',
+      toSeconds(cursors.a?.x ?? null),
+      toSeconds(cursors.b?.x ?? null),
+      toSeconds(cursors.dx),
+    ],
     ...cursors.traces.map(
       ({ label, unit, a, b, delta }) =>
         [`${label}${unit ? ` (${unit})` : ''}`, a, b, delta] as [
@@ -507,9 +543,9 @@ function CursorTable({ cursors }: { cursors: GlscopeCursors | null }) {
         {rows.map(([name, a, b, delta]) => (
           <tr key={name}>
             <td className="p-1 pr-6">{name}</td>
-            <td className="p-1 pr-6 text-right font-mono">{cursorValue(a)}</td>
-            <td className="p-1 pr-6 text-right font-mono">{cursorValue(b)}</td>
-            <td className="p-1 pr-6 text-right font-mono">{cursorValue(delta)}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(a, locale)}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(b, locale)}</td>
+            <td className="p-1 pr-6 text-right font-mono">{cursorValue(delta, locale)}</td>
           </tr>
         ))}
       </tbody>
@@ -1428,6 +1464,8 @@ export default function App() {
   const [localeText, setLocaleText] = useState('');
   const [locale, setLocale] = useState<string | undefined>(undefined);
   const [localeError, setLocaleError] = useState<string | null>(null);
+  /** The language of the readouts below the chart: the chart's, when it is valid. */
+  const readoutLocale = validLocale(locale);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
   useEffect(() => {
@@ -2038,7 +2076,7 @@ export default function App() {
         {localeError !== null && <p className="text-sm text-status-bad">{localeError}</p>}
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
         {hoverError !== null && <p className="text-sm text-status-bad">{hoverError}</p>}
-        <InfoLine info={info} />
+        <InfoLine info={info} locale={readoutLocale} />
         {/* `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`. */}
         <GlscopeReact
           ref={scopeRef}
@@ -2092,7 +2130,7 @@ export default function App() {
           onCursors={setCursorReport}
           onOptionError={showOptionError}
         />
-        <HoverLine hover={hoverReport} />
+        <HoverLine hover={hoverReport} locale={readoutLocale} />
         <div className="flex flex-wrap items-end gap-3">
           <Button className={CONTROL} onClick={() => scopeRef.current?.zoomInX()}>
             Zoom in
@@ -2177,7 +2215,7 @@ export default function App() {
           </label>
         </div>
         {cursorError !== null && <p className="text-sm text-status-bad">{cursorError}</p>}
-        <CursorTable cursors={cursorReport} />
+        <CursorTable cursors={cursorReport} locale={readoutLocale} />
         <LimitPanel
           rows={limitRows}
           scales={QUANTITIES.slice(0, shapeRef.current.quantities).map((quantity) => quantity.name)}

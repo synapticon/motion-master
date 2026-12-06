@@ -14,7 +14,7 @@ import {
   type ValueFormat,
 } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
-import { nearestRow, writeSearchX } from './search.ts';
+import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
@@ -5126,7 +5126,7 @@ export class Glscope {
         );
         drawnPoints += reduce
           ? this.drawReduced(gl, index, view, range, rect, uniforms, halfWidth !== null)
-          : this.drawEveryRow(gl, trace.column, span, view, range, uniforms, halfWidth !== null);
+          : this.drawEveryRow(gl, trace.column, span, view, range, uniforms, halfWidth, rect);
       }
     }
     this.lastDraw = { visibleRows, drawnPoints, reduced: reduce };
@@ -5351,7 +5351,9 @@ export class Glscope {
   }
 
   /**
-   * Draws every row of one column, from the buffers that hold all of them. Nothing is uploaded.
+   * Draws the visible rows of one column, from the buffers that hold every row. Nothing is
+   * uploaded. Two binary searches find the visible rows, so a view of a few seconds of a long ring
+   * draws only those seconds.
    *
    * @param gl The context.
    * @param column The column of the trace.
@@ -5359,7 +5361,8 @@ export class Glscope {
    * @param view The visible x.
    * @param range The range of the trace's scale.
    * @param uniforms Where the visible area goes, in the program of the trace.
-   * @param wide Whether the trace is drawn as triangles.
+   * @param halfWidth Half the width in device pixels, or `null` for a plain line.
+   * @param plot The plot area of the lane.
    * @returns The number of points drawn.
    */
   private drawEveryRow(
@@ -5369,7 +5372,8 @@ export class Glscope {
     view: View,
     range: [number, number],
     uniforms: VisibleAreaUniforms,
-    wide: boolean,
+    halfWidth: number | null,
+    plot: PixelRect,
   ): number {
     /** The origin of the uploaded x column. */
     const x0 = this.columnOrigins[0];
@@ -5379,35 +5383,34 @@ export class Glscope {
     // clip space, and the GPU cuts them away.
     gl.uniform2f(uniforms.uMin, view.xMin - x0, range[0] - y0);
     gl.uniform2f(uniforms.uMax, view.xMax - x0, range[1] - y0);
-    if (wide) {
+    // A wide line reaches half its width past its points, and its smooth edge one pixel more. So a
+    // row that far outside the view can still show, and the search widens the view by that much,
+    // in x.
+    /** How far a line reaches past its points, in x. */
+    const reach = (((halfWidth ?? 0) + 1) * (view.xMax - view.xMin)) / plot.width;
+    /** The rows to draw. */
+    const { first, end } = rowsToDraw(this.searchX, span, view.xMin - reach, view.xMax + reach);
+    /** The runs of slots that the draw calls draw. */
+    const runs = slotRuns(span, first, end);
+    if (halfWidth !== null) {
       /** The buffer of x, and the buffer of the column. */
       const [xBuffer, yBuffer] = [this.columnBuffers[0], this.columnBuffers[column]];
-      /** Draws the rows from slot `first` on, as triangles. */
-      const run = (first: number, count: number) =>
-        this.drawWideRun(gl, xBuffer, 0, yBuffer, 0, { stride: BYTES_PER_VALUE, first, count });
-      if (span.start === 0) {
-        run(0, span.count);
-      } else {
-        // The same two parts as the plain line below.
-        run(span.start, span.capacity - span.start + 1);
-        run(0, span.start);
+      for (const run of runs) {
+        this.drawWideRun(gl, xBuffer, 0, yBuffer, 0, {
+          stride: BYTES_PER_VALUE,
+          first: run.slot,
+          count: run.count,
+        });
       }
-      return span.count;
+      return end - first;
     }
     gl.bindVertexArray(this.columnVertexArrays[column]);
-    if (span.start === 0) {
+    for (const run of runs) {
       // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
-      gl.drawArrays(gl.LINE_STRIP, 0, span.count);
-    } else {
-      // A full ring whose oldest row is not in slot 0. The rows run from `start` to the end of the
-      // ring, then on from slot 0 to `start - 1`. Two draw calls draw the two parts. The first part
-      // goes one slot past the end, to the copy of slot 0, so that it ends where the second part
-      // starts and the line has no gap.
-      gl.drawArrays(gl.LINE_STRIP, span.start, span.capacity - span.start + 1);
-      gl.drawArrays(gl.LINE_STRIP, 0, span.start);
+      gl.drawArrays(gl.LINE_STRIP, run.slot, run.count);
     }
     gl.bindVertexArray(null);
-    return span.count;
+    return end - first;
   }
 
   /**

@@ -94,3 +94,61 @@ export function nearestRow(
   }
   return undefined;
 }
+
+/**
+ * Finds the rows to draw for a visible x: every row inside it, and one more row on each side, so
+ * the line reaches both edges. A row just outside both edges is drawn, and the GPU cuts its segment
+ * at the edge.
+ *
+ * @param search The storage of the search copy of the x column, from `writeSearchX`.
+ * @param rows Where the rows lie in the storage.
+ * @param xMin The smallest visible x. A wide line passes a smaller x, so a segment that reaches
+ *   into the view with its width is drawn too.
+ * @param xMax The largest visible x, widened in the same way.
+ * @returns The first row and the end row, which is one past the last. Row 0 is the oldest row.
+ */
+export function rowsToDraw(
+  search: Float64Array,
+  rows: RowSpan,
+  xMin: number,
+  xMax: number,
+): { first: number; end: number } {
+  return {
+    first: Math.max(0, lowerBound(search, rows, xMin) - 1),
+    end: Math.min(rows.count, lowerBound(search, rows, xMax) + 1),
+  };
+}
+
+/**
+ * Splits a run of rows into the runs of slots that one draw call each draws. The slots of a ring
+ * wrap to 0 at the end, so a run that passes the end is two runs. The first of them goes one slot
+ * past the end, to the copy of slot 0 that each GPU buffer of a ring keeps there, so that it ends
+ * where the second starts and the line has no gap.
+ *
+ * @param rows Where the rows lie in the storage.
+ * @param first The first row of the run. Row 0 is the oldest row.
+ * @param end The row one past the last row of the run.
+ * @returns The first slot and the number of points of each draw call. None when the run has no row.
+ */
+export function slotRuns(
+  rows: RowSpan,
+  first: number,
+  end: number,
+): { slot: number; count: number }[] {
+  /** The number of rows of the run. */
+  const count = end - first;
+  if (count <= 0) {
+    return [];
+  }
+  /** The slot of the first row. */
+  const slot = (rows.start + first) % rows.capacity;
+  /** The number of slots from the first slot to the end of the storage. */
+  const beforeEnd = rows.capacity - slot;
+  if (count <= beforeEnd) {
+    return [{ slot, count }];
+  }
+  return [
+    { slot, count: beforeEnd + 1 },
+    { slot: 0, count: count - beforeEnd },
+  ];
+}

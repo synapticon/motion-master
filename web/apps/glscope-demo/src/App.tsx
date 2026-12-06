@@ -10,6 +10,7 @@ import {
   type GlscopeCursors,
   type GlscopeDataInfo,
   type GlscopeHover,
+  type GlscopeJoins,
   type GlscopeKeys,
   type GlscopeLayout,
   type GlscopeLimit,
@@ -1103,7 +1104,8 @@ function LimitPanel({
 }
 
 /**
- * The trace list: one row per trace, to change its label, colour, unit, scale, group and lane, or
+ * The trace list: one row per trace, to change its label, colour, width, unit, scale, group and
+ * lane, or
  * to remove it, and a row to add a trace for any data column. Folded at start, because 64 rows are
  * long.
  */
@@ -1156,6 +1158,7 @@ function TraceList({
             <th className="p-1 font-normal">Column</th>
             <th className="p-1 font-normal">Label</th>
             <th className="p-1 font-normal">Colour</th>
+            <th className="p-1 font-normal">Width (CSS px)</th>
             <th className="p-1 font-normal">Unit</th>
             <th className="p-1 font-normal">Scale</th>
             <th className="p-1 font-normal">Group</th>
@@ -1173,6 +1176,21 @@ function TraceList({
                   label=""
                   value={trace.color}
                   onChange={(color) => edit(row, { color })}
+                />
+              </td>
+              <td className="p-1">
+                {/* An empty field leaves the width unset, which is 1. */}
+                <input
+                  type="number"
+                  step={0.5}
+                  className={`${CELL_INPUT} w-[96px]`}
+                  value={trace.width ?? ''}
+                  placeholder="1"
+                  onChange={(event) =>
+                    edit(row, {
+                      width: event.target.value === '' ? undefined : Number(event.target.value),
+                    })
+                  }
                 />
               </td>
               {textCell(row, 'unit')}
@@ -1364,6 +1382,10 @@ export default function App() {
   const themeName = dark ? 'dark' : 'light';
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
+  // How the segments of a wide trace meet.
+  const [joins, setJoins] = useState<GlscopeJoins>('round');
+  // Whether the edges of a wide trace are smoothed.
+  const [antialias, setAntialias] = useState(true);
   // The scales as typed, and the scales of the chart: one per quantity in use.
   const [scaleRows, setScaleRows] = useState(DEFAULT_SCALE_ROWS);
   const [scales, setScales] = useState(() => toScales(DEFAULT_SCALE_ROWS, 1));
@@ -1817,6 +1839,25 @@ export default function App() {
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs text-grey-600">
+            Joins
+            <select
+              className={`${INPUT} w-[168px]`}
+              value={joins}
+              onChange={(event) => setJoins(event.target.value as GlscopeJoins)}
+            >
+              <option value="round">Round</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={antialias}
+              onChange={(event) => setAntialias(event.target.checked)}
+            />
+            Antialias
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-grey-600">
             Layout
             <select
               className={`${INPUT} w-[168px]`}
@@ -1985,6 +2026,8 @@ export default function App() {
           laneGap={laneGap}
           window={chartWindow}
           reduction={reduction}
+          joins={joins}
+          antialias={antialias}
           yTickFormat={Y_FORMATS[yFormatName]}
           locale={locale}
           gridToggles={gridToggles}

@@ -12,6 +12,7 @@ position, the velocity and the torque of eight servo drives at 1 kHz.
 - Limits: a line at a value that the data must not pass, with a gradient on the outside.
 - A light theme and a dark theme, and every colour can be changed.
 - Numbers in the language of the browser, or in a language that the page sets, such as `de-DE`.
+- Lines of any width, with round joins and smooth edges.
 - Recovery from a lost WebGL context, with no data lost.
 - A React component, `GlscopeReact`, in `glscope/react`.
 
@@ -106,6 +107,21 @@ pause collected.
 When more than 2 rows fall on one pixel column, the chart draws only the smallest and the largest
 value of that column. The picture stays the same, and the GPU draws far fewer points. The option
 `reduction` turns this off.
+
+## Line width
+
+The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. A width of 1
+draws as a plain line, which is the fastest. WebGL draws a line only 1 pixel wide, so any other
+width draws each segment as a rectangle of two triangles. One draw call draws every segment of a
+trace.
+
+| Option      | Default   | Meaning                                                                                                       |
+| ----------- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `joins`     | `'round'` | `'round'` gives each segment round ends, which closes the notch at a corner. `'none'` draws plain rectangles. |
+| `antialias` | on        | Smooths the edges of a wide line. A line of width 1 keeps the smoothing of the browser.                       |
+
+With `'round'`, two segments overlap where they meet. A trace colour with alpha below 1 then looks
+darker at each join.
 
 ## Lanes
 
@@ -287,6 +303,8 @@ valid. The chart then keeps the value it had.
 | `capacity`           | 120 000 rows                 | none                                                         |
 | `window`             | 5000 ms                      | `setWindow`                                                  |
 | `reduction`          | on                           | `setReduction`                                               |
+| `joins`              | `'round'`                    | `setJoins`                                                   |
+| `antialias`          | on                           | `setAntialias`                                               |
 | `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
 | `locale`             | the browser's                | `setLocale`                                                  |
 | `axisUnits`          | off                          | `setAxisUnits`                                               |

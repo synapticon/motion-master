@@ -63,6 +63,18 @@ export interface GlscopeOptions {
    */
   reduction?: boolean;
   /**
+   * How two segments of a wide trace meet. `'round'` gives each segment round ends, which closes
+   * the notch where two segments meet at an angle. `'none'` draws plain rectangles. A trace of
+   * width 1 has no joins. `'round'` when not set. `setJoins` changes it later.
+   */
+  joins?: GlscopeJoins;
+  /**
+   * Whether the edges of a wide trace are smoothed: the pixels at the edge get part of the colour,
+   * as much as the line covers them. A trace of width 1 keeps the smoothing that the browser gives
+   * the canvas. On when not set. `setAntialias` changes it later.
+   */
+  antialias?: boolean;
+  /**
    * Whether the chart shows a grid toggle below each y axis of the last lane, when that lane has
    * more than one scale. A click on a toggle shows or hides the grid of its scale. On when not set.
    * `setGridToggles` changes it later.
@@ -258,6 +270,12 @@ export interface GlscopeTrace {
   /** The colour of the line, as a CSS hex colour. */
   color: string;
   /**
+   * The width of the line, in CSS pixels, larger than 0. 1 when not set. A width of 1 draws as a
+   * plain line, the fastest way. Any other width draws as triangles, because WebGL draws a line
+   * only 1 pixel wide.
+   */
+  width?: number;
+  /**
    * The name of the scale the trace is drawn on. The first scale when not set. A scale that does
    * not exist draws nothing.
    */
@@ -294,6 +312,26 @@ function checkLayout(layout: GlscopeLayout): GlscopeLayout {
     throw new Error(`glscope has no layout ${String(layout)}, only ${LAYOUTS.join(', ')}`);
   }
   return layout;
+}
+
+/** How two segments of a wide trace meet. See `GlscopeOptions.joins`. */
+export type GlscopeJoins = 'none' | 'round';
+
+/** The kinds of joins, for the check. */
+const JOINS: readonly GlscopeJoins[] = ['none', 'round'];
+
+/**
+ * Checks the kind of joins. Exported for the tests. `index.ts` does not export it.
+ *
+ * @param joins The kind of joins.
+ * @returns The same kind.
+ * @throws When it is not one of the kinds.
+ */
+export function checkJoins(joins: GlscopeJoins): GlscopeJoins {
+  if (!JOINS.includes(joins)) {
+    throw new Error(`glscope has no joins ${String(joins)}, only ${JOINS.join(', ')}`);
+  }
+  return joins;
 }
 
 /** A y range with its axis. Several traces can share one scale, and so one range. */
@@ -368,15 +406,16 @@ function checkScales(scales: Record<string, GlscopeScale>): Map<string, CheckedS
 }
 
 /**
- * Checks traces, so that a bad trace fails when the page sets it, not later in a draw.
+ * Checks traces, so that a bad trace fails when the page sets it, not later in a draw. Exported for
+ * the tests. `index.ts` does not export it.
  *
  * @param traces The traces the page gave.
  * @returns A copy of each trace, so a later change to the page's objects does not reach the chart,
  *   and the colour of each trace parsed into the form WebGL takes.
- * @throws When a column is not a whole number of at least 1, or when a colour is not a hex colour.
- *   The message names the trace by its place in the list.
+ * @throws When a column is not a whole number of at least 1, when a width is not larger than 0, or
+ *   when a colour is not a hex colour. The message names the trace by its place in the list.
  */
-function checkTraces(traces: readonly GlscopeTrace[]): {
+export function checkTraces(traces: readonly GlscopeTrace[]): {
   traces: GlscopeTrace[];
   colors: Rgba[];
 } {
@@ -387,6 +426,9 @@ function checkTraces(traces: readonly GlscopeTrace[]): {
         `glscope trace ${index} needs a column of 1 or more, because column 0 is x, ` +
           `not ${trace.column}`,
       );
+    }
+    if (trace.width !== undefined && !(trace.width > 0 && Number.isFinite(trace.width))) {
+      throw new Error(`glscope trace ${index} needs a width larger than 0, not ${trace.width}`);
     }
     try {
       return parseHexColor(trace.color);
@@ -1057,14 +1099,133 @@ void main() {
  *
  * - `precision highp float` is required: a fragment shader has no default precision for floats.
  * - `u_color` is a uniform: the colour of the trace, the same for every pixel.
- * - `outColor` is the output: the colour that the GPU writes into the drawing buffer.
+ * - `outColor` is the output: the colour that the GPU writes into the drawing buffer. It is
+ *   premultiplied: red, green and blue are multiplied by alpha, which is the form the canvas keeps
+ *   and the blending in `draw` expects.
  */
 const FRAGMENT_SHADER_SOURCE = `#version 300 es
 precision highp float;
 uniform vec4 u_color;
 out vec4 outColor;
 void main() {
-  outColor = u_color;
+  outColor = vec4(u_color.rgb * u_color.a, u_color.a);
+}
+`;
+
+/**
+ * The location of `a_corner` in the wide program. The shader sets the locations of its attributes
+ * with `layout`, so the code needs no lookup.
+ */
+const WIDE_CORNER = 0;
+/** The location of `a_x0`, the x of the first point of a segment. */
+const WIDE_X0 = 1;
+/** The location of `a_y0`, the y of the first point of a segment. */
+const WIDE_Y0 = 2;
+/** The location of `a_x1`, the x of the second point of a segment. */
+const WIDE_X1 = 3;
+/** The location of `a_y1`, the y of the second point of a segment. */
+const WIDE_Y1 = 4;
+
+/**
+ * The corners of the rectangle around one segment, as (along, side) pairs in the order of a
+ * triangle strip. Along is 0 at the first point and 1 at the second. Side is -1 on one edge of the
+ * line and 1 on the other. A triangle strip makes a triangle of every three corners in a row, so
+ * four corners give the two triangles of the rectangle.
+ */
+const WIDE_CORNERS = new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]);
+
+/**
+ * The source of the vertex shader for a wide trace, in GLSL ES 3.00.
+ *
+ * A wide trace is drawn with instancing: one draw call draws the same four corners once per
+ * segment, and each such copy is an instance. An attribute with a divisor of 0 gives a value per
+ * corner, the same in every instance. An attribute with a divisor of 1 gives a value per instance.
+ * So `a_corner` says which corner the GPU computes, and `a_x0` to `a_y1` give the two points of the
+ * segment. The points of segment i are rows i and i + 1, so `a_x1` reads the same buffer as `a_x0`,
+ * one value further on.
+ *
+ * The shader moves both points into pixels of the lane, where a width is a plain distance. It then
+ * places the corner at half the width beside the segment. With round joins, the rectangle also
+ * reaches half the width past both points, for the round ends. With antialiasing, it reaches one
+ * pixel further, for the smoothed edge.
+ *
+ * - `u_size` is the size of the lane in device pixels.
+ * - `u_halfWidth` is half the width of the line, in device pixels.
+ * - `v_local` is a varying: an output of the vertex shader that the GPU interpolates between the
+ *   corners and gives to the fragment shader for each pixel. It is the place of the pixel relative
+ *   to the first point: along the segment, and across it.
+ * - `v_length` is the length of the segment. `flat` means the GPU does not interpolate it.
+ * - A segment with a `NaN` end is a gap. The shader moves all its corners outside clip space, so
+ *   the GPU draws nothing for it.
+ */
+const WIDE_VERTEX_SHADER_SOURCE = `#version 300 es
+layout(location = ${WIDE_CORNER}) in vec2 a_corner;
+layout(location = ${WIDE_X0}) in float a_x0;
+layout(location = ${WIDE_Y0}) in float a_y0;
+layout(location = ${WIDE_X1}) in float a_x1;
+layout(location = ${WIDE_Y1}) in float a_y1;
+uniform vec2 u_min;
+uniform vec2 u_max;
+uniform vec2 u_size;
+uniform float u_halfWidth;
+uniform bool u_round;
+uniform bool u_antialias;
+out vec2 v_local;
+flat out float v_length;
+void main() {
+  if (isnan(a_x0) || isnan(a_y0) || isnan(a_x1) || isnan(a_y1)) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    return;
+  }
+  vec2 p0 = (vec2(a_x0, a_y0) - u_min) / (u_max - u_min) * u_size;
+  vec2 p1 = (vec2(a_x1, a_y1) - u_min) / (u_max - u_min) * u_size;
+  vec2 delta = p1 - p0;
+  float len = length(delta);
+  vec2 along = len > 0.0 ? delta / len : vec2(1.0, 0.0);
+  vec2 across = vec2(-along.y, along.x);
+  float reach = u_halfWidth + (u_antialias ? 1.0 : 0.0);
+  float beyond = u_round ? reach : 0.0;
+  vec2 local = vec2(
+    a_corner.x * len + (a_corner.x * 2.0 - 1.0) * beyond,
+    a_corner.y * reach
+  );
+  v_local = local;
+  v_length = len;
+  vec2 pixel = p0 + along * local.x + across * local.y;
+  gl_Position = vec4(pixel / u_size * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+/**
+ * The source of the fragment shader for a wide trace, in GLSL ES 3.00.
+ *
+ * It measures how far the pixel lies from the line. With round joins, that is the distance to the
+ * nearest point of the segment, so the ends are half circles. With no joins, it is the distance
+ * across the segment. A pixel within half the width is covered. With antialiasing, a pixel at the
+ * edge is covered in part, from 1 half a pixel inside the edge to 0 half a pixel outside, and its
+ * alpha is the trace alpha times that share. `discard` drops a pixel that is not covered.
+ */
+const WIDE_FRAGMENT_SHADER_SOURCE = `#version 300 es
+precision highp float;
+uniform vec4 u_color;
+uniform float u_halfWidth;
+uniform bool u_round;
+uniform bool u_antialias;
+in vec2 v_local;
+flat in float v_length;
+out vec4 outColor;
+void main() {
+  float away = u_round
+    ? length(vec2(v_local.x - clamp(v_local.x, 0.0, v_length), v_local.y))
+    : abs(v_local.y);
+  float cover = u_antialias
+    ? clamp(u_halfWidth + 0.5 - away, 0.0, 1.0)
+    : (away <= u_halfWidth ? 1.0 : 0.0);
+  if (cover <= 0.0) {
+    discard;
+  }
+  float alpha = u_color.a * cover;
+  outColor = vec4(u_color.rgb * alpha, alpha);
 }
 `;
 
@@ -1100,14 +1261,20 @@ function compileShader(gl: WebGL2RenderingContext, type: GLenum, source: string)
  * fragment shader.
  *
  * @param gl The context that owns the program.
+ * @param vertexSource The GLSL source of the vertex shader.
+ * @param fragmentSource The GLSL source of the fragment shader.
  * @returns The linked program.
  * @throws When a shader does not compile, or when the program does not link.
  */
-function linkProgram(gl: WebGL2RenderingContext): WebGLProgram {
+function linkProgram(
+  gl: WebGL2RenderingContext,
+  vertexSource: string,
+  fragmentSource: string,
+): WebGLProgram {
   /** The compiled vertex shader. */
-  const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
+  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
   /** The compiled fragment shader. */
-  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
+  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
   /** The program that holds both shaders. */
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
@@ -1123,6 +1290,34 @@ function linkProgram(gl: WebGL2RenderingContext): WebGLProgram {
     throw new Error(`glscope could not link the shader program: ${log}`);
   }
   return program;
+}
+
+/** The program that draws wide traces, and where each of its uniforms lives. */
+interface WideProgram {
+  /** The linked program. */
+  program: WebGLProgram;
+  /** Where `u_min` lives: the corner of the visible area at the bottom left. */
+  uMin: WebGLUniformLocation | null;
+  /** Where `u_max` lives: the corner of the visible area at the top right. */
+  uMax: WebGLUniformLocation | null;
+  /** Where `u_color` lives: the colour of the trace. */
+  uColor: WebGLUniformLocation | null;
+  /** Where `u_size` lives: the size of the lane in device pixels. */
+  uSize: WebGLUniformLocation | null;
+  /** Where `u_halfWidth` lives: half the width of the line, in device pixels. */
+  uHalfWidth: WebGLUniformLocation | null;
+  /** Where `u_round` lives: whether the segments have round ends. */
+  uRound: WebGLUniformLocation | null;
+  /** Where `u_antialias` lives: whether the edges are smoothed. */
+  uAntialias: WebGLUniformLocation | null;
+}
+
+/** Where the corners of the visible area go, in the program of one trace. */
+interface VisibleAreaUniforms {
+  /** Where `u_min` lives. */
+  uMin: WebGLUniformLocation | null;
+  /** Where `u_max` lives. */
+  uMax: WebGLUniformLocation | null;
 }
 
 /**
@@ -1348,6 +1543,19 @@ export class Glscope {
   private uMax!: WebGLUniformLocation | null;
   /** Where the uniform `u_color` lives in the program. Set by `buildGpu`. */
   private uColor!: WebGLUniformLocation | null;
+  /** The program that draws wide traces, and where its uniforms live. Set by `buildGpu`. */
+  private wide!: WideProgram;
+  /** The buffer of the four corners of a segment, which every wide trace reads. */
+  private cornerBuffer!: WebGLBuffer;
+  /**
+   * The vertex array of the wide program. The corners are set once. The points of the segments are
+   * pointed at again in each draw call, because each call starts at another row.
+   */
+  private wideVertexArray!: WebGLVertexArrayObject;
+  /** How two segments of a wide trace meet. */
+  private joins: GlscopeJoins;
+  /** Whether the edges of a wide trace are smoothed. */
+  private antialias: boolean;
   /**
    * Whether the browser took the WebGL2 context away. The GPU resources are gone until the context
    * comes back, so the chart draws no traces in that time.
@@ -1516,6 +1724,8 @@ export class Glscope {
     }
     this.window = checkWindow(options.window ?? 5000);
     this.reduction = options.reduction ?? true;
+    this.joins = checkJoins(options.joins ?? 'round');
+    this.antialias = options.antialias ?? true;
     this.gridToggles = options.gridToggles ?? true;
     this.axisUnits = options.axisUnits ?? false;
     this.onGridChange = options.onGridChange;
@@ -1678,7 +1888,7 @@ export class Glscope {
    * @throws When a shader does not compile, or when the program does not link.
    */
   private buildGpu(gl: WebGL2RenderingContext): void {
-    this.program = linkProgram(gl);
+    this.program = linkProgram(gl, VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE);
     this.uMin = gl.getUniformLocation(this.program, 'u_min');
     this.uMax = gl.getUniformLocation(this.program, 'u_max');
     this.uColor = gl.getUniformLocation(this.program, 'u_color');
@@ -1697,6 +1907,33 @@ export class Glscope {
     // from one point to the next.
     gl.vertexAttribPointer(this.aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
     gl.vertexAttribPointer(this.aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
+    gl.bindVertexArray(null);
+
+    /** The wide program. */
+    const wide = linkProgram(gl, WIDE_VERTEX_SHADER_SOURCE, WIDE_FRAGMENT_SHADER_SOURCE);
+    this.wide = {
+      program: wide,
+      uMin: gl.getUniformLocation(wide, 'u_min'),
+      uMax: gl.getUniformLocation(wide, 'u_max'),
+      uColor: gl.getUniformLocation(wide, 'u_color'),
+      uSize: gl.getUniformLocation(wide, 'u_size'),
+      uHalfWidth: gl.getUniformLocation(wide, 'u_halfWidth'),
+      uRound: gl.getUniformLocation(wide, 'u_round'),
+      uAntialias: gl.getUniformLocation(wide, 'u_antialias'),
+    };
+    this.cornerBuffer = gl.createBuffer();
+    this.wideVertexArray = gl.createVertexArray();
+    gl.bindVertexArray(this.wideVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.cornerBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, WIDE_CORNERS, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(WIDE_CORNER);
+    // 2 floats per corner. The divisor stays 0, so each corner of an instance reads its own pair.
+    gl.vertexAttribPointer(WIDE_CORNER, 2, gl.FLOAT, false, 0, 0);
+    for (const location of [WIDE_X0, WIDE_Y0, WIDE_X1, WIDE_Y1]) {
+      gl.enableVertexAttribArray(location);
+      // A divisor of 1: the attribute moves on by one value per instance, not per corner.
+      gl.vertexAttribDivisor(location, 1);
+    }
     gl.bindVertexArray(null);
   }
 
@@ -4741,6 +4978,27 @@ export class Glscope {
   }
 
   /**
+   * Changes how two segments of a wide trace meet, and draws in the next frame.
+   *
+   * @param joins `'round'` for round ends, `'none'` for plain rectangles.
+   * @throws When it is not one of the two. The joins then stay as they were.
+   */
+  setJoins(joins: GlscopeJoins): void {
+    this.joins = checkJoins(joins);
+    this.requestDraw();
+  }
+
+  /**
+   * Turns the smoothing of the edges of wide traces on or off, and draws in the next frame.
+   *
+   * @param on Whether to smooth the edges.
+   */
+  setAntialias(on: boolean): void {
+    this.antialias = on;
+    this.requestDraw();
+  }
+
+  /**
    * Changes the visible span of x for live data, and draws in the next frame. The data stays.
    *
    * @param window The span, in the unit of x, such as 5000 for 5 s when x is in ms.
@@ -4829,7 +5087,11 @@ export class Glscope {
     }
     /** The number of points the GPU draws, summed over the traces. */
     let drawnPoints = 0;
-    gl.useProgram(this.program);
+    // Blending mixes a new pixel with the one already in the drawing buffer, so the edge of a wide
+    // line and a colour with alpha let what lies behind show through. The shaders write
+    // premultiplied colours, so the new pixel counts in full and covers the old one by its alpha.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     for (const lane of lanes) {
       /** The rectangle of the lane. */
@@ -4849,11 +5111,22 @@ export class Glscope {
         }
         /** The range of the trace's scale, the same in every lane that shows the scale. */
         const range = this.scales.get(this.scaleName(trace))!.range;
-        // The theme's boost moves the trace colour toward white or black, for contrast.
-        gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
+        /** Half the width of a wide trace in device pixels, or `null` for a plain line. */
+        const halfWidth =
+          trace.width === undefined || trace.width === 1
+            ? null
+            : (trace.width * this.pixelRatio) / 2;
+        /** Where the visible area goes, in the program of the trace. */
+        const uniforms = this.useTraceProgram(
+          gl,
+          // The theme's boost moves the trace colour toward white or black, for contrast.
+          boostColor(this.traceColors[index], this.theme.boost),
+          halfWidth,
+          rect,
+        );
         drawnPoints += reduce
-          ? this.drawReduced(gl, index, view, range, rect)
-          : this.drawEveryRow(gl, trace.column, span, view, range);
+          ? this.drawReduced(gl, index, view, range, rect, uniforms, halfWidth !== null)
+          : this.drawEveryRow(gl, trace.column, span, view, range, uniforms, halfWidth !== null);
       }
     }
     this.lastDraw = { visibleRows, drawnPoints, reduced: reduce };
@@ -5033,6 +5306,8 @@ export class Glscope {
    * @param view The visible x.
    * @param range The range of the trace's scale.
    * @param plot The plot area of its lane.
+   * @param uniforms Where the visible area goes, in the program of the trace.
+   * @param wide Whether the trace is drawn as triangles.
    * @returns The number of points drawn.
    */
   private drawReduced(
@@ -5041,6 +5316,8 @@ export class Glscope {
     view: View,
     range: [number, number],
     plot: PixelRect,
+    uniforms: VisibleAreaUniforms,
+    wide: boolean,
   ): number {
     /** The reduction of the trace. */
     const { points, count, originY } = this.reductions[index];
@@ -5056,8 +5333,17 @@ export class Glscope {
     // Every trace writes the same small buffer in turn. The GPU finishes one draw call before the
     // next write reaches it, so one buffer serves every trace.
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
-    gl.uniform2f(this.uMin, 0, range[0] - originY);
-    gl.uniform2f(this.uMax, view.xMax - view.xMin, range[1] - originY);
+    gl.uniform2f(uniforms.uMin, 0, range[0] - originY);
+    gl.uniform2f(uniforms.uMax, view.xMax - view.xMin, range[1] - originY);
+    if (wide) {
+      // x and y of a point lie side by side, 8 bytes per point: x at byte 0, y at byte 4.
+      this.drawWideRun(gl, this.reducedBuffer, 0, this.reducedBuffer, BYTES_PER_VALUE, {
+        stride: BYTES_PER_POINT,
+        first: 0,
+        count,
+      });
+      return count;
+    }
     gl.bindVertexArray(this.reducedVertexArray);
     gl.drawArrays(gl.LINE_STRIP, 0, count);
     gl.bindVertexArray(null);
@@ -5067,6 +5353,13 @@ export class Glscope {
   /**
    * Draws every row of one column, from the buffers that hold all of them. Nothing is uploaded.
    *
+   * @param gl The context.
+   * @param column The column of the trace.
+   * @param span Where the rows lie in the storage of every column.
+   * @param view The visible x.
+   * @param range The range of the trace's scale.
+   * @param uniforms Where the visible area goes, in the program of the trace.
+   * @param wide Whether the trace is drawn as triangles.
    * @returns The number of points drawn.
    */
   private drawEveryRow(
@@ -5075,6 +5368,8 @@ export class Glscope {
     span: RowSpan,
     view: View,
     range: [number, number],
+    uniforms: VisibleAreaUniforms,
+    wide: boolean,
   ): number {
     /** The origin of the uploaded x column. */
     const x0 = this.columnOrigins[0];
@@ -5082,8 +5377,23 @@ export class Glscope {
     const y0 = this.columnOrigins[column];
     // The visible range, shifted by the same origins as the points. Points outside it fall outside
     // clip space, and the GPU cuts them away.
-    gl.uniform2f(this.uMin, view.xMin - x0, range[0] - y0);
-    gl.uniform2f(this.uMax, view.xMax - x0, range[1] - y0);
+    gl.uniform2f(uniforms.uMin, view.xMin - x0, range[0] - y0);
+    gl.uniform2f(uniforms.uMax, view.xMax - x0, range[1] - y0);
+    if (wide) {
+      /** The buffer of x, and the buffer of the column. */
+      const [xBuffer, yBuffer] = [this.columnBuffers[0], this.columnBuffers[column]];
+      /** Draws the rows from slot `first` on, as triangles. */
+      const run = (first: number, count: number) =>
+        this.drawWideRun(gl, xBuffer, 0, yBuffer, 0, { stride: BYTES_PER_VALUE, first, count });
+      if (span.start === 0) {
+        run(0, span.count);
+      } else {
+        // The same two parts as the plain line below.
+        run(span.start, span.capacity - span.start + 1);
+        run(0, span.start);
+      }
+      return span.count;
+    }
     gl.bindVertexArray(this.columnVertexArrays[column]);
     if (span.start === 0) {
       // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
@@ -5098,6 +5408,78 @@ export class Glscope {
     }
     gl.bindVertexArray(null);
     return span.count;
+  }
+
+  /**
+   * Makes the program of a trace the current one, and gives it the colour and, for a wide trace,
+   * the width, the lane size, the joins and the antialiasing.
+   *
+   * @param gl The context.
+   * @param color The colour of the trace.
+   * @param halfWidth Half the width in device pixels, or `null` for a plain line.
+   * @param plot The plot area of the lane.
+   * @returns Where the visible area goes, in that program.
+   */
+  private useTraceProgram(
+    gl: WebGL2RenderingContext,
+    color: Rgba,
+    halfWidth: number | null,
+    plot: PixelRect,
+  ): VisibleAreaUniforms {
+    if (halfWidth === null) {
+      gl.useProgram(this.program);
+      gl.uniform4f(this.uColor, ...color);
+      return { uMin: this.uMin, uMax: this.uMax };
+    }
+    /** The wide program. */
+    const wide = this.wide;
+    gl.useProgram(wide.program);
+    gl.uniform4f(wide.uColor, ...color);
+    gl.uniform2f(wide.uSize, plot.width, plot.height);
+    gl.uniform1f(wide.uHalfWidth, halfWidth);
+    // A bool uniform is set as an int: 0 is false, 1 is true.
+    gl.uniform1i(wide.uRound, this.joins === 'round' ? 1 : 0);
+    gl.uniform1i(wide.uAntialias, this.antialias ? 1 : 0);
+    return { uMin: wide.uMin, uMax: wide.uMax };
+  }
+
+  /**
+   * Draws a run of rows as a wide line: one instance of the four corners per segment. Each
+   * attribute of a point is pointed at the row where the run starts, because WebGL2 has no way to
+   * start the instances at another row.
+   *
+   * @param gl The context.
+   * @param xBuffer The buffer that holds x.
+   * @param xOffset The byte of x in the first point of the buffer.
+   * @param yBuffer The buffer that holds y.
+   * @param yOffset The byte of y in the first point of the buffer.
+   * @param run The bytes from one point to the next, the first row and the number of rows.
+   */
+  private drawWideRun(
+    gl: WebGL2RenderingContext,
+    xBuffer: WebGLBuffer,
+    xOffset: number,
+    yBuffer: WebGLBuffer,
+    yOffset: number,
+    run: { stride: number; first: number; count: number },
+  ): void {
+    /** The number of segments: one fewer than the rows. */
+    const segments = run.count - 1;
+    if (segments < 1) {
+      return;
+    }
+    /** The byte where the first point of the run starts. */
+    const start = run.first * run.stride;
+    gl.bindVertexArray(this.wideVertexArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, xBuffer);
+    gl.vertexAttribPointer(WIDE_X0, 1, gl.FLOAT, false, run.stride, start + xOffset);
+    gl.vertexAttribPointer(WIDE_X1, 1, gl.FLOAT, false, run.stride, start + run.stride + xOffset);
+    gl.bindBuffer(gl.ARRAY_BUFFER, yBuffer);
+    gl.vertexAttribPointer(WIDE_Y0, 1, gl.FLOAT, false, run.stride, start + yOffset);
+    gl.vertexAttribPointer(WIDE_Y1, 1, gl.FLOAT, false, run.stride, start + run.stride + yOffset);
+    // 4 corners per instance, one instance per segment.
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, segments);
+    gl.bindVertexArray(null);
   }
 
   /**
@@ -5130,6 +5512,9 @@ export class Glscope {
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);
+    gl.deleteVertexArray(this.wideVertexArray);
+    gl.deleteBuffer(this.cornerBuffer);
+    gl.deleteProgram(this.wide.program);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.gl = null;
   }

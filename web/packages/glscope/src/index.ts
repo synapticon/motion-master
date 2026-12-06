@@ -7,6 +7,7 @@ export type {
   GlscopeCursors,
   GlscopeDataInfo,
   GlscopeHover,
+  GlscopeJoins,
   GlscopeLayout,
   GlscopeLimit,
   GlscopeOptions,

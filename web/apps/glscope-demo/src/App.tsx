@@ -23,72 +23,105 @@ import {
   type Waveform,
 } from './generator.ts';
 
-// The colours of the traces, in turn: ocean and red of the Synapticon theme, then colours far
-// from them and from each other.
-const TRACE_COLORS = [
-  '#00849b',
-  '#e0004d',
-  '#2e7d32',
-  '#f97316',
-  '#6a1b9a',
-  '#166fc0',
-  '#c9a000',
-  '#8c072f',
+/**
+ * A quantity that each drive of the demo sends, such as its position. Each quantity has its own
+ * scale, named after it, with its unit.
+ */
+interface Quantity {
+  name: string;
+  unit: string;
+  /** The colour of the quantity on the first drive. Each later drive gets a lighter shade. */
+  color: string;
+}
+
+/**
+ * The quantities the demo offers, in this order. The first colours are ocean and red of the
+ * Synapticon theme, then colours far from them and from each other.
+ */
+const QUANTITIES: Quantity[] = [
+  { name: 'Position', unit: 'inc', color: '#00849b' },
+  { name: 'Velocity', unit: 'rpm', color: '#e0004d' },
+  { name: 'Torque', unit: '‰', color: '#2e7d32' },
+  { name: 'Current', unit: 'A', color: '#f97316' },
+  { name: 'DC link voltage', unit: 'V', color: '#6a1b9a' },
+  { name: 'Temperature', unit: '°C', color: '#166fc0' },
+  { name: 'Following error', unit: 'inc', color: '#c9a000' },
+  { name: 'Digital input', unit: '', color: '#8c072f' },
 ];
 
 /**
- * The largest number of traces the demo offers: the target of the chart, 64 traces at 1 kHz, as in
- * a machine of 8 drives with 8 objects each.
+ * The largest number of drives the demo offers. 8 drives with 8 quantities each make 64 traces,
+ * the target of the chart at 1 kHz.
  */
-const MAX_TRACES = 64;
+const MAX_DRIVES = 8;
 
-/** The largest number of scales the demo offers. */
-const MAX_SCALES = 4;
+/** The largest number of quantities the demo offers, and so of scales. */
+const MAX_QUANTITIES = QUANTITIES.length;
 
-/** The unit of the traces on scale n of the demo, from 0, so each axis shows a unit. */
-const SCALE_UNITS = ['V', 'A', 'rpm', 'inc'];
-
-/** The name of scale n of the demo, from 0. */
+/** The name of scale n of the demo, from 0: the name of its quantity. */
 function scaleName(index: number): string {
-  return `Scale ${index + 1}`;
+  return QUANTITIES[index].name;
 }
 
-/** The largest number of groups, and of lanes by hand, the demo offers. */
-const MAX_GROUPS = 8;
+/** How far toward white the last of 8 drives moves the colour of its quantity. */
+const LAST_DRIVE_LIGHTEN = 0.6;
+
+/**
+ * Moves a hex colour of the form `#rrggbb` part of the way toward white.
+ *
+ * @param amount How far to move, from 0 to 1. 0 returns the colour, 1 returns white.
+ */
+function lighten(hex: string, amount: number): string {
+  /** The red, green and blue parts, each moved toward 255. */
+  const parts = [1, 3, 5].map((start) => {
+    const part = parseInt(hex.slice(start, start + 2), 16);
+    return Math.round(part + (255 - part) * amount);
+  });
+  return '#' + parts.map((part) => part.toString(16).padStart(2, '0')).join('');
+}
 
 /** The layouts the demo offers, with the label of each. */
 const LAYOUTS: [GlscopeLayout, string][] = [
   ['one', 'One plot'],
-  ['group', 'A lane per group'],
-  ['scale', 'A lane per scale'],
-  ['manual', 'Lanes by hand'],
+  ['group', 'A lane per drive'],
+  ['scale', 'A lane per quantity'],
+  ['manual', 'A lane per trace'],
 ];
 
-/**
- * How the demo spreads its traces: how many there are, and over how many scales, groups and lanes.
- */
+/** How many drives the demo shows, and how many quantities each drive sends. */
 interface TraceShape {
-  count: number;
-  scales: number;
-  groups: number;
-  lanes: number;
+  drives: number;
+  quantities: number;
+}
+
+/** The number of traces of a shape: one per drive and quantity. */
+function traceCount(shape: TraceShape): number {
+  return shape.drives * shape.quantities;
 }
 
 /**
- * The traces of the demo: trace n shows column n, in its own colour, on scale n, in group n and in
- * lane n, each modulo its count. Each trace is the generator shifted in phase, so the traces lie
- * side by side.
+ * The traces of the demo, drive by drive: drive d sends quantities 1 to n, in columns
+ * d × n + 1 to d × n + n. The drive is the group of the trace, the quantity its scale, and the
+ * pair its lane by hand.
  */
 function demoTraces(shape: TraceShape): GlscopeTrace[] {
-  return Array.from({ length: shape.count }, (_, index) => ({
-    column: index + 1,
-    label: `Trace ${index + 1}`,
-    color: TRACE_COLORS[index % TRACE_COLORS.length],
-    unit: SCALE_UNITS[index % shape.scales],
-    scale: scaleName(index % shape.scales),
-    group: `Group ${(index % shape.groups) + 1}`,
-    lane: `Lane ${(index % shape.lanes) + 1}`,
-  }));
+  return Array.from({ length: traceCount(shape) }, (_, index) => {
+    /** The drive of the trace, from 0. */
+    const drive = Math.floor(index / shape.quantities);
+    /** The quantity of the trace. */
+    const quantity = QUANTITIES[index % shape.quantities];
+    /** The name of the trace, such as "Drive 2 Velocity". */
+    const label = `Drive ${drive + 1} ${quantity.name}`;
+    return {
+      column: index + 1,
+      label,
+      color: lighten(quantity.color, (LAST_DRIVE_LIGHTEN * drive) / (MAX_DRIVES - 1)),
+      unit: quantity.unit,
+      scale: quantity.name,
+      group: `Drive ${drive + 1}`,
+      lane: label,
+    };
+  });
 }
 
 /** One scale as the scale panel holds it: the side, the range as typed, and the axis switch. */
@@ -102,7 +135,7 @@ interface ScaleRow {
 }
 
 /** The scale rows at start: the sides alternate, so axes appear on both sides. */
-const DEFAULT_SCALE_ROWS: ScaleRow[] = Array.from({ length: MAX_SCALES }, (_, index) => ({
+const DEFAULT_SCALE_ROWS: ScaleRow[] = Array.from({ length: MAX_QUANTITIES }, (_, index) => ({
   side: index % 2 === 0 ? 'left' : 'right',
   minText: '-1.2',
   maxText: '1.2',
@@ -625,13 +658,12 @@ export default function App() {
   const generatorsRef = useRef(newGenerators(1));
   // The page time at which the generators' time 0 lies. Run and every restart set it.
   const startRef = useRef(0);
-  // The number of traces as typed, and the traces of the chart.
-  const [traceCountText, setTraceCountText] = useState('1');
-  // How the traces spread, and the traces of the chart.
-  const shapeRef = useRef<TraceShape>({ count: 1, scales: 1, groups: 1, lanes: 1 });
+  // The numbers of drives and quantities as typed, the shape they make, and the traces of the
+  // chart.
+  const [driveCountText, setDriveCountText] = useState('1');
+  const [quantityCountText, setQuantityCountText] = useState('1');
+  const shapeRef = useRef<TraceShape>({ drives: 1, quantities: 1 });
   const tracesRef = useRef<GlscopeTrace[]>(demoTraces(shapeRef.current));
-  const [groupCountText, setGroupCountText] = useState('1');
-  const [laneCountText, setLaneCountText] = useState('1');
   const [layout, setLayout] = useState<GlscopeLayout>('one');
   const layoutRef = useRef<GlscopeLayout>('one');
   // The lane gap as typed, and the last valid gap.
@@ -650,11 +682,8 @@ export default function App() {
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
   const reductionRef = useRef(true);
-  // The y range as typed, and the last valid range.
-  // The scales as typed, how many of them are used, and the scales of the chart.
+  // The scales as typed, and the scales of the chart: one per quantity in use.
   const [scaleRows, setScaleRows] = useState(DEFAULT_SCALE_ROWS);
-  const [scaleCountText, setScaleCountText] = useState('1');
-  const scaleCountRef = useRef(1);
   const scalesRef = useRef(toScales(DEFAULT_SCALE_ROWS, 1));
   const [scaleError, setScaleError] = useState<string | null>(null);
   const [gridToggles, setGridToggles] = useState(true);
@@ -775,33 +804,25 @@ export default function App() {
   }
 
   /**
-   * Takes a new number of traces. The data then has another number of columns, so the chart is
-   * cleared and live data starts again. Running stays as it was.
+   * Takes a typed number of drives or of quantities, from 1 to its largest. The data then has
+   * another number of columns, so the chart is cleared and live data starts again. Running stays
+   * as it was. A new number of quantities is also a new number of scales.
    */
-  function changeTraceCount(text: string) {
-    setTraceCountText(text);
+  function changeShape(field: keyof TraceShape, text: string) {
+    (field === 'drives' ? setDriveCountText : setQuantityCountText)(text);
     const count = positiveInteger(text);
-    if (count === undefined || count > MAX_TRACES || count === tracesRef.current.length) {
+    /** The largest number the field takes. */
+    const largest = field === 'drives' ? MAX_DRIVES : MAX_QUANTITIES;
+    if (count === undefined || count > largest || count === shapeRef.current[field]) {
       return;
     }
-    reshapeTraces({ count });
-    clearData();
-  }
-
-  /** Gives the traces a new shape, and the chart the new traces. No data changes. */
-  function reshapeTraces(change: Partial<TraceShape>) {
-    shapeRef.current = { ...shapeRef.current, ...change };
+    shapeRef.current = { ...shapeRef.current, [field]: count };
+    if (field === 'quantities') {
+      applyScales(scaleRows);
+    }
     tracesRef.current = demoTraces(shapeRef.current);
     scopeRef.current?.setTraces(tracesRef.current);
-  }
-
-  /** Takes a typed count of groups or of lanes by hand, from 1 to `MAX_GROUPS`. */
-  function changeSpread(field: 'groups' | 'lanes', text: string) {
-    (field === 'groups' ? setGroupCountText : setLaneCountText)(text);
-    const count = positiveInteger(text);
-    if (count !== undefined && count <= MAX_GROUPS) {
-      reshapeTraces({ [field]: count });
-    }
+    clearData();
   }
 
   function changeLayout(next: GlscopeLayout) {
@@ -833,39 +854,23 @@ export default function App() {
   }
 
   /**
-   * Gives the scale rows to the chart, and moves the traces onto the scales in use. A bad value
-   * shows its message and keeps the chart's scales.
+   * Gives the scale rows of the quantities in use to the chart. A bad value shows its message and
+   * keeps the chart's scales.
    */
-  function applyScales(rows: ScaleRow[], count: number) {
+  function applyScales(rows: ScaleRow[]) {
     setScaleRows(rows);
     try {
-      const scales = toScales(rows, count);
+      const scales = toScales(rows, shapeRef.current.quantities);
       scopeRef.current?.setScales(scales);
       scalesRef.current = scales;
       setScaleError(null);
     } catch (error) {
       setScaleError((error as Error).message);
-      return;
-    }
-    if (count !== scaleCountRef.current) {
-      scaleCountRef.current = count;
-      reshapeTraces({ scales: count });
     }
   }
 
   function changeScaleRow(index: number, change: Partial<ScaleRow>) {
-    applyScales(
-      scaleRows.map((row, place) => (place === index ? { ...row, ...change } : row)),
-      scaleCountRef.current,
-    );
-  }
-
-  function changeScaleCount(text: string) {
-    setScaleCountText(text);
-    const count = positiveInteger(text);
-    if (count !== undefined && count <= MAX_SCALES) {
-      applyScales(scaleRows, count);
-    }
+    applyScales(scaleRows.map((row, place) => (place === index ? { ...row, ...change } : row)));
   }
 
   /**
@@ -885,7 +890,6 @@ export default function App() {
         minText: round(settings.min - margin),
         maxText: round(settings.max + margin),
       })),
-      scaleCountRef.current,
     );
   }
 
@@ -943,9 +947,14 @@ export default function App() {
             Clear
           </Button>
           <NumberField
-            label={`Traces (1 to ${MAX_TRACES})`}
-            value={traceCountText}
-            onChange={changeTraceCount}
+            label={`Drives (1 to ${MAX_DRIVES})`}
+            value={driveCountText}
+            onChange={(text) => changeShape('drives', text)}
+          />
+          <NumberField
+            label={`Quantities (1 to ${MAX_QUANTITIES})`}
+            value={quantityCountText}
+            onChange={(text) => changeShape('quantities', text)}
           />
           {/* A fixed width, so the controls after it do not move when the label changes. */}
           <Button className={`${CONTROL} w-[168px]`} onClick={switchReduction}>
@@ -980,21 +989,6 @@ export default function App() {
             min={0}
             onChange={changeLaneGap}
           />
-          <NumberField
-            label={`Groups (1 to ${MAX_GROUPS})`}
-            value={groupCountText}
-            onChange={(text) => changeSpread('groups', text)}
-          />
-          <NumberField
-            label={`Lanes by hand (1 to ${MAX_GROUPS})`}
-            value={laneCountText}
-            onChange={(text) => changeSpread('lanes', text)}
-          />
-          <NumberField
-            label={`Scales (1 to ${MAX_SCALES})`}
-            value={scaleCountText}
-            onChange={changeScaleCount}
-          />
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             y labels
             <select
@@ -1012,9 +1006,9 @@ export default function App() {
             Grid toggles
           </label>
         </div>
-        {scaleRows.slice(0, scaleCountRef.current).map((row, index) => (
+        {scaleRows.slice(0, shapeRef.current.quantities).map((row, index) => (
           <div key={index} className="flex flex-wrap items-end gap-3">
-            <span className="flex h-[38px] w-[72px] items-center text-sm">{scaleName(index)}</span>
+            <span className="flex h-[38px] w-[144px] items-center text-sm">{scaleName(index)}</span>
             <label className="flex flex-col gap-1 text-xs text-grey-600">
               Side
               <select

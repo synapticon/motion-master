@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { nextAutoRange, snappedRange } from '../src/autorange.ts';
 
 describe('snappedRange', () => {
-  it('widens the range with its margin to the next tick', () => {
+  it('widens the range with its margin to the next step', () => {
     // 0 to 100 with 5 % is -5 to 105, and the ticks of that range are 20 apart.
     expect(snappedRange(0, 100, 0.05, 6)).toEqual([-20, 120]);
   });
 
-  it('keeps an end that is already a tick', () => {
+  it('keeps an end that is already a step', () => {
     expect(snappedRange(-100, 100, 0, 4)).toEqual([-100, 100]);
   });
 

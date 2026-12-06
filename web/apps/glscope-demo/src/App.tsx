@@ -218,6 +218,8 @@ interface ScaleRow {
   axis: boolean;
   // 'auto' leaves `grid` unset, so the chart picks: the first scale of a lane draws its grid.
   grid: 'auto' | 'on' | 'off';
+  // Whether the range follows the data. The chart then writes each new range into the row.
+  auto: boolean;
 }
 
 /**
@@ -245,6 +247,7 @@ const DEFAULT_SCALE_ROWS: ScaleRow[] = QUANTITIES.map((quantity, index) => ({
   ...fittedRange(quantity.settings),
   axis: true,
   grid: 'auto',
+  auto: false,
 }));
 
 /**
@@ -264,6 +267,7 @@ function toScales(rows: ScaleRow[], count: number): Record<string, GlscopeScale>
       range: [Number(row.minText), Number(row.maxText)],
       axis: row.axis,
       grid: row.grid === 'auto' ? undefined : row.grid === 'on',
+      auto: row.auto,
     };
   });
   return scales;
@@ -388,6 +392,8 @@ interface ViewStyle {
   minXSpan: number;
   /** The width after one notch of the mouse wheel toward the screen, as a share of the width. */
   wheelZoomFactor: number;
+  /** How long the data must fit a smaller range before an auto scale shrinks, in ms. */
+  autoShrinkDelay: number;
 }
 
 /** The info line under the controls. */
@@ -1079,6 +1085,7 @@ function Chart({
       panStep: viewStyleRef.current.panStep,
       minXSpan: viewStyleRef.current.minXSpan,
       wheelZoomFactor: viewStyleRef.current.wheelZoomFactor,
+      autoShrinkDelay: viewStyleRef.current.autoShrinkDelay,
       keys: keysRef.current,
       yTickFormat: yFormatRef.current,
       capacity,
@@ -1205,12 +1212,14 @@ export default function App() {
     panStep: '0.1',
     minXSpan: '1',
     wheelZoomFactor: '0.9',
+    autoShrinkDelay: '1000',
   });
   const viewStyleRef = useRef<ViewStyle>({
     zoomStep: 0.8,
     panStep: 0.1,
     minXSpan: 1,
     wheelZoomFactor: 0.9,
+    autoShrinkDelay: 1000,
   });
   const [viewError, setViewError] = useState<string | null>(null);
   // The key fields as typed, the keys the chart took, and the message of a bad key.
@@ -1472,6 +1481,8 @@ export default function App() {
         scopeRef.current?.setPanStep(value);
       } else if (field === 'wheelZoomFactor') {
         scopeRef.current?.setWheelZoomFactor(value);
+      } else if (field === 'autoShrinkDelay') {
+        scopeRef.current?.setAutoShrinkDelay(value);
       } else {
         scopeRef.current?.setMinXSpan(value);
       }
@@ -1805,6 +1816,14 @@ export default function App() {
               />
               Axis visible
             </label>
+            <label className="flex h-[38px] items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={row.auto}
+                onChange={(event) => changeScaleRow(index, { auto: event.target.checked })}
+              />
+              Auto range
+            </label>
             <label className="flex flex-col gap-1 text-xs text-grey-600">
               Grid
               <select
@@ -1887,6 +1906,11 @@ export default function App() {
             label="Wheel zoom factor"
             value={viewTexts.wheelZoomFactor}
             onChange={(text) => changeViewField('wheelZoomFactor', text)}
+          />
+          <ValueField
+            label="Auto shrink delay (ms)"
+            value={viewTexts.autoShrinkDelay}
+            onChange={(text) => changeViewField('autoShrinkDelay', text)}
           />
         </div>
         {viewError !== null && <p className="text-sm text-status-bad">{viewError}</p>}

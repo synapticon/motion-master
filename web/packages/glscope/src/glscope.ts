@@ -1,4 +1,5 @@
 import { mixColor, parseHexColor, toCssColor, type Rgba } from './color.ts';
+import { nextAutoRange, snappedRange } from './autorange.ts';
 import { fitRange, visibleMinMax } from './fit.ts';
 import { gridShown } from './grid.ts';
 import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from './keys.ts';
@@ -160,6 +161,11 @@ export interface GlscopeOptions {
    * click on it gives. `setKeys` changes them.
    */
   keys?: GlscopeKeys;
+  /**
+   * How long the data must fit a smaller range before an auto scale shrinks, in ms. 1000 when not
+   * set. 0 shrinks at once. `setAutoShrinkDelay` changes it.
+   */
+  autoShrinkDelay?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -228,9 +234,19 @@ export interface GlscopeScale {
    * `setScaleGrid` changes it later, and so does a click on its grid toggle.
    */
   grid?: boolean;
+  /**
+   * Whether the range follows the data in the visible x: from its smallest to its largest value,
+   * with a margin, widened to a round step. It grows at once and shrinks after the chart option
+   * `autoShrinkDelay`. `range` is the range before there is data. Off when not set.
+   * `setScaleAuto` changes it.
+   */
+  auto?: boolean;
 }
 
-/** A scale after the check: `axis` filled in, `grid` still unset when the page did not set it. */
+/**
+ * A scale after the check: `axis` and `auto` filled in, `grid` still unset when the page did not
+ * set it.
+ */
 type CheckedScale = Required<Omit<GlscopeScale, 'grid'>> & { grid: boolean | undefined };
 
 /** The scales when the page sets none. */
@@ -254,12 +270,16 @@ function checkScales(scales: Record<string, GlscopeScale>): Map<string, CheckedS
     if (scale.grid !== undefined && typeof scale.grid !== 'boolean') {
       throw new Error(`glscope scale ${name} needs a grid of true or false, not ${scale.grid}`);
     }
+    if (scale.auto !== undefined && typeof scale.auto !== 'boolean') {
+      throw new Error(`glscope scale ${name} needs an auto of true or false, not ${scale.auto}`);
+    }
     try {
       checked.set(name, {
         side: scale.side,
         range: checkRange(scale.range),
         axis: scale.axis ?? true,
         grid: scale.grid,
+        auto: scale.auto ?? false,
       });
     } catch (error) {
       throw new Error(`glscope scale ${name}: ${(error as Error).message}`, { cause: error });
@@ -436,6 +456,22 @@ const DEFAULT_WHEEL_ZOOM_FACTOR = 0.9;
 
 /** The margin that a fit of y leaves on each side, as a share of the range of the data. */
 const FIT_MARGIN = 0.05;
+
+/** About how many round steps an auto range holds. It widens to the next step on each side. */
+const AUTO_DIVISIONS = 20;
+
+/** How long the data must fit a smaller range before an auto scale shrinks, in ms, by default. */
+const DEFAULT_AUTO_SHRINK_DELAY = 1000;
+
+/** The reduced points of one trace, kept from the reduction to the draw of the same frame. */
+interface Reduction {
+  /** The points, as x, y, x, y, …, relative to the left edge of the view and to `originY`. */
+  points: Float32Array;
+  /** The number of points written. */
+  count: number;
+  /** The y the points are relative to. */
+  originY: number;
+}
 
 /** The gap before `B−A` in a hover label when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_DELTA_GAP = 12;
@@ -1041,10 +1077,17 @@ export class Glscope {
   /** The number of points `reducedBuffer` has room for. It grows when the plot grows. */
   private reducedRoom = 0;
   /**
-   * The reduced points on the CPU, before the upload. They are kept between draws, so a draw
-   * allocates nothing.
+   * The reduced points of each trace, by its place in the list of traces, on the CPU before the
+   * upload. The reduction runs before the axes are drawn, because an auto scale takes its range
+   * from it. The storage is kept between draws, so a draw allocates nothing.
    */
-  private reducedPoints = new Float32Array(0);
+  private reductions: Reduction[] = [];
+  /** How long the data must fit a smaller range before an auto scale shrinks, in ms. */
+  private autoShrinkDelay: number;
+  /** Since when the data of each auto scale fits a smaller range, in ms, by name. */
+  private shrinkSince = new Map<string, number | null>();
+  /** The timer that draws again when an auto scale may shrink, or `null` when none waits. */
+  private shrinkTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Where the uniform `u_min` lives in the program. A uniform is set through its location. The
    * location is `null` when the linker removed a uniform that the shader does not use.
@@ -1163,6 +1206,11 @@ export class Glscope {
     this.panStep = checkShare(options.panStep ?? DEFAULT_PAN_STEP, 'pan step');
     this.minXSpan = checkPositive(options.minXSpan ?? DEFAULT_MIN_X_SPAN, 'smallest x span');
     this.keys = mergeKeys(options.keys ?? {});
+    this.autoShrinkDelay = checkSize(
+      options.autoShrinkDelay ?? DEFAULT_AUTO_SHRINK_DELAY,
+      'auto shrink delay',
+      0,
+    );
     this.wheelZoomFactor = checkShare(
       options.wheelZoomFactor ?? DEFAULT_WHEEL_ZOOM_FACTOR,
       'wheel zoom factor',
@@ -3602,6 +3650,7 @@ export class Glscope {
    */
   setScales(scales: Record<string, GlscopeScale>): void {
     this.scales = checkScales(scales);
+    this.shrinkSince.clear();
     this.keepHomeRanges();
     this.requestDraw();
   }
@@ -3677,6 +3726,36 @@ export class Glscope {
    */
   setKeys(keys: GlscopeKeys): void {
     this.keys = mergeKeys(keys);
+  }
+
+  /**
+   * Turns the auto range of one scale on or off, and draws in the next frame. Turned off, the
+   * scale keeps the range it has.
+   *
+   * @param name The name of the scale.
+   * @param on Whether the range follows the data.
+   * @throws When the scale does not exist.
+   */
+  setScaleAuto(name: string, on: boolean): void {
+    /** The scale. */
+    const scale = this.scales.get(name);
+    if (scale === undefined) {
+      throw new Error(`glscope has no scale ${name}`);
+    }
+    scale.auto = on;
+    this.shrinkSince.delete(name);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes how long the data must fit a smaller range before an auto scale shrinks.
+   *
+   * @param delay The time, in ms. 0 shrinks at once.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setAutoShrinkDelay(delay: number): void {
+    this.autoShrinkDelay = checkSize(delay, 'auto shrink delay', 0);
+    this.requestDraw();
   }
 
   /** Makes x follow the data again, after a zoom, a pan or a hold. */
@@ -3810,6 +3889,27 @@ export class Glscope {
     const view = this.view();
     this.lastLanes = lanes;
     this.lastView = view;
+    /** Where the rows lie in the storage of every column. */
+    const span = this.rowSpan();
+    /** The number of data columns, x included. */
+    const columns = this.columnCount();
+    /** The number of rows inside the visible x. Two binary searches count them. */
+    const visibleRows =
+      view === null
+        ? 0
+        : lowerBound(this.searchX, span, view.xMax) - lowerBound(this.searchX, span, view.xMin);
+    /**
+     * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
+     * column, they paint the same picture with far fewer points.
+     */
+    const reduce = view !== null && this.reduction && visibleRows > 2 * lanes[0].rect.width;
+    // The reduction and the auto ranges come first, because the axes show the auto ranges.
+    if (view !== null && reduce) {
+      this.reduceTraces(lanes, span, view, columns);
+    }
+    if (view !== null) {
+      this.updateAutoRanges(lanes, span, view, columns, reduce);
+    }
     this.drawAxes(lanes, view);
     this.drawOverlay();
     // The traces canvas clears to transparent, so the axes canvas behind shows through wherever
@@ -3821,20 +3921,8 @@ export class Glscope {
       this.lastDraw = { visibleRows: 0, drawnPoints: 0, reduced: false };
       return;
     }
-    /** Where the rows lie in the storage of every column. */
-    const span = this.rowSpan();
-    /** The number of rows inside the visible x. Two binary searches count them. */
-    const visibleRows =
-      lowerBound(this.searchX, span, view.xMax) - lowerBound(this.searchX, span, view.xMin);
-    /**
-     * Whether to draw the min and max of each pixel column: when more than 2 rows fall on one
-     * column, they paint the same picture with far fewer points.
-     */
-    const reduce = this.reduction && visibleRows > 2 * lanes[0].rect.width;
     /** The number of points the GPU draws, summed over the traces. */
     let drawnPoints = 0;
-    /** The number of data columns, x included. */
-    const columns = this.columnCount();
     gl.useProgram(this.program);
 
     for (const lane of lanes) {
@@ -3858,7 +3946,7 @@ export class Glscope {
         // The theme's boost moves the trace colour toward white or black, for contrast.
         gl.uniform4f(this.uColor, ...boostColor(this.traceColors[index], this.theme.boost));
         drawnPoints += reduce
-          ? this.drawReduced(gl, trace.column, span, view, range, rect)
+          ? this.drawReduced(gl, index, view, range, rect)
           : this.drawEveryRow(gl, trace.column, span, view, range);
       }
     }
@@ -3866,40 +3954,190 @@ export class Glscope {
   }
 
   /**
-   * Draws one column as the min and max of each pixel column. The points are relative to the left
-   * edge of the view, which moves with the view, so x keeps its small steps after a long live run.
-   * y is relative to the middle of the visible y, so a y range far from 0, such as a position of a
-   * billion counts, keeps its small steps too.
+   * Reduces every trace that a lane draws to the min and max of each pixel column. The points are
+   * relative to the left edge of the view, which moves with the view, so x keeps its small steps
+   * after a long live run. y is relative to the origin of the trace's column, a value of its data,
+   * so a y far from 0, such as a position of a billion counts, keeps its small steps too.
    *
+   * @param lanes The lanes.
+   * @param span Where the rows lie in the storage of every column.
+   * @param view The visible x.
+   * @param columns The number of data columns, x included.
+   */
+  private reduceTraces(lanes: Lane[], span: RowSpan, view: View, columns: number): void {
+    /** The number of pixel columns, the same in every lane. */
+    const width = lanes[0].rect.width;
+    /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
+    const room = 2 * width + 4;
+    for (const lane of lanes) {
+      for (const index of lane.traces) {
+        /** The column of the trace. */
+        const column = this.traces[index].column;
+        if (column >= columns) {
+          continue;
+        }
+        /** The reduction of the trace, kept from the last draw. */
+        const reduction = (this.reductions[index] ??= {
+          points: new Float32Array(0),
+          count: 0,
+          originY: 0,
+        });
+        if (reduction.points.length < room * 2) {
+          reduction.points = new Float32Array(room * 2);
+        }
+        reduction.originY = this.columnOrigins[column];
+        reduction.count = reduceMinMax(
+          this.columnStorage(0),
+          this.searchX,
+          this.columnStorage(column),
+          span,
+          view.xMin,
+          view.xMax,
+          width,
+          [view.xMin, reduction.originY],
+          reduction.points,
+        );
+      }
+    }
+  }
+
+  /**
+   * The smallest and the largest value of a reduced trace inside the visible x. The points of the
+   * rows just outside both edges are left out.
+   *
+   * @param index The place of the trace in the list of traces.
+   * @param view The visible x.
+   * @returns The smallest and the largest value, or `null` when no point has a value.
+   */
+  private reducedMinMax(index: number, view: View): [number, number] | null {
+    /** The reduction of the trace. */
+    const { points, count, originY } = this.reductions[index];
+    /** The width of the view, in the x of the points. */
+    const width = view.xMax - view.xMin;
+    /** The smallest and the largest value so far, relative to the origin. */
+    let [min, max] = [Infinity, -Infinity];
+    for (let point = 0; point < count; point++) {
+      /** The x and the y of the point. */
+      const [x, y] = [points[point * 2], points[point * 2 + 1]];
+      if (x < 0 || x > width || Number.isNaN(y)) {
+        continue;
+      }
+      [min, max] = [Math.min(min, y), Math.max(max, y)];
+    }
+    return min <= max ? [min + originY, max + originY] : null;
+  }
+
+  /**
+   * Sets the range of every auto scale from the data in the visible x, with the rules of
+   * `nextAutoRange`. Each new range is reported through `onScaleRange`. While a scale waits to
+   * shrink, a timer draws again when the wait ends, because fixed data draws only on a change.
+   *
+   * @param lanes The lanes.
+   * @param span Where the rows lie in the storage of every column.
+   * @param view The visible x.
+   * @param columns The number of data columns, x included.
+   * @param reduced Whether the traces are reduced in this draw.
+   */
+  private updateAutoRanges(
+    lanes: Lane[],
+    span: RowSpan,
+    view: View,
+    columns: number,
+    reduced: boolean,
+  ): void {
+    /** The time now, in ms. */
+    const now = performance.now();
+    /** The shortest wait until a scale may shrink, in ms. */
+    let wait = Infinity;
+    for (const [name, scale] of this.scales) {
+      if (!scale.auto) {
+        continue;
+      }
+      /** The smallest and the largest value of the scale's traces so far. */
+      let [min, max] = [Infinity, -Infinity];
+      for (const lane of lanes) {
+        if (!lane.scales.includes(name)) {
+          continue;
+        }
+        for (const index of lane.traces) {
+          /** The trace. */
+          const trace = this.traces[index];
+          if (this.scaleName(trace) !== name || trace.column >= columns) {
+            continue;
+          }
+          /** The smallest and the largest value of the trace. */
+          const found = reduced
+            ? this.reducedMinMax(index, view)
+            : visibleMinMax(
+                this.columnStorage(0),
+                this.searchX,
+                this.columnStorage(trace.column),
+                span,
+                view.xMin,
+                view.xMax,
+              );
+          if (found !== null) {
+            [min, max] = [Math.min(min, found[0]), Math.max(max, found[1])];
+          }
+        }
+      }
+      if (!(min <= max)) {
+        continue;
+      }
+      /** The range the data needs now. */
+      const wanted = snappedRange(min, max, FIT_MARGIN, AUTO_DIVISIONS);
+      /** The next range, and since when the data fits a smaller one. */
+      const next = nextAutoRange(
+        { range: scale.range, shrinkSince: this.shrinkSince.get(name) ?? null },
+        wanted,
+        now,
+        this.autoShrinkDelay,
+      );
+      this.shrinkSince.set(name, next.shrinkSince);
+      if (next.range[0] !== scale.range[0] || next.range[1] !== scale.range[1]) {
+        scale.range = next.range;
+        this.onScaleRange?.(name, [next.range[0], next.range[1]]);
+      }
+      if (next.shrinkSince !== null) {
+        wait = Math.min(wait, next.shrinkSince + this.autoShrinkDelay - now);
+      }
+    }
+    if (this.shrinkTimer !== null) {
+      clearTimeout(this.shrinkTimer);
+      this.shrinkTimer = null;
+    }
+    if (wait < Infinity) {
+      this.shrinkTimer = setTimeout(
+        () => {
+          this.shrinkTimer = null;
+          this.requestDraw();
+        },
+        Math.max(0, wait) + 1,
+      );
+    }
+  }
+
+  /**
+   * Draws one trace from its reduced points, which `reduceTraces` wrote in this draw.
+   *
+   * @param gl The context.
+   * @param index The place of the trace in the list of traces.
+   * @param view The visible x.
+   * @param range The range of the trace's scale.
+   * @param plot The plot area of its lane.
    * @returns The number of points drawn.
    */
   private drawReduced(
     gl: WebGL2RenderingContext,
-    column: number,
-    span: RowSpan,
+    index: number,
     view: View,
     range: [number, number],
     plot: PixelRect,
   ): number {
-    /** The point the reduced points are relative to. */
-    const origin: [number, number] = [view.xMin, (range[0] + range[1]) / 2];
-    /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
+    /** The reduction of the trace. */
+    const { points, count, originY } = this.reductions[index];
+    /** The most points a reduction can write. */
     const room = 2 * plot.width + 4;
-    if (this.reducedPoints.length < room * 2) {
-      this.reducedPoints = new Float32Array(room * 2);
-    }
-    /** The number of points the reduction wrote. */
-    const points = reduceMinMax(
-      this.columnStorage(0),
-      this.searchX,
-      this.columnStorage(column),
-      span,
-      view.xMin,
-      view.xMax,
-      plot.width,
-      origin,
-      this.reducedPoints,
-    );
     gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
     if (this.reducedRoom < room) {
       // The buffer grows only when the plot grows. STREAM_DRAW tells the driver that the data is
@@ -3909,13 +4147,13 @@ export class Glscope {
     }
     // Every trace writes the same small buffer in turn. The GPU finishes one draw call before the
     // next write reaches it, so one buffer serves every trace.
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.reducedPoints, 0, points * 2);
-    gl.uniform2f(this.uMin, 0, range[0] - origin[1]);
-    gl.uniform2f(this.uMax, view.xMax - view.xMin, range[1] - origin[1]);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
+    gl.uniform2f(this.uMin, 0, range[0] - originY);
+    gl.uniform2f(this.uMax, view.xMax - view.xMin, range[1] - originY);
     gl.bindVertexArray(this.reducedVertexArray);
-    gl.drawArrays(gl.LINE_STRIP, 0, points);
+    gl.drawArrays(gl.LINE_STRIP, 0, count);
     gl.bindVertexArray(null);
-    return points;
+    return count;
   }
 
   /**
@@ -3968,6 +4206,10 @@ export class Glscope {
     }
     this.resizeObserver.disconnect();
     this.root.remove();
+    if (this.shrinkTimer !== null) {
+      clearTimeout(this.shrinkTimer);
+      this.shrinkTimer = null;
+    }
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
       this.frame = null;

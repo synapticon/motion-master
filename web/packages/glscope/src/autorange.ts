@@ -1,6 +1,7 @@
 // The auto range of a scale: the range that follows the data in the visible x. It is widened to
-// the next tick on each side, so the axis labels stay round and the range changes only when the
-// data crosses a tick. It grows at once, so no value leaves the plot, and shrinks only after the
+// a round step on each side, so the range changes only when the data crosses a step. The step is
+// fine, about a twentieth of the range, so a short lane with few ticks does not waste half its
+// height. It grows at once, so no value leaves the plot, and shrinks only after the
 // data fitted a smaller range for a while, so noisy live data does not make the axis restless.
 // These are pure functions, so the rules are tested without a canvas.
 
@@ -8,24 +9,26 @@ import { fitRange } from './fit.ts';
 import { ticks } from './ticks.ts';
 
 /**
- * The range for data from `min` to `max`: a margin on each side, then widened to the next tick.
+ * The range for data from `min` to `max`: a margin on each side, then widened to the next
+ * multiple of a round step, 1, 2 or 5 times a power of ten.
  *
  * @param min The smallest value.
  * @param max The largest value.
  * @param margin The margin on each side, as a share of the distance between the two values.
- * @param maxTicks About how many ticks fit on the axis, as `ticks` takes it.
- * @returns The range, bottom and top. Both ends are ticks.
+ * @param divisions About how many steps the range holds, as `ticks` takes its `maxTicks`. More
+ *   steps waste less height and change the range more often.
+ * @returns The range, bottom and top. Both ends are multiples of the step.
  */
 export function snappedRange(
   min: number,
   max: number,
   margin: number,
-  maxTicks: number,
+  divisions: number,
 ): [number, number] {
   /** The range with its margin. */
   const [low, high] = fitRange(min, max, margin);
-  /** The ticks of that range. */
-  const { step, decimals } = ticks(low, high, maxTicks);
+  /** The step, as the ticks of that range would have it. */
+  const { step, decimals } = ticks(low, high, divisions);
   if (step === 0) {
     return [low, high];
   }

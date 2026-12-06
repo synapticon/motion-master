@@ -835,8 +835,13 @@ const TOGGLE_OFFSET = 16;
 const TOGGLE_WIDTH = 15;
 /** The height of a grid toggle icon, in CSS pixels. */
 const TOGGLE_HEIGHT = 10;
-/** The thickness of the lines of a grid toggle icon, in CSS pixels. */
+/** The thickness of the axis line of a grid toggle icon, in CSS pixels. */
 const TOGGLE_LINE = 1.5;
+/**
+ * The thickness of the grid lines of a grid toggle icon, in CSS pixels. Thinner than the axis line,
+ * as a grid line is thinner than an axis.
+ */
+const TOGGLE_GRID_LINE = 1;
 /** The distance between the two grid lines of a grid toggle icon, in CSS pixels. */
 const TOGGLE_LINE_GAP = 5;
 /** How far the grid lines of a grid toggle icon reach past its axis line, in CSS pixels. */
@@ -2265,8 +2270,20 @@ export class Glscope {
     const last = lanes[lanes.length - 1];
     // The lines are filled rectangles on whole pixels, so they are sharp at every pixel ratio. A
     // stroke of 1.5 px covers two pixel rows at part strength and looks pale on a 1x screen.
-    /** The thickness of a line, in whole device pixels. */
+    /** The thickness of the axis line, in whole device pixels. */
     const thick = Math.max(1, Math.round(TOGGLE_LINE * ratio));
+    /** The thickness of a grid line, in whole device pixels. */
+    const gridThick = Math.max(1, Math.round(TOGGLE_GRID_LINE * ratio));
+    /** The distance from the top of one grid line to the top of the next, in whole device pixels. */
+    const gap = Math.round(TOGGLE_LINE_GAP * ratio);
+    /**
+     * How far the axis line reaches past each grid line, in whole device pixels. One number for the
+     * top and the bottom, so the icon is the same at both ends.
+     */
+    const reach = Math.max(
+      1,
+      Math.round(((TOGGLE_HEIGHT - TOGGLE_LINE_GAP - TOGGLE_GRID_LINE) / 2) * ratio),
+    );
     /** How far the grid lines reach past the axis line, in whole device pixels. */
     const overhang = Math.max(1, Math.round(TOGGLE_OVERHANG * ratio));
     for (const toggle of this.gridToggleCells(lanes)) {
@@ -2284,10 +2301,14 @@ export class Glscope {
       const left = Math.round(centerX - (TOGGLE_WIDTH / 2) * ratio);
       /** The right edge of the icon. */
       const right = Math.round(centerX + (TOGGLE_WIDTH / 2) * ratio);
+      /** The top of the upper grid line, on a whole pixel. */
+      const upper = Math.round(centerY - (gap + gridThick) / 2);
+      /** The top of the lower grid line. */
+      const lower = upper + gap;
       /** The top edge of the icon. */
-      const top = Math.round(centerY - (TOGGLE_HEIGHT / 2) * ratio);
+      const top = upper - reach;
       /** The bottom edge of the icon. */
-      const bottom = Math.round(centerY + (TOGGLE_HEIGHT / 2) * ratio);
+      const bottom = lower + gridThick + reach;
       /**
        * The left edge of the axis line. It stands where the real axis is: near the left of the icon
        * for a left axis, near the right for a right axis.
@@ -2304,11 +2325,8 @@ export class Glscope {
       // keeps the same strength when the icon is faded.
       context.beginPath();
       context.rect(axisLeft, top, thick, bottom - top);
-      for (const y of [
-        centerY - (TOGGLE_LINE_GAP / 2) * ratio,
-        centerY + (TOGGLE_LINE_GAP / 2) * ratio,
-      ]) {
-        context.rect(left, Math.round(y - thick / 2), right - left, thick);
+      for (const y of [upper, lower]) {
+        context.rect(left, y, right - left, gridThick);
       }
       context.fill();
       context.restore();

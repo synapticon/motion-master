@@ -473,6 +473,13 @@ export interface GlscopeDataInfo {
    * data. A zoom or a pan of x stops it, and `toggleLive` resumes it.
    */
   following: boolean;
+  /**
+   * Whether live data is paused. The chart then shows the rows it held at the pause, and collects
+   * the new rows until the pause ends.
+   */
+  paused: boolean;
+  /** The number of rows collected during the pause, at most the capacity. 0 without a pause. */
+  pendingRows: number;
 }
 
 /**
@@ -1358,6 +1365,16 @@ export class Glscope {
    * the number of columns of that append. `null` while there is no live data.
    */
   private ring: ColumnRing | null = null;
+  /**
+   * Whether live data is paused. The ring and its GPU buffers then stay as they were at the pause,
+   * so the rows on screen are not replaced, and new rows go to `pending`.
+   */
+  private paused = false;
+  /**
+   * The rows that arrived during the pause, built at the first of them. It holds as many rows as
+   * the ring, so it keeps the newest rows of a long pause. `null` while it holds no rows.
+   */
+  private pending: ColumnRing | null = null;
   /** The columns of the fixed data on the CPU, in full precision. Column 0 is x. */
   private fixedColumns: Float64Array[] = [];
   /**
@@ -3828,6 +3845,7 @@ export class Glscope {
    */
   setData(columns: Float64Array[]): void {
     Glscope.checkColumns(columns);
+    this.endPause();
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
@@ -3873,6 +3891,11 @@ export class Glscope {
         `glscope holds live data of ${this.ring.columnCount} columns, not ${columns.length}. ` +
           'Call clear first to change the number of columns.',
       );
+    }
+    if (this.paused) {
+      this.pending ??= new ColumnRing(columns.length, this.capacity);
+      this.pending.append(columns);
+      return;
     }
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
@@ -3936,6 +3959,7 @@ export class Glscope {
    * columns.
    */
   clear(): void {
+    this.endPause();
     this.live = false;
     this.ring = null;
     this.fixedColumns = [];
@@ -3976,6 +4000,8 @@ export class Glscope {
       lastX: x === null ? undefined : x[(span.start + span.count - 1) % span.capacity],
       ...this.lastDraw,
       following: this.xRange === null,
+      paused: this.paused,
+      pendingRows: this.pending?.length ?? 0,
     };
   }
 
@@ -4005,22 +4031,65 @@ export class Glscope {
   }
 
   /**
-   * Stops or resumes following the data. Stopping keeps the visible x as it is, so live data
-   * moves out of the window while new rows arrive. Resuming shows the newest rows again, or every
-   * row of fixed data.
+   * Switches between following the data and holding the view.
+   *
+   * - Live data that the view follows is paused, as `pause` does.
+   * - A pause ends, as `resume` does.
+   * - A view that a zoom or a pan holds follows the data again: the newest rows, or every row of
+   *   fixed data.
    */
   toggleLive(): void {
-    if (this.xRange !== null) {
-      this.xRange = null;
+    if (this.paused) {
+      this.resume();
+    } else if (this.live && this.xRange === null) {
+      this.pause();
     } else {
-      /** The visible x now. */
-      const view = this.view();
-      if (view === null) {
-        return;
-      }
+      this.resetX();
+    }
+  }
+
+  /**
+   * Pauses live data. The view holds the visible x, and the chart keeps the rows it holds, so
+   * hover, the cursors and a zoom work on them. New rows from `append` are collected, up to the
+   * capacity, and the chart shows them when the pause ends. Without live data, or during a pause,
+   * it does nothing.
+   */
+  pause(): void {
+    if (!this.live || this.paused) {
+      return;
+    }
+    /** The visible x now, which the view holds. */
+    const view = this.view();
+    if (view !== null) {
       this.xRange = [view.xMin, view.xMax];
     }
+    this.paused = true;
     this.requestDraw();
+  }
+
+  /**
+   * Ends a pause: the rows collected during it go into the live data, and the view follows the
+   * newest rows again. Without a pause, it does nothing.
+   */
+  resume(): void {
+    if (!this.paused) {
+      return;
+    }
+    /** The rows collected during the pause. */
+    const pending = this.pending;
+    this.endPause();
+    if (pending !== null && pending.length > 0) {
+      this.append(
+        Array.from({ length: pending.columnCount }, (_, column) => pending.copyColumn(column)),
+      );
+    }
+    this.resetX();
+  }
+
+  /** Ends a pause and drops the collected rows, for a change that replaces the data. */
+  private endPause(): void {
+    this.paused = false;
+    this.pending = null;
   }
 
   /**
@@ -4423,8 +4492,12 @@ export class Glscope {
     this.requestDraw();
   }
 
-  /** Makes x follow the data again, after a zoom, a pan or a hold. */
+  /** Makes x follow the data again, after a zoom, a pan, a hold or a pause. */
   resetX(): void {
+    if (this.paused) {
+      this.resume();
+      return;
+    }
     this.xRange = null;
     this.requestDraw();
   }

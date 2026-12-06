@@ -408,8 +408,12 @@ function InfoLine({ info }: { info: Info | null }) {
     return <p className="text-sm text-grey-600">Empty</p>;
   }
   const range = `x from ${count(info.firstX)} to ${count(info.lastX)} ms`;
-  // Whether the view follows the newest data, or stays where a zoom, a pan or a stop left it.
-  const view = info.following ? 'following' : 'stopped';
+  // Whether the view follows the newest data, stays where a zoom or a pan left it, or is paused.
+  const view = info.paused
+    ? `paused, ${count(info.pendingRows)} rows collected`
+    : info.following
+      ? 'following'
+      : 'stopped';
   // What the last draw did: how many rows were visible, and how many points the GPU drew.
   const drawn = (
     <>
@@ -428,11 +432,13 @@ function InfoLine({ info }: { info: Info | null }) {
     );
   }
   const share = Math.round((100 * info.rows) / info.capacity);
+  // The rows that the ring or the pause no longer holds.
+  const dropped = info.sent - info.rows - info.pendingRows;
   return (
     <div className="text-sm text-grey-600">
       <p>
         Live · {count(info.rows)} of {count(info.capacity)} rows ({share} %) · {range} ·{' '}
-        {count(info.sent)} rows sent, {count(info.sent - info.rows)} dropped · {view}
+        {count(info.sent)} rows sent, {count(dropped)} dropped · {view}
       </p>
       <p>{drawn}</p>
     </div>
@@ -2031,8 +2037,13 @@ export default function App() {
           <Button className={CONTROL} onClick={() => scopeRef.current?.panRight()}>
             Pan right
           </Button>
-          <Button className={CONTROL} onClick={() => scopeRef.current?.toggleLive()}>
-            {info?.following === false ? 'Follow' : 'Hold'}
+          {/* What Space does now. Fixed data that the view follows has nothing to pause. */}
+          <Button
+            className={`${CONTROL} w-[88px]`}
+            disabled={info?.live === false && info.following}
+            onClick={() => scopeRef.current?.toggleLive()}
+          >
+            {info?.paused ? 'Resume' : info?.following === false ? 'Follow' : 'Pause'}
           </Button>
           <Button className={CONTROL} onClick={() => scopeRef.current?.resetView()}>
             Reset view

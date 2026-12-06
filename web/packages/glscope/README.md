@@ -81,10 +81,26 @@ of the ring, 120 000 by default, which is 2 minutes at 1 kHz. The option `window
 span of live data, 5000 ms by default. `setWindow` changes it.
 
 While the chart follows the data, the newest row stays at the right edge. A zoom, a pan or a
-selection of x stops it. `toggleLive()` and the Space key switch between following and holding.
+selection of x stops it. New rows still go into the ring, so after `capacity` rows they replace the
+rows on screen.
+
+A pause keeps the rows on screen. `pause()` holds the view and the rows the chart has. New rows
+from `append` are collected beside them, up to `capacity` rows, so a long pause keeps the newest
+rows. Hover, the cursors and a zoom work on the paused rows. `resume()` adds the collected rows to
+the ring in one step, and the view follows the newest row again. `resetX()`, `resetView()`,
+`clear()` and `setData()` also end a pause.
+
+`toggleLive()` and the Space key do what fits the state:
+
+| State                                | `toggleLive()` and Space               |
+| ------------------------------------ | -------------------------------------- |
+| Live data, and the view follows it   | Pauses.                                |
+| Paused                               | Resumes.                               |
+| A zoom, a pan or a selection holds x | Follows the data again, with no pause. |
 
 `dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
-the drawn points, and whether the chart follows the data.
+the drawn points, whether the chart follows the data, whether it is paused, and how many rows the
+pause collected.
 
 When more than 2 rows fall on one pixel column, the chart draws only the smallest and the largest
 value of that column. The picture stays the same, and the GPU draws far fewer points. The option
@@ -169,7 +185,7 @@ The chart takes keys only while it has the focus. A click on the chart gives it 
 | `panUp`, `panDown`    | ↑ ↓                                   | Pans the scales of the lane under the mouse.                 |
 | `zoomInX`, `zoomOutX` | = − (also on the number pad)          | Zooms x.                                                     |
 | `zoomInY`, `zoomOutY` | Shift and = −, also on the number pad | Zooms the scales of the lane under the mouse.                |
-| `toggleLive`          | Space                                 | Switches between following the data and holding the view.    |
+| `toggleLive`          | Space                                 | Pauses, resumes, or follows the data after a zoom.           |
 | `resetView`           | 0, Home                               | Resets x and every scale.                                    |
 | `fitY`                | F                                     | Fits every scale to the data in the visible x.               |
 | `clearCursors`        | C                                     | Removes both cursors.                                        |
@@ -299,8 +315,8 @@ valid. The chart then keeps the value it had.
 | `limitFadeHeight`    | 48 CSS px                    | `setLimitFadeHeight`                                         |
 | `limitFadeAlpha`     | 0.15                         | `setLimitFadeAlpha`                                          |
 
-The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `resetView`,
-`resetX`, `resetScale`, `fitY` and `clearCursors`.
+The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `pause`,
+`resume`, `resetView`, `resetX`, `resetScale`, `fitY` and `clearCursors`.
 
 ## Callbacks
 

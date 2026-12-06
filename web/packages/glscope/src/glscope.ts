@@ -118,6 +118,12 @@ export interface GlscopeOptions {
    * there moves the cursor. 5 when not set. `setCursorGrabDistance` changes it.
    */
   cursorGrabDistance?: number;
+  /**
+   * The gap before `B−A` in a hover label, in CSS pixels. While both cursors are placed, each
+   * hover label also holds the difference of its trace between them. 12 when not set, about two
+   * spaces. `setHoverDeltaGap` changes it.
+   */
+  hoverDeltaGap?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -375,6 +381,9 @@ const DEFAULT_HOVER_LABEL_HEIGHT = 16;
 /** The gap between the hover line and its labels when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_LABEL_GAP = 8;
 
+/** The gap before `B−A` in a hover label when the page sets none, in CSS pixels. */
+const DEFAULT_HOVER_DELTA_GAP = 12;
+
 /**
  * How far a label must move from its point before a line joins them, in CSS pixels. Below this,
  * the reader sees which point the label belongs to without the line.
@@ -475,6 +484,15 @@ interface Lane {
 interface Cursor {
   x: number;
   values: Float64Array;
+}
+
+/** A piece of the text of a hover label, in its own colour. */
+interface LabelPart {
+  text: string;
+  /** The colour, as CSS. */
+  color: string;
+  /** The space before the piece, in device pixels. None when not set. */
+  gapBefore?: number;
 }
 
 /** A point where a trace crosses the hover line. */
@@ -786,6 +804,8 @@ export class Glscope {
   private hoverLabelGap: number;
   /** Writes the value in a hover label. */
   private hoverValueFormat: (value: number) => string;
+  /** The gap before `B−A` in a hover label, in CSS pixels. */
+  private hoverDeltaGap: number;
   /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
@@ -963,6 +983,11 @@ export class Glscope {
       0,
     );
     this.hoverValueFormat = options.hoverValueFormat ?? defaultHoverValueFormat;
+    this.hoverDeltaGap = checkSize(
+      options.hoverDeltaGap ?? DEFAULT_HOVER_DELTA_GAP,
+      'hover delta gap',
+      0,
+    );
     this.onCursors = options.onCursors;
     this.cursorLineWidth = checkSize(
       options.cursorLineWidth ?? DEFAULT_CURSOR_LINE_WIDTH,
@@ -2289,18 +2314,66 @@ export class Glscope {
     context.font = `${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
     context.textBaseline = 'middle';
     context.textAlign = 'left';
-    /** The text of each label, in the order of `points`. */
-    const texts = points.map(({ trace, value }) =>
-      `${trace.label} ${this.hoverValueFormat(value)} ${trace.unit ?? ''}`.trim(),
-    );
-    /** The text of the label at the foot of the line. */
-    const footText = `${formatTime(x, this.lastXStep)}  row ${row.toLocaleString()}`;
-    /** The width of a label with its text. */
-    const widthOf = (text: string) => context.measureText(text).width + 2 * padding;
+    const { a, b } = this.cursors;
+    /** The gap before `B−A`, in device pixels. */
+    const deltaGap = this.hoverDeltaGap * ratio;
+    /**
+     * The parts after the main text while both cursors are placed: `B−A=` and the difference,
+     * with the letters B and A in the colours of their cursors. Empty otherwise.
+     */
+    const deltaParts = (difference: string | null, color: string): LabelPart[] =>
+      a === null || b === null || difference === null
+        ? []
+        : [
+            { text: 'B', color: this.theme.cursorB, gapBefore: deltaGap },
+            { text: '−', color },
+            { text: 'A', color: this.theme.cursorA },
+            { text: `=${difference}`, color },
+          ];
+    /** The difference of a column between the cursors, written, or `null` when one is missing. */
+    const differenceOf = (column: number): string | null => {
+      /** The values at A and B. */
+      const [atA, atB] = [a?.values[column] ?? NaN, b?.values[column] ?? NaN];
+      return Number.isFinite(atA) && Number.isFinite(atB) ? this.hoverValueFormat(atB - atA) : null;
+    };
+    /** The parts of each label, in the order of `points`. */
+    const labels = points.map(({ trace, value, color }) => [
+      { text: `${trace.label} ${this.hoverValueFormat(value)} ${trace.unit ?? ''}`.trim(), color },
+      ...deltaParts(differenceOf(trace.column), color),
+    ]);
+    /** The parts of the label at the foot of the line. */
+    const foot: LabelPart[] = [
+      {
+        text: `${formatTime(x, this.lastXStep)}  row ${row.toLocaleString()}`,
+        color: this.theme.axisText,
+      },
+      ...deltaParts(
+        a !== null && b !== null ? formatTime(b.x - a.x, this.lastXStep) : null,
+        this.theme.axisText,
+      ),
+    ];
+    /** The width of a label with its parts. */
+    const widthOf = (parts: LabelPart[]) =>
+      parts.reduce(
+        (sum, part) => sum + (part.gapBefore ?? 0) + context.measureText(part.text).width,
+        0,
+      ) +
+      2 * padding;
+    /** Draws the parts of a label from its left edge, each in its own colour. */
+    const drawParts = (parts: LabelPart[], left: number, y: number) => {
+      /** The x of the next part. */
+      let at = left;
+      for (const part of parts) {
+        at += part.gapBefore ?? 0;
+        context.fillStyle = part.color;
+        context.fillText(part.text, at, y);
+        at += context.measureText(part.text).width;
+      }
+    };
     /** The width of each label. */
-    const widths = texts.map(widthOf);
+    const widths = labels.map(widthOf);
     /** The width of the label at the foot. */
-    const footWidth = widthOf(footText);
+    const footWidth = widthOf(foot);
     /** The side of the line every label sits on. */
     const side = labelSide(lineX, Math.max(footWidth, ...widths), gap, first.left + first.width);
     /** The left edge of a label of a width. */
@@ -2339,8 +2412,7 @@ export class Glscope {
       }
       context.fillStyle = this.theme.labelBackground;
       context.fillRect(left, ys[index] - height / 2, widths[index], height);
-      context.fillStyle = point.color;
-      context.fillText(texts[index], left + padding, ys[index]);
+      drawParts(labels[index], left + padding, ys[index]);
     });
     /** The middle of the label at the foot, at the bottom of the last lane. */
     const footY = last.rect.top + last.rect.height - height / 2;
@@ -2348,8 +2420,7 @@ export class Glscope {
     const footLeft = leftOf(footWidth);
     context.fillStyle = this.theme.labelBackground;
     context.fillRect(footLeft, footY - height / 2, footWidth, height);
-    context.fillStyle = this.theme.axisText;
-    context.fillText(footText, footLeft + padding, footY);
+    drawParts(foot, footLeft + padding, footY);
   }
 
   /**
@@ -2746,6 +2817,17 @@ export class Glscope {
    */
   setHoverLabelGap(gap: number): void {
     this.hoverLabelGap = checkSize(gap, 'hover label gap', 0);
+    this.requestOverlay();
+  }
+
+  /**
+   * Changes the gap before `B−A` in a hover label, and draws the overlay in the next frame.
+   *
+   * @param gap The gap, in CSS pixels.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setHoverDeltaGap(gap: number): void {
+    this.hoverDeltaGap = checkSize(gap, 'hover delta gap', 0);
     this.requestOverlay();
   }
 

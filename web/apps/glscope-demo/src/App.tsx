@@ -197,6 +197,7 @@ interface HoverStyle {
   labelPadding: number;
   labelHeight: number;
   labelGap: number;
+  deltaGap: number;
   valueFormat: string;
 }
 
@@ -996,6 +997,7 @@ function Chart({
       hoverLabelPadding: hoverRef.current.labelPadding,
       hoverLabelHeight: hoverRef.current.labelHeight,
       hoverLabelGap: hoverRef.current.labelGap,
+      hoverDeltaGap: hoverRef.current.deltaGap,
       hoverValueFormat: HOVER_VALUE_FORMATS[hoverRef.current.valueFormat],
       gridToggles: gridTogglesRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
@@ -1079,6 +1081,7 @@ export default function App() {
     labelPadding: '4',
     labelHeight: '16',
     labelGap: '8',
+    deltaGap: '12',
   });
   const hoverRef = useRef<HoverStyle>({
     lineWidth: 1,
@@ -1088,6 +1091,7 @@ export default function App() {
     labelPadding: 4,
     labelHeight: 16,
     labelGap: 8,
+    deltaGap: 12,
     valueFormat: '1 decimal',
   });
   const [hoverLabels, setHoverLabels] = useState(true);
@@ -1299,6 +1303,7 @@ export default function App() {
     labelPadding: (scope: Glscope, value: number) => scope.setHoverLabelPadding(value),
     labelHeight: (scope: Glscope, value: number) => scope.setHoverLabelHeight(value),
     labelGap: (scope: Glscope, value: number) => scope.setHoverLabelGap(value),
+    deltaGap: (scope: Glscope, value: number) => scope.setHoverDeltaGap(value),
   };
 
   /**
@@ -1582,6 +1587,11 @@ export default function App() {
             label="Label gap (CSS px)"
             value={hoverTexts.labelGap}
             onChange={(text) => changeHover('labelGap', text)}
+          />
+          <ValueField
+            label="Gap before B−A (CSS px)"
+            value={hoverTexts.deltaGap}
+            onChange={(text) => changeHover('deltaGap', text)}
           />
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             Label values

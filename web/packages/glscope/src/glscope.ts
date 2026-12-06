@@ -5,7 +5,7 @@ import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { nearestRow, writeSearchX } from './search.ts';
-import { panRange, zoomRange } from './view.ts';
+import { panRange, wheelNotches, zoomRange } from './view.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
@@ -63,6 +63,13 @@ export interface GlscopeOptions {
    * keeps the grid the user chose.
    */
   onGridChange?: (scale: string, shown: boolean) => void;
+  /**
+   * Called after the mouse changed the range of a scale, with the name of the scale and its new
+   * range, bottom and top. A wheel over a y axis and a drag of a y axis or of the plot change it.
+   * A page that keeps its own copy of the scales updates it here, so a later `setScales` keeps the
+   * range the user chose.
+   */
+  onScaleRange?: (scale: string, range: [number, number]) => void;
   /**
    * The width of the hover line, in CSS pixels. 1 when not set. `setHoverLineWidth` changes it
    * later.
@@ -140,6 +147,11 @@ export interface GlscopeOptions {
    * as 1 ms or 1 sample. `setMinXSpan` changes it.
    */
   minXSpan?: number;
+  /**
+   * The new width after one notch of the mouse wheel toward the screen, as a share of the old
+   * width. A notch away divides by it. 0.9 when not set. `setWheelZoomFactor` changes it.
+   */
+  wheelZoomFactor?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -411,6 +423,9 @@ const DEFAULT_PAN_STEP = 0.1;
 /** The smallest visible span of x when the page sets none, in the unit of x. */
 const DEFAULT_MIN_X_SPAN = 1;
 
+/** The share of the width that one notch of the mouse wheel keeps when the page sets none. */
+const DEFAULT_WHEEL_ZOOM_FACTOR = 0.9;
+
 /** The gap before `B−A` in a hover label when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_DELTA_GAP = 12;
 
@@ -621,6 +636,33 @@ interface GridToggle {
   away: -1 | 1;
 }
 
+/** A part of the chart that the mouse acts on. */
+type Region =
+  /** The plot area of a lane. */
+  | { kind: 'plot'; lane: Lane }
+  /** The x axis, below the last lane and as wide as the plot. */
+  | { kind: 'x-axis' }
+  /** The column of one y axis, beside a lane. */
+  | { kind: 'y-axis'; lane: Lane; scale: string };
+
+/**
+ * A drag that moves the visible ranges: a drag of an axis, or a drag of the plot with the middle
+ * button. It keeps the ranges from when it began, so each move computes from them and Escape can
+ * put them back.
+ */
+interface ViewDrag {
+  /** Where the drag began, in device pixels. */
+  from: { x: number; y: number };
+  /** The plot area whose size turns a pixel distance into a share of a range. */
+  plot: PixelRect;
+  /** The visible x when the drag began, or `null` when the drag does not move x. */
+  view: View | null;
+  /** The x range of the chart when the drag began: `null` while the view followed the data. */
+  xRangeBefore: [number, number] | null;
+  /** The scales the drag moves, each with its range when the drag began. */
+  scales: Map<string, [number, number]>;
+}
+
 /** The visible range of the data, in data units, at full precision. */
 interface View {
   /** The x at the left edge of the plot area. */
@@ -641,6 +683,30 @@ interface View {
  */
 function xToPixel(x: number, view: View, plot: PixelRect): number {
   return plot.left + (plot.width * (x - view.xMin)) / (view.xMax - view.xMin);
+}
+
+/**
+ * Turns a horizontal pixel position into an x value. It is the inverse of `xToPixel`.
+ *
+ * @param pixel The distance from the left edge of the canvas, in device pixels.
+ * @param view The visible range.
+ * @param plot The plot area in device pixels.
+ * @returns The x value.
+ */
+function pixelToX(pixel: number, view: View, plot: PixelRect): number {
+  return view.xMin + ((pixel - plot.left) / plot.width) * (view.xMax - view.xMin);
+}
+
+/**
+ * Turns a vertical pixel position into a y value. It is the inverse of `yToPixel`.
+ *
+ * @param pixel The distance from the top edge of the canvas, in device pixels.
+ * @param range The visible range of the scale, bottom and top.
+ * @param plot The plot area in device pixels.
+ * @returns The y value.
+ */
+function pixelToY(pixel: number, range: [number, number], plot: PixelRect): number {
+  return range[1] - ((pixel - plot.top) / plot.height) * (range[1] - range[0]);
 }
 
 /**
@@ -829,6 +895,8 @@ export class Glscope {
   private gridToggles: boolean;
   /** Called after a click on a grid toggle, or `undefined` when the page passed nothing. */
   private readonly onGridChange: ((scale: string, shown: boolean) => void) | undefined;
+  /** Called after the mouse changed the range of a scale, or `undefined` when the page passed none. */
+  private readonly onScaleRange: ((scale: string, range: [number, number]) => void) | undefined;
   /** The scale of the grid toggle under the mouse, or `null` when the mouse is over none. */
   private hoveredToggle: string | null = null;
   /** The width of the hover line, in CSS pixels. */
@@ -876,6 +944,10 @@ export class Glscope {
   private panStep: number;
   /** The smallest visible span of x, in the unit of x. */
   private minXSpan: number;
+  /** The share of the width that one notch of the mouse wheel keeps. */
+  private wheelZoomFactor: number;
+  /** The drag that moves the visible ranges, or `null` while there is none. */
+  private viewDrag: ViewDrag | null = null;
   /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
@@ -1056,6 +1128,10 @@ export class Glscope {
     this.zoomStep = checkShare(options.zoomStep ?? DEFAULT_ZOOM_STEP, 'zoom step');
     this.panStep = checkShare(options.panStep ?? DEFAULT_PAN_STEP, 'pan step');
     this.minXSpan = checkPositive(options.minXSpan ?? DEFAULT_MIN_X_SPAN, 'smallest x span');
+    this.wheelZoomFactor = checkShare(
+      options.wheelZoomFactor ?? DEFAULT_WHEEL_ZOOM_FACTOR,
+      'wheel zoom factor',
+    );
     this.hoverDeltaGap = checkSize(
       options.hoverDeltaGap ?? DEFAULT_HOVER_DELTA_GAP,
       'hover delta gap',
@@ -1091,6 +1167,7 @@ export class Glscope {
     this.reduction = options.reduction ?? true;
     this.gridToggles = options.gridToggles ?? true;
     this.onGridChange = options.onGridChange;
+    this.onScaleRange = options.onScaleRange;
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -1155,10 +1232,16 @@ export class Glscope {
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
     this.root.addEventListener('keydown', (event) => this.keyDown(event));
+    // Not passive, so that a wheel the chart takes does not also scroll the page.
+    this.root.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
     // A mouse event's `detail` counts the clicks of a series: 1 for a first click, 2 for the second
     // click of a double-click. The press comes before the release, where a click places its
     // cursor, so the copy is taken before the first click changes anything.
     this.root.addEventListener('mousedown', (event) => {
+      // A press of the middle button starts a pan of the plot, not the scrolling of the page.
+      if (event.button === 1) {
+        event.preventDefault();
+      }
       if (event.detail === 1) {
         this.cursorsBeforeClicks = { ...this.cursors };
       }
@@ -1787,16 +1870,205 @@ export class Glscope {
     if (this.cursorDrag !== null) {
       this.moveDraggedCursor();
     }
-    // The mouse pointer shows what a press does here: a hand over a grid toggle, as over a link,
-    // and a side arrow over a cursor, which a drag moves.
-    this.root.style.cursor =
-      this.hoveredToggle !== null
-        ? 'pointer'
-        : this.cursorDrag !== null || this.cursorNear(this.mouse) !== null
-          ? 'ew-resize'
-          : '';
+    if (this.viewDrag !== null) {
+      this.moveViewDrag();
+    }
+    this.root.style.cursor = this.pointerShape(this.mouse);
     // Only the overlay changes, so the traces are not drawn again.
     this.requestOverlay();
+  }
+
+  /**
+   * The mouse pointer that shows what a press does at a point: a hand over a grid toggle, as over a
+   * link, a side arrow over a cursor, which a drag moves, and an open hand over an axis, which a
+   * drag moves. A closed hand while a drag moves the ranges.
+   *
+   * @param point The point, in device pixels.
+   * @returns The CSS cursor, or an empty string for the default.
+   */
+  private pointerShape(point: { x: number; y: number }): string {
+    if (this.viewDrag !== null) {
+      return 'grabbing';
+    }
+    if (this.hoveredToggle !== null) {
+      return 'pointer';
+    }
+    if (this.cursorDrag !== null || this.cursorNear(point) !== null) {
+      return 'ew-resize';
+    }
+    /** The part of the chart under the point. */
+    const region = this.regionAt(point);
+    return region !== null && region.kind !== 'plot' ? 'grab' : '';
+  }
+
+  /**
+   * The part of the chart at a point: the plot of a lane, the x axis, or the column of a y axis.
+   *
+   * @param point The point, in device pixels.
+   * @returns The part, or `null` outside all of them, such as in a gap between lanes.
+   */
+  private regionAt(point: { x: number; y: number }): Region | null {
+    /** The lanes of the last draw. */
+    const lanes = this.lastLanes;
+    if (lanes.length === 0) {
+      return null;
+    }
+    /** The width of the column of one y axis, in device pixels. */
+    const width = AXIS_WIDTH * this.pixelRatio;
+    for (const lane of lanes) {
+      /** The plot area of the lane. */
+      const rect = lane.rect;
+      if (point.y < rect.top || point.y >= rect.top + rect.height) {
+        continue;
+      }
+      if (point.x >= rect.left && point.x < rect.left + rect.width) {
+        return { kind: 'plot', lane };
+      }
+      for (const side of ['left', 'right'] as const) {
+        /** The scales with an axis on this side, the nearest to the plot first. */
+        const names = this.axesOn(lane.scales, side);
+        for (let place = 0; place < names.length; place++) {
+          /** The distance of the axis from the plot, as `drawYAxis` computes it. */
+          const offset = Math.round(place * width);
+          /** The left edge of the column. */
+          const left =
+            side === 'left' ? rect.left - offset - width : rect.left + rect.width + offset;
+          if (point.x >= left && point.x < left + width) {
+            return { kind: 'y-axis', lane, scale: names[place] };
+          }
+        }
+      }
+      return null;
+    }
+    /** The plot area of the last lane. */
+    const last = lanes[lanes.length - 1].rect;
+    if (
+      point.y >= last.top + last.height &&
+      point.x >= last.left &&
+      point.x < last.left + last.width
+    ) {
+      return { kind: 'x-axis' };
+    }
+    return null;
+  }
+
+  /**
+   * Starts a drag that moves the visible ranges. The chart keeps receiving the moves while the
+   * button is held, also outside it.
+   *
+   * @param event The mouse event of the press.
+   * @param point Where the press is, in device pixels.
+   * @param plot The plot area whose size turns a pixel distance into a share of a range.
+   * @param moveX Whether the drag moves x.
+   * @param scales The scales the drag moves.
+   */
+  private startViewDrag(
+    event: PointerEvent,
+    point: { x: number; y: number },
+    plot: PixelRect,
+    moveX: boolean,
+    scales: readonly string[],
+  ): void {
+    /** The visible x now. */
+    const view = moveX ? this.view() : null;
+    if (moveX && view === null && scales.length === 0) {
+      return;
+    }
+    this.viewDrag = {
+      from: point,
+      plot,
+      view,
+      xRangeBefore: this.xRange,
+      scales: new Map(scales.map((name) => [name, [...this.scales.get(name)!.range]])),
+    };
+    this.root.setPointerCapture(event.pointerId);
+    this.root.style.cursor = 'grabbing';
+  }
+
+  /**
+   * Moves the visible ranges with the mouse, so the data under the mouse when the drag began stays
+   * under it. A drag of x stops following the data.
+   */
+  private moveViewDrag(): void {
+    /** The drag and the mouse. */
+    const [drag, mouse] = [this.viewDrag, this.mouse];
+    if (drag === null || mouse === null) {
+      return;
+    }
+    if (drag.view !== null) {
+      // The data moves right with the mouse, so the range moves left.
+      this.xRange = panRange(
+        [drag.view.xMin, drag.view.xMax],
+        -(mouse.x - drag.from.x) / drag.plot.width,
+      );
+    }
+    for (const [name, range] of drag.scales) {
+      // The data moves down with the mouse, so the range moves up.
+      this.changeScaleRange(name, panRange(range, (mouse.y - drag.from.y) / drag.plot.height));
+    }
+    this.requestDraw();
+  }
+
+  /**
+   * Gives a scale a new range from the mouse, and tells the page through `onScaleRange`. A range
+   * that is not finite or not wider than 0 is left out, which happens only after a zoom far past
+   * the precision of a number.
+   *
+   * @param name The name of the scale.
+   * @param range The new range, bottom and top.
+   */
+  private changeScaleRange(name: string, range: [number, number]): void {
+    if (!Number.isFinite(range[0]) || !Number.isFinite(range[1]) || !(range[1] > range[0])) {
+      return;
+    }
+    this.scales.get(name)!.range = range;
+    this.requestDraw();
+    this.onScaleRange?.(name, [range[0], range[1]]);
+  }
+
+  /**
+   * Takes a turn of the mouse wheel. Over the plot or the x axis it zooms x, and over a y axis it
+   * zooms that scale. The value under the mouse stays under the mouse. A wheel elsewhere scrolls
+   * the page as usual.
+   *
+   * @param event The wheel event.
+   */
+  private wheel(event: WheelEvent): void {
+    if (event.deltaY === 0) {
+      return;
+    }
+    /** The point of the mouse. */
+    const point = this.pointOf(event);
+    /** The part of the chart under the mouse. */
+    const region = this.regionAt(point);
+    if (region === null) {
+      return;
+    }
+    // A turn toward the user gives a positive delta and zooms out.
+    /** The new width as a share of the old width. */
+    const factor = this.wheelZoomFactor ** -wheelNotches(event.deltaY, event.deltaMode);
+    if (region.kind === 'y-axis') {
+      /** The range of the scale. */
+      const range = this.scales.get(region.scale)!.range;
+      this.changeScaleRange(
+        region.scale,
+        zoomRange(range, factor, pixelToY(point.y, range, region.lane.rect), 0),
+      );
+    } else {
+      /** The visible x now. */
+      const view = this.view();
+      if (view === null) {
+        return;
+      }
+      this.xRange = zoomRange(
+        [view.xMin, view.xMax],
+        factor,
+        pixelToX(point.x, view, this.lastLanes[0].rect),
+        this.minXSpan,
+      );
+      this.requestDraw();
+    }
+    event.preventDefault();
   }
 
   /**
@@ -1804,7 +2076,7 @@ export class Glscope {
    *
    * @returns The point in device pixels, from the top left corner of the canvases.
    */
-  private pointOf(event: PointerEvent): { x: number; y: number } {
+  private pointOf(event: MouseEvent): { x: number; y: number } {
     /** The root on the page, in CSS pixels. */
     const box = this.root.getBoundingClientRect();
     return {
@@ -1827,6 +2099,18 @@ export class Glscope {
    * @param event The mouse event.
    */
   private pointerDown(event: PointerEvent): void {
+    if (event.button === 1) {
+      /** Where the button went down. */
+      const point = this.pointOf(event);
+      /** The part of the chart under the mouse. */
+      const region = this.regionAt(point);
+      if (region?.kind === 'plot') {
+        event.preventDefault();
+        this.root.focus({ preventScroll: true });
+        this.startViewDrag(event, point, region.lane.rect, true, region.lane.scales);
+      }
+      return;
+    }
     if (event.button !== 0) {
       return;
     }
@@ -1842,6 +2126,16 @@ export class Glscope {
         this.cursorDrag = { which: near, from: this.cursors[near]! };
         // The chart keeps receiving the moves while the button is held, also outside it.
         this.root.setPointerCapture(event.pointerId);
+        return;
+      }
+      /** The part of the chart under the mouse. */
+      const region = this.regionAt(point);
+      if (region?.kind === 'x-axis') {
+        this.startViewDrag(event, point, this.lastLanes[0].rect, true, []);
+        return;
+      }
+      if (region?.kind === 'y-axis') {
+        this.startViewDrag(event, point, region.lane.rect, false, [region.scale]);
         return;
       }
       // Perhaps the start of a click that places a cursor. The release decides.
@@ -1864,6 +2158,14 @@ export class Glscope {
    * @param event The mouse event.
    */
   private pointerUp(event: PointerEvent): void {
+    if (this.viewDrag !== null) {
+      this.viewDrag = null;
+      if (this.root.hasPointerCapture(event.pointerId)) {
+        this.root.releasePointerCapture(event.pointerId);
+      }
+      this.root.style.cursor = this.pointerShape(this.pointOf(event));
+      return;
+    }
     if (this.cursorDrag !== null) {
       this.cursorDrag = null;
       if (this.root.hasPointerCapture(event.pointerId)) {
@@ -1969,6 +2271,18 @@ export class Glscope {
       return;
     }
     if (event.key === 'Escape') {
+      if (this.viewDrag !== null) {
+        /** The drag, which ends here. */
+        const drag = this.viewDrag;
+        this.viewDrag = null;
+        this.xRange = drag.xRangeBefore;
+        for (const [name, range] of drag.scales) {
+          this.changeScaleRange(name, range);
+        }
+        event.preventDefault();
+        this.requestDraw();
+        return;
+      }
       if (this.cursorDrag !== null) {
         this.cursors = { ...this.cursors, [this.cursorDrag.which]: this.cursorDrag.from };
         this.cursorDrag = null;
@@ -2857,6 +3171,16 @@ export class Glscope {
    */
   setMinXSpan(span: number): void {
     this.minXSpan = checkPositive(span, 'smallest x span');
+  }
+
+  /**
+   * Changes the zoom of one notch of the mouse wheel.
+   *
+   * @param factor The new width after one notch toward the screen, as a share of the old width.
+   * @throws When it is not larger than 0 and smaller than 1. It then stays as it was.
+   */
+  setWheelZoomFactor(factor: number): void {
+    this.wheelZoomFactor = checkShare(factor, 'wheel zoom factor');
   }
 
   /**

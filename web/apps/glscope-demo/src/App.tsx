@@ -383,6 +383,8 @@ interface ViewStyle {
   panStep: number;
   /** The smallest width of the x view, in ms. */
   minXSpan: number;
+  /** The width after one notch of the mouse wheel toward the screen, as a share of the width. */
+  wheelZoomFactor: number;
 }
 
 /** The info line under the controls. */
@@ -961,6 +963,7 @@ function Chart({
   hoverRef,
   gridTogglesRef,
   gridChangeRef,
+  scaleRangeRef,
   hoverReportRef,
   cursorsChangeRef,
   cursorStyleRef,
@@ -979,6 +982,7 @@ function Chart({
   hoverRef: RefObject<HoverStyle>;
   gridTogglesRef: RefObject<boolean>;
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
+  scaleRangeRef: RefObject<(scale: string, range: [number, number]) => void>;
   hoverReportRef: RefObject<GlscopeHover | null>;
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
   cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
@@ -1016,6 +1020,7 @@ function Chart({
       gridToggles: gridTogglesRef.current,
       // Through the ref, so the chart always calls the handler of the latest render.
       onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
+      onScaleRange: (scale, range) => scaleRangeRef.current(scale, range),
       // The demo keeps the newest report, and the info timer shows it.
       onHover: (hover) => {
         hoverReportRef.current = hover;
@@ -1027,6 +1032,7 @@ function Chart({
       zoomStep: viewStyleRef.current.zoomStep,
       panStep: viewStyleRef.current.panStep,
       minXSpan: viewStyleRef.current.minXSpan,
+      wheelZoomFactor: viewStyleRef.current.wheelZoomFactor,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -1040,6 +1046,7 @@ function Chart({
   }, [
     capacity,
     gridChangeRef,
+    scaleRangeRef,
     gridTogglesRef,
     hoverRef,
     hoverReportRef,
@@ -1145,8 +1152,18 @@ export default function App() {
   const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5 });
   const [cursorError, setCursorError] = useState<string | null>(null);
   // The view fields as typed, the last valid values, and the message of a bad value.
-  const [viewTexts, setViewTexts] = useState({ zoomStep: '0.8', panStep: '0.1', minXSpan: '1' });
-  const viewStyleRef = useRef<ViewStyle>({ zoomStep: 0.8, panStep: 0.1, minXSpan: 1 });
+  const [viewTexts, setViewTexts] = useState({
+    zoomStep: '0.8',
+    panStep: '0.1',
+    minXSpan: '1',
+    wheelZoomFactor: '0.9',
+  });
+  const viewStyleRef = useRef<ViewStyle>({
+    zoomStep: 0.8,
+    panStep: 0.1,
+    minXSpan: 1,
+    wheelZoomFactor: 0.9,
+  });
   const [viewError, setViewError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
@@ -1172,6 +1189,23 @@ export default function App() {
     scalesRef.current = {
       ...scalesRef.current,
       [scale]: { ...scalesRef.current[scale], grid: shown },
+    };
+  });
+  // A range the mouse gave a scale in the chart. The scale row and the chart's scales take it, so
+  // the next change of a scale row keeps it. The text keeps 6 significant digits.
+  const scaleRangeRef = useRef((scale: string, range: [number, number]) => {
+    /** The value as short text. */
+    const text = (value: number) => String(Number(value.toPrecision(6)));
+    setScaleRows((rows) =>
+      rows.map((row, index) =>
+        scaleName(index) === scale
+          ? { ...row, minText: text(range[0]), maxText: text(range[1]) }
+          : row,
+      ),
+    );
+    scalesRef.current = {
+      ...scalesRef.current,
+      [scale]: { ...scalesRef.current[scale], range },
     };
   });
   const [yFormatName, setYFormatName] = useState('SI prefix');
@@ -1384,6 +1418,8 @@ export default function App() {
         scopeRef.current?.setZoomStep(value);
       } else if (field === 'panStep') {
         scopeRef.current?.setPanStep(value);
+      } else if (field === 'wheelZoomFactor') {
+        scopeRef.current?.setWheelZoomFactor(value);
       } else {
         scopeRef.current?.setMinXSpan(value);
       }
@@ -1729,6 +1765,7 @@ export default function App() {
           hoverRef={hoverRef}
           gridTogglesRef={gridTogglesRef}
           gridChangeRef={gridChangeRef}
+          scaleRangeRef={scaleRangeRef}
           hoverReportRef={hoverReportRef}
           cursorsChangeRef={cursorsChangeRef}
           cursorStyleRef={cursorStyleRef}
@@ -1767,6 +1804,11 @@ export default function App() {
             label="Smallest x span (ms)"
             value={viewTexts.minXSpan}
             onChange={(text) => changeViewField('minXSpan', text)}
+          />
+          <ValueField
+            label="Wheel zoom factor"
+            value={viewTexts.wheelZoomFactor}
+            onChange={(text) => changeViewField('wheelZoomFactor', text)}
           />
         </div>
         {viewError !== null && <p className="text-sm text-status-bad">{viewError}</p>}

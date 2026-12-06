@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { panRange, zoomRange } from '../src/view.ts';
+import { panRange, wheelNotches, zoomRange } from '../src/view.ts';
 
 describe('zoomRange', () => {
   it('zooms in around the middle', () => {
@@ -37,5 +37,23 @@ describe('panRange', () => {
 
   it('moves toward smaller values with a negative share', () => {
     expect(panRange([0, 100], -0.1)).toEqual([-10, 90]);
+  });
+});
+
+describe('wheelNotches', () => {
+  it('counts 100 pixels as one notch', () => {
+    expect(wheelNotches(-100, 0)).toBe(-1);
+  });
+
+  it('counts 3 lines as one notch', () => {
+    expect(wheelNotches(6, 1)).toBe(2);
+  });
+
+  it('counts a page as one notch', () => {
+    expect(wheelNotches(1, 2)).toBe(1);
+  });
+
+  it('gives a fraction of a notch for a touchpad', () => {
+    expect(wheelNotches(4, 0)).toBeCloseTo(0.04);
   });
 });

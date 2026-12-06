@@ -1,5 +1,5 @@
-// Zoom and pan of a range, such as the visible x or the range of a scale. These are pure
-// functions, so the rules are tested without a canvas.
+// Zoom and pan of a range, such as the visible x or the range of a scale, and the notches of a
+// turn of the mouse wheel. These are pure functions, so the rules are tested without a canvas.
 
 /**
  * Zooms a range around a point. The point keeps its place in the range: the value under the mouse
@@ -40,4 +40,29 @@ export function panRange(range: readonly [number, number], share: number): [numb
   /** The distance to move. */
   const distance = (max - min) * share;
   return [min + distance, max + distance];
+}
+
+/** The delta of one notch of the mouse wheel, in pixels, as browsers report it. */
+const PIXELS_PER_NOTCH = 100;
+
+/** The delta of one notch of the mouse wheel, in lines, as Firefox reports it. */
+const LINES_PER_NOTCH = 3;
+
+/**
+ * Turns the delta of a wheel event into notches of the mouse wheel. A touchpad gives a fraction of
+ * a notch.
+ *
+ * @param delta The delta, such as `deltaY`. Positive toward the user.
+ * @param mode The unit of the delta, as `deltaMode` gives it: 0 for pixels, 1 for lines, 2 for
+ *   pages. A page counts as one notch.
+ * @returns The number of notches, with the sign of the delta.
+ */
+export function wheelNotches(delta: number, mode: number): number {
+  if (mode === 1) {
+    return delta / LINES_PER_NOTCH;
+  }
+  if (mode === 2) {
+    return delta;
+  }
+  return delta / PIXELS_PER_NOTCH;
 }

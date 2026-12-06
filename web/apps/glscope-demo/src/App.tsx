@@ -375,6 +375,16 @@ interface Info extends GlscopeDataInfo {
   sent: number;
 }
 
+/** The zoom and pan settings of the chart, as the demo keeps them for a chart built later. */
+interface ViewStyle {
+  /** The width after a zoom in, as a share of the width before it. */
+  zoomStep: number;
+  /** The distance of a pan, as a share of the width. */
+  panStep: number;
+  /** The smallest width of the x view, in ms. */
+  minXSpan: number;
+}
+
 /** The info line under the controls. */
 function InfoLine({ info }: { info: Info | null }) {
   if (info === null) {
@@ -384,6 +394,8 @@ function InfoLine({ info }: { info: Info | null }) {
     return <p className="text-sm text-grey-600">Empty</p>;
   }
   const range = `x from ${count(info.firstX)} to ${count(info.lastX)} ms`;
+  // Whether the view follows the newest data, or stays where a zoom, a pan or a stop left it.
+  const view = info.following ? 'following' : 'stopped';
   // What the last draw did: how many rows were visible, and how many points the GPU drew.
   const drawn = (
     <>
@@ -395,7 +407,7 @@ function InfoLine({ info }: { info: Info | null }) {
     return (
       <div className="text-sm text-grey-600">
         <p>
-          Fixed · {count(info.rows)} rows · {range}
+          Fixed · {count(info.rows)} rows · {range} · {view}
         </p>
         <p>{drawn}</p>
       </div>
@@ -406,7 +418,7 @@ function InfoLine({ info }: { info: Info | null }) {
     <div className="text-sm text-grey-600">
       <p>
         Live · {count(info.rows)} of {count(info.capacity)} rows ({share} %) · {range} ·{' '}
-        {count(info.sent)} rows sent, {count(info.sent - info.rows)} dropped
+        {count(info.sent)} rows sent, {count(info.sent - info.rows)} dropped · {view}
       </p>
       <p>{drawn}</p>
     </div>
@@ -952,6 +964,7 @@ function Chart({
   hoverReportRef,
   cursorsChangeRef,
   cursorStyleRef,
+  viewStyleRef,
   themeRef,
   windowRef,
   yFormatRef,
@@ -969,6 +982,7 @@ function Chart({
   hoverReportRef: RefObject<GlscopeHover | null>;
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
   cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
+  viewStyleRef: RefObject<ViewStyle>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -1010,6 +1024,9 @@ function Chart({
       cursorLineWidth: cursorStyleRef.current.lineWidth,
       clickDistance: cursorStyleRef.current.clickDistance,
       cursorGrabDistance: cursorStyleRef.current.grabDistance,
+      zoomStep: viewStyleRef.current.zoomStep,
+      panStep: viewStyleRef.current.panStep,
+      minXSpan: viewStyleRef.current.minXSpan,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -1028,6 +1045,7 @@ function Chart({
     hoverReportRef,
     cursorsChangeRef,
     cursorStyleRef,
+    viewStyleRef,
     laneGapRef,
     layoutRef,
     reductionRef,
@@ -1126,6 +1144,10 @@ export default function App() {
   });
   const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5 });
   const [cursorError, setCursorError] = useState<string | null>(null);
+  // The view fields as typed, the last valid values, and the message of a bad value.
+  const [viewTexts, setViewTexts] = useState({ zoomStep: '0.8', panStep: '0.1', minXSpan: '1' });
+  const viewStyleRef = useRef<ViewStyle>({ zoomStep: 0.8, panStep: 0.1, minXSpan: 1 });
+  const [viewError, setViewError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
   const themeName = dark ? 'dark' : 'light';
@@ -1349,6 +1371,26 @@ export default function App() {
       setCursorError(null);
     } catch (error) {
       setCursorError((error as Error).message);
+    }
+  }
+
+  /** Takes a typed view field. The chart checks it; a bad value shows its message. */
+  function changeViewField(field: keyof ViewStyle, text: string) {
+    setViewTexts({ ...viewTexts, [field]: text });
+    /** The number, or not a number for an empty field. */
+    const value = text.trim() === '' ? NaN : Number(text);
+    try {
+      if (field === 'zoomStep') {
+        scopeRef.current?.setZoomStep(value);
+      } else if (field === 'panStep') {
+        scopeRef.current?.setPanStep(value);
+      } else {
+        scopeRef.current?.setMinXSpan(value);
+      }
+      viewStyleRef.current = { ...viewStyleRef.current, [field]: value };
+      setViewError(null);
+    } catch (error) {
+      setViewError((error as Error).message);
     }
   }
 
@@ -1690,10 +1732,44 @@ export default function App() {
           hoverReportRef={hoverReportRef}
           cursorsChangeRef={cursorsChangeRef}
           cursorStyleRef={cursorStyleRef}
+          viewStyleRef={viewStyleRef}
           yFormatRef={yFormatRef}
           scopeRef={scopeRef}
         />
         <HoverLine hover={hoverReport} />
+        <div className="flex flex-wrap items-end gap-3">
+          <Button className={CONTROL} onClick={() => scopeRef.current?.zoomInX()}>
+            Zoom in
+          </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.zoomOutX()}>
+            Zoom out
+          </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.panLeft()}>
+            Pan left
+          </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.panRight()}>
+            Pan right
+          </Button>
+          <Button className={CONTROL} onClick={() => scopeRef.current?.toggleLive()}>
+            {info?.following === false ? 'Follow' : 'Hold'}
+          </Button>
+          <ValueField
+            label="Zoom step"
+            value={viewTexts.zoomStep}
+            onChange={(text) => changeViewField('zoomStep', text)}
+          />
+          <ValueField
+            label="Pan step"
+            value={viewTexts.panStep}
+            onChange={(text) => changeViewField('panStep', text)}
+          />
+          <ValueField
+            label="Smallest x span (ms)"
+            value={viewTexts.minXSpan}
+            onChange={(text) => changeViewField('minXSpan', text)}
+          />
+        </div>
+        {viewError !== null && <p className="text-sm text-status-bad">{viewError}</p>}
         <div className="flex flex-wrap items-end gap-3">
           <Button className={CONTROL} onClick={() => scopeRef.current?.clearCursors()}>
             Clear cursors

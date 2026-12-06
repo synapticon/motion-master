@@ -5,6 +5,7 @@ import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import { siTickFormat, type TickFormat } from './format.ts';
 import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
 import { nearestRow, writeSearchX } from './search.ts';
+import { panRange, zoomRange } from './view.ts';
 import { ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 
@@ -124,6 +125,21 @@ export interface GlscopeOptions {
    * spaces. `setHoverDeltaGap` changes it.
    */
   hoverDeltaGap?: number;
+  /**
+   * The new width of the visible x after one zoom in, as a share of the old width. A zoom out
+   * divides by it. 0.8 when not set. `setZoomStep` changes it.
+   */
+  zoomStep?: number;
+  /**
+   * How far one pan moves the visible x, as a share of its width. 0.1 when not set. `setPanStep`
+   * changes it.
+   */
+  panStep?: number;
+  /**
+   * The smallest visible span of x, in the unit of x. A zoom in stops there. 1 when not set, such
+   * as 1 ms or 1 sample. `setMinXSpan` changes it.
+   */
+  minXSpan?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -336,6 +352,11 @@ export interface GlscopeDataInfo {
   drawnPoints: number;
   /** Whether the last draw drew the min and max of each pixel column. */
   reduced: boolean;
+  /**
+   * Whether the visible x follows the data: the newest rows for live data, every row for fixed
+   * data. A zoom or a pan of x stops it, and `toggleLive` resumes it.
+   */
+  following: boolean;
 }
 
 /**
@@ -381,6 +402,15 @@ const DEFAULT_HOVER_LABEL_HEIGHT = 16;
 /** The gap between the hover line and its labels when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_LABEL_GAP = 8;
 
+/** The share of the width that one zoom in keeps when the page sets none. */
+const DEFAULT_ZOOM_STEP = 0.8;
+
+/** The share of the width that one pan moves when the page sets none. */
+const DEFAULT_PAN_STEP = 0.1;
+
+/** The smallest visible span of x when the page sets none, in the unit of x. */
+const DEFAULT_MIN_X_SPAN = 1;
+
 /** The gap before `B−A` in a hover label when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_DELTA_GAP = 12;
 
@@ -412,6 +442,36 @@ function checkSize(size: number, name: string, smallest: number): number {
     throw new Error(`glscope needs a ${name} of ${smallest} or more, not ${size}`);
   }
   return size;
+}
+
+/**
+ * Checks a share, such as a zoom step.
+ *
+ * @param share The share.
+ * @param name What the share is, for the message.
+ * @returns The same share.
+ * @throws When the share is not larger than 0 and smaller than 1.
+ */
+function checkShare(share: number, name: string): number {
+  if (!(share > 0 && share < 1)) {
+    throw new Error(`glscope needs a ${name} larger than 0 and smaller than 1, not ${share}`);
+  }
+  return share;
+}
+
+/**
+ * Checks a number that must be larger than 0, such as a span of x.
+ *
+ * @param value The number.
+ * @param name What the number is, for the message.
+ * @returns The same number.
+ * @throws When the number is not a finite number larger than 0.
+ */
+function checkPositive(value: number, name: string): number {
+  if (!(value > 0) || !Number.isFinite(value)) {
+    throw new Error(`glscope needs a ${name} larger than 0, not ${value}`);
+  }
+  return value;
 }
 
 /**
@@ -806,6 +866,16 @@ export class Glscope {
   private hoverValueFormat: (value: number) => string;
   /** The gap before `B−A` in a hover label, in CSS pixels. */
   private hoverDeltaGap: number;
+  /**
+   * The visible x that a zoom or a pan chose, or `null` while the visible x follows the data.
+   */
+  private xRange: [number, number] | null = null;
+  /** The share of the width that one zoom in keeps. */
+  private zoomStep: number;
+  /** The share of the width that one pan moves. */
+  private panStep: number;
+  /** The smallest visible span of x, in the unit of x. */
+  private minXSpan: number;
   /** Called when a cursor is placed, moved or cleared, or `undefined` when the page passed none. */
   private readonly onCursors: ((cursors: GlscopeCursors) => void) | undefined;
   /** The width of a cursor line, in CSS pixels. */
@@ -983,6 +1053,9 @@ export class Glscope {
       0,
     );
     this.hoverValueFormat = options.hoverValueFormat ?? defaultHoverValueFormat;
+    this.zoomStep = checkShare(options.zoomStep ?? DEFAULT_ZOOM_STEP, 'zoom step');
+    this.panStep = checkShare(options.panStep ?? DEFAULT_PAN_STEP, 'pan step');
+    this.minXSpan = checkPositive(options.minXSpan ?? DEFAULT_MIN_X_SPAN, 'smallest x span');
     this.hoverDeltaGap = checkSize(
       options.hoverDeltaGap ?? DEFAULT_HOVER_DELTA_GAP,
       'hover delta gap',
@@ -2022,8 +2095,9 @@ export class Glscope {
   }
 
   /**
-   * The visible x of the data. Live data shows the window that ends at the newest row. Fixed data
-   * shows every row. Each scale holds its own y range.
+   * The visible x of the data. A zoom or a pan of x sets it. Otherwise it follows the data: live
+   * data shows the window that ends at the newest row, and fixed data shows every row. Each scale
+   * holds its own y range.
    *
    * @returns The range, or `null` when the chart holds fewer than 2 rows, or no 2 different real
    *   x, which give no x range.
@@ -2033,6 +2107,9 @@ export class Glscope {
     const span = this.rowSpan();
     if (span.count < 2) {
       return null;
+    }
+    if (this.xRange !== null) {
+      return { xMin: this.xRange[0], xMax: this.xRange[1] };
     }
     // The search copy gives the last real x at the newest row, also when the newest rows are gaps.
     /** The x of the newest real row: the right edge of the view. */
@@ -2525,8 +2602,9 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
-    // The cursors stood on rows of the data before.
+    // The cursors stood on rows of the data before, and the visible x shows all the new data.
     this.clearCursors();
+    this.xRange = null;
     this.searchX = new Float64Array(columns[0].length);
     writeSearchX(columns[0], 0, this.searchX, 0, columns[0].length, -Infinity);
     /** The context, or `null` after `destroy`. */
@@ -2634,6 +2712,7 @@ export class Glscope {
     this.fixedColumns = [];
     this.searchX = new Float64Array(0);
     this.clearCursors();
+    this.xRange = null;
     this.requestDraw();
   }
 
@@ -2667,7 +2746,117 @@ export class Glscope {
       firstX: x === null ? undefined : x[span.start],
       lastX: x === null ? undefined : x[(span.start + span.count - 1) % span.capacity],
       ...this.lastDraw,
+      following: this.xRange === null,
     };
+  }
+
+  /**
+   * Zooms x in by one zoom step around the middle of the visible x, and stops following the data.
+   */
+  zoomInX(): void {
+    this.zoomX(this.zoomStep);
+  }
+
+  /**
+   * Zooms x out by one zoom step around the middle of the visible x, and stops following the
+   * data.
+   */
+  zoomOutX(): void {
+    this.zoomX(1 / this.zoomStep);
+  }
+
+  /** Moves the visible x by one pan step toward smaller x, and stops following the data. */
+  panLeft(): void {
+    this.panX(-this.panStep);
+  }
+
+  /** Moves the visible x by one pan step toward larger x, and stops following the data. */
+  panRight(): void {
+    this.panX(this.panStep);
+  }
+
+  /**
+   * Stops or resumes following the data. Stopping keeps the visible x as it is, so live data
+   * moves out of the window while new rows arrive. Resuming shows the newest rows again, or every
+   * row of fixed data.
+   */
+  toggleLive(): void {
+    if (this.xRange !== null) {
+      this.xRange = null;
+    } else {
+      /** The visible x now. */
+      const view = this.view();
+      if (view === null) {
+        return;
+      }
+      this.xRange = [view.xMin, view.xMax];
+    }
+    this.requestDraw();
+  }
+
+  /**
+   * Zooms x around the middle of the visible x.
+   *
+   * @param factor The new width as a share of the old width.
+   */
+  private zoomX(factor: number): void {
+    /** The visible x now. */
+    const view = this.view();
+    if (view === null) {
+      return;
+    }
+    this.xRange = zoomRange(
+      [view.xMin, view.xMax],
+      factor,
+      (view.xMin + view.xMax) / 2,
+      this.minXSpan,
+    );
+    this.requestDraw();
+  }
+
+  /**
+   * Moves the visible x by a share of its width.
+   *
+   * @param share The share. A positive share moves toward larger x.
+   */
+  private panX(share: number): void {
+    /** The visible x now. */
+    const view = this.view();
+    if (view === null) {
+      return;
+    }
+    this.xRange = panRange([view.xMin, view.xMax], share);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the zoom step.
+   *
+   * @param step The new width after one zoom in, as a share of the old width.
+   * @throws When it is not larger than 0 and smaller than 1. It then stays as it was.
+   */
+  setZoomStep(step: number): void {
+    this.zoomStep = checkShare(step, 'zoom step');
+  }
+
+  /**
+   * Changes the pan step.
+   *
+   * @param step How far one pan moves, as a share of the width.
+   * @throws When it is not larger than 0 and smaller than 1. It then stays as it was.
+   */
+  setPanStep(step: number): void {
+    this.panStep = checkShare(step, 'pan step');
+  }
+
+  /**
+   * Changes the smallest visible span of x. It applies from the next zoom in.
+   *
+   * @param span The span, in the unit of x.
+   * @throws When it is not a finite number larger than 0. It then stays as it was.
+   */
+  setMinXSpan(span: number): void {
+    this.minXSpan = checkPositive(span, 'smallest x span');
   }
 
   /**

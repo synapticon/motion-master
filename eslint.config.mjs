@@ -43,7 +43,11 @@ export default defineConfig(
     },
   },
   {
-    files: ['web/apps/**/*.{ts,tsx}', 'web/packages/ui/**/*.{ts,tsx}'],
+    files: [
+      'web/apps/**/*.{ts,tsx}',
+      'web/packages/ui/**/*.{ts,tsx}',
+      'web/packages/glscope/src/react.ts',
+    ],
     languageOptions: { globals: globals.browser },
     // The two classic rules of hooks. The other rules of the plugin serve the React Compiler, which
     // the web apps do not use.

@@ -12,6 +12,7 @@ position, the velocity and the torque of eight servo drives at 1 kHz.
 - Limits: a line at a value that the data must not pass, with a gradient on the outside.
 - A light theme and a dark theme, and every colour can be changed.
 - Numbers in the language of the browser, or in a language that the page sets, such as `de-DE`.
+- A React component, `GlscopeReact`, in `glscope/react`.
 
 The work is tracked in
 [synapticon/motion-master#266](https://github.com/synapticon/motion-master/issues/266).
@@ -22,7 +23,8 @@ The work is tracked in
 npm install glscope
 ```
 
-The package is an ES module with TypeScript types. It has no dependencies.
+The package is an ES module with TypeScript types. It has no dependencies. React is an optional
+peer dependency: only `glscope/react` needs it, from React 18 on.
 
 The browser must support WebGL2. glscope is tested in Chrome only. It is not tested in Firefox or
 Safari.
@@ -320,6 +322,47 @@ draw. `draw()` draws at once.
 
 `destroy()` removes the canvases, stops the resize observer and the timers, and frees the GPU
 memory. After `destroy()`, the chart draws nothing.
+
+## React
+
+`glscope/react` holds `GlscopeReact`, the chart as a React component. Each option of the chart is a
+prop. The ref gives the `Glscope` of the chart.
+
+```tsx
+import { useRef } from 'react';
+import type { Glscope, GlscopeTrace } from 'glscope';
+import { GlscopeReact } from 'glscope/react';
+
+// Outside the component, so the array stays the same object on every render.
+const TRACES: GlscopeTrace[] = [{ column: 1, label: 'Position', unit: 'inc', color: '#00849b' }];
+
+function PositionChart() {
+  const scopeRef = useRef<Glscope>(null);
+  // Live data goes through the ref: scopeRef.current?.append(columns).
+  return <GlscopeReact ref={scopeRef} className="h-96" traces={TRACES} window={10_000} />;
+}
+```
+
+The rules of the component:
+
+- **A changed prop calls the set method of its option.** The chart keeps its data and its view. A
+  prop changes when its value is another value or another object than in the render before. So an
+  array or an object that is made in the render, such as `traces={[...]}`, calls its set method on
+  every render. Keep such a value in a constant, in state, or in `useMemo`.
+- **A new `scales` object gives each scale its range again.** That ends a zoom of the user. So give
+  the chart a new object only when the page changes a scale. Do not make one in `onScaleRange`,
+  `onScaleAuto` or `onGridChange`, which report a change that the chart already has.
+- **A prop that goes back to `undefined` keeps the value of the chart.** The exception is `locale`,
+  where `undefined` is the language of the browser.
+- **A new `capacity` builds a new chart.** The new chart starts empty, and keeps every other option.
+- **The data does not go through props.** A page calls `append`, `setData` and `clear` through the
+  ref, because a render for every batch of rows costs more than the draw.
+- **The callbacks can change on every render.** The chart calls the callback of the last render.
+- **`onOptionError` gets a value that the chart refuses**, with the name of the option and the
+  error. The chart then keeps the value it had, and it does not try the same value again. Without
+  `onOptionError`, React throws the error as it throws any error of a component.
+
+The ref is `null` before the chart is built and after it is destroyed.
 
 ## Demo
 

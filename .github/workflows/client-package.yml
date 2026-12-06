@@ -187,11 +187,12 @@ jobs:
           } | sort > expected.txt
           diff expected.txt packed.txt
 
+      # React is not installed yet, so this step also shows that the main entry does not need it.
       - name: Install the tarball in an empty project and load it
         working-directory: ${{ runner.temp }}
         run: |
           mkdir consumer && cd consumer
-          echo '{ "name": "consumer", "private": true }' > package.json
+          echo '{ "name": "consumer", "private": true, "type": "module" }' > package.json
           npm install --no-audit --no-fund ../glscope-*.tgz
           node --input-type=module -e "
             import * as glscope from 'glscope'
@@ -221,16 +222,48 @@ jobs:
             console.log('siTickFormat() and fullTickFormat() write the expected labels')
           "
 
+      # React is an optional peer dependency, so npm does not install it with glscope.
+      - name: Install React and load glscope/react
+        working-directory: ${{ runner.temp }}/consumer
+        run: |
+          npm install --no-audit --no-fund react @types/react
+          node --input-type=module -e "
+            import { GlscopeReact } from 'glscope/react'
+            if (GlscopeReact?.\$\$typeof !== Symbol.for('react.forward_ref')) {
+              throw new Error('glscope/react does not export the component')
+            }
+          "
+
       # moduleResolution nodenext reads the exports map of package.json as Node.js does, so a type
-      # that the declarations do not export, or an import without its extension, fails here.
+      # that the declarations do not export, or an import without its extension, fails here. The
+      # component is the example of the README.
       - name: The types of the installed package typecheck
         working-directory: ${{ runner.temp }}/consumer
         run: |
-          cat > consumer.mts <<'EOF'
-          import { Glscope, darkTheme, type GlscopeLimit, type TickFormat } from 'glscope';
+          cat > consumer.tsx <<'EOF'
+          import { useRef } from 'react';
+          import { darkTheme, type Glscope, type GlscopeLimit, type GlscopeTrace } from 'glscope';
+          import type { TickFormat } from 'glscope';
+          import { GlscopeReact } from 'glscope/react';
           const limit: GlscopeLimit = { scale: 'position', value: 90000, side: 'upper' };
           const format: TickFormat = (value, ticks, locale) => value.toFixed(ticks.decimals) + locale;
-          export const used = [Glscope, darkTheme.limit, limit, format];
+          const TRACES: GlscopeTrace[] = [
+            { column: 1, label: 'Position', unit: 'inc', color: '#00849b' },
+          ];
+          export function PositionChart() {
+            const scopeRef = useRef<Glscope>(null);
+            return (
+              <GlscopeReact
+                ref={scopeRef}
+                className="h-96"
+                traces={TRACES}
+                theme={darkTheme}
+                limits={[limit]}
+                yTickFormat={format}
+                onOptionError={(option, error) => console.error(option, error.message)}
+              />
+            );
+          }
           EOF
           cat > tsconfig.json <<'EOF'
           {
@@ -238,11 +271,12 @@ jobs:
               "strict": true,
               "module": "nodenext",
               "moduleResolution": "nodenext",
+              "jsx": "react-jsx",
               "noEmit": true,
               "lib": ["ES2022", "DOM"],
               "types": []
             },
-            "files": ["consumer.mts"]
+            "files": ["consumer.tsx"]
           }
           EOF
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" -p .

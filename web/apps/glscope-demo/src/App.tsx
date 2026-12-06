@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   darkTheme,
   DEFAULT_KEYS,
@@ -19,6 +19,7 @@ import {
   type TickFormat,
   type ValueFormat,
 } from 'glscope';
+import { GlscopeReact, type SettableOption } from 'glscope/react';
 import { Button, PageHeader } from '@synapticon/ui';
 import {
   checkSettings,
@@ -1234,167 +1235,10 @@ function positiveInteger(text: string): number | undefined {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/**
- * Holds one chart, and puts it into `scopeRef` so that the controls can reach it. The chart makes
- * new canvases each time, so React in strict mode can build it, destroy it and build it again.
- */
-function Chart({
-  capacity,
-  reductionRef,
-  tracesRef,
-  scalesRef,
-  layoutRef,
-  laneGapRef,
-  hoverRef,
-  gridTogglesRef,
-  axisUnitsRef,
-  gridChangeRef,
-  scaleRangeRef,
-  scaleAutoRef,
-  hoverReportRef,
-  cursorsChangeRef,
-  cursorStyleRef,
-  viewStyleRef,
-  limitsRef,
-  limitStyleRef,
-  keysRef,
-  themeRef,
-  windowRef,
-  yFormatRef,
-  localeRef,
-  scopeRef,
-}: {
-  capacity: number;
-  reductionRef: RefObject<boolean>;
-  tracesRef: RefObject<GlscopeTrace[]>;
-  scalesRef: RefObject<Record<string, GlscopeScale>>;
-  layoutRef: RefObject<GlscopeLayout>;
-  laneGapRef: RefObject<number>;
-  hoverRef: RefObject<HoverStyle>;
-  gridTogglesRef: RefObject<boolean>;
-  axisUnitsRef: RefObject<boolean>;
-  gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
-  scaleRangeRef: RefObject<(scale: string, range: [number, number]) => void>;
-  scaleAutoRef: RefObject<(scale: string, on: boolean) => void>;
-  hoverReportRef: RefObject<GlscopeHover | null>;
-  cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
-  cursorStyleRef: RefObject<{
-    lineWidth: number;
-    clickDistance: number;
-    grabDistance: number;
-    shade: boolean;
-  }>;
-  viewStyleRef: RefObject<ViewStyle>;
-  limitsRef: RefObject<GlscopeLimit[]>;
-  limitStyleRef: RefObject<LimitStyle>;
-  keysRef: RefObject<GlscopeKeys>;
-  yFormatRef: RefObject<TickFormat>;
-  localeRef: RefObject<string | undefined>;
-  themeRef: RefObject<GlscopeTheme>;
-  windowRef: RefObject<number>;
-  scopeRef: RefObject<Glscope | null>;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (container === null) {
-      return;
-    }
-    // The chart creates its canvases inside the box, fills it, and removes them in destroy.
-    // Every setting that has a set method comes from a ref, so that a change goes through that
-    // method and does not rebuild the chart.
-    const scope = new Glscope(container, {
-      theme: themeRef.current,
-      traces: tracesRef.current,
-      scales: scalesRef.current,
-      layout: layoutRef.current,
-      laneGap: laneGapRef.current,
-      hoverLineWidth: hoverRef.current.lineWidth,
-      hoverLineDash: hoverRef.current.lineDash,
-      hoverPointRadius: hoverRef.current.pointRadius,
-      hoverLabels: hoverRef.current.labels,
-      hoverLabelPadding: hoverRef.current.labelPadding,
-      hoverLabelHeight: hoverRef.current.labelHeight,
-      hoverLabelGap: hoverRef.current.labelGap,
-      hoverDeltaGap: hoverRef.current.deltaGap,
-      hoverValueFormat: HOVER_VALUE_FORMATS[hoverRef.current.valueFormat],
-      gridToggles: gridTogglesRef.current,
-      axisUnits: axisUnitsRef.current,
-      // Through the ref, so the chart always calls the handler of the latest render.
-      onGridChange: (scale, shown) => gridChangeRef.current(scale, shown),
-      onScaleRange: (scale, range) => scaleRangeRef.current(scale, range),
-      onScaleAuto: (scale, on) => scaleAutoRef.current(scale, on),
-      // The demo keeps the newest report, and the info timer shows it.
-      onHover: (hover) => {
-        hoverReportRef.current = hover;
-      },
-      onCursors: (cursors) => cursorsChangeRef.current(cursors),
-      cursorLineWidth: cursorStyleRef.current.lineWidth,
-      cursorShade: cursorStyleRef.current.shade,
-      clickDistance: cursorStyleRef.current.clickDistance,
-      cursorGrabDistance: cursorStyleRef.current.grabDistance,
-      zoomStep: viewStyleRef.current.zoomStep,
-      panStep: viewStyleRef.current.panStep,
-      minXSpan: viewStyleRef.current.minXSpan,
-      wheelZoomFactor: viewStyleRef.current.wheelZoomFactor,
-      autoShrinkDelay: viewStyleRef.current.autoShrinkDelay,
-      limits: limitsRef.current,
-      showLimits: limitStyleRef.current.show,
-      limitGrain: limitStyleRef.current.grain,
-      limitFadeHeight: limitStyleRef.current.fadeHeight,
-      limitFadeAlpha: limitStyleRef.current.fadeAlpha,
-      keys: keysRef.current,
-      yTickFormat: yFormatRef.current,
-      locale: localeRef.current,
-      capacity,
-      window: windowRef.current,
-      reduction: reductionRef.current,
-    });
-    scopeRef.current = scope;
-    return () => {
-      scopeRef.current = null;
-      scope.destroy();
-    };
-  }, [
-    capacity,
-    gridChangeRef,
-    scaleRangeRef,
-    scaleAutoRef,
-    gridTogglesRef,
-    axisUnitsRef,
-    hoverRef,
-    hoverReportRef,
-    cursorsChangeRef,
-    cursorStyleRef,
-    viewStyleRef,
-    limitsRef,
-    limitStyleRef,
-    keysRef,
-    laneGapRef,
-    layoutRef,
-    reductionRef,
-    scalesRef,
-    scopeRef,
-    themeRef,
-    tracesRef,
-    windowRef,
-    yFormatRef,
-    localeRef,
-  ]);
-
-  // `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`.
-  return (
-    <div
-      ref={containerRef}
-      className="h-[400px] min-h-24 w-full min-w-48 resize overflow-hidden border border-grey-700"
-    />
-  );
-}
-
 export default function App() {
   const [dark, setDark] = useState(darkQuery.matches);
   const [running, setRunning] = useState(false);
+  // The chart, from the ref of GlscopeReact, for its methods such as append and clear.
   const scopeRef = useRef<Glscope | null>(null);
   // The number of rows sent to the chart since live data started.
   const sentRef = useRef(0);
@@ -1407,17 +1251,15 @@ export default function App() {
   const [driveCountText, setDriveCountText] = useState('1');
   const [quantityCountText, setQuantityCountText] = useState('1');
   const shapeRef = useRef<TraceShape>({ drives: 1, quantities: 1 });
-  // The traces of the chart, and the traces of the list as typed. A bad value in the list keeps
-  // the chart's traces.
-  const tracesRef = useRef<GlscopeTrace[]>(demoTraces(shapeRef.current));
-  const [listTraces, setListTraces] = useState(tracesRef.current);
+  // The traces of the list as typed, which go to the chart. A bad value in the list keeps the
+  // chart's traces.
+  const [listTraces, setListTraces] = useState(() => demoTraces(shapeRef.current));
   const [traceError, setTraceError] = useState<string | null>(null);
   const [layout, setLayout] = useState<GlscopeLayout>('one');
-  const layoutRef = useRef<GlscopeLayout>('one');
   // The lane gap as typed, and the last valid gap.
   const [laneGapText, setLaneGapText] = useState('12');
-  const laneGapRef = useRef(12);
-  // The hover fields as typed, the last valid hover style, and the message of a bad value.
+  const [laneGap, setLaneGap] = useState(12);
+  // The hover fields as typed, the hover style for the chart, and the message of a bad value.
   const [hoverTexts, setHoverTexts] = useState({
     lineWidth: '1',
     lineDash: '4, 3',
@@ -1427,7 +1269,7 @@ export default function App() {
     labelGap: '8',
     deltaGap: '12',
   });
-  const hoverRef = useRef<HoverStyle>({
+  const [hoverStyle, setHoverStyle] = useState<HoverStyle>({
     lineWidth: 1,
     lineDash: [4, 3],
     pointRadius: 3.5,
@@ -1461,17 +1303,20 @@ export default function App() {
   const [hoverReport, setHoverReport] = useState<GlscopeHover | null>(null);
   // The last cursor report of the chart. Cursors change on a click, so the page shows each report.
   const [cursorReport, setCursorReport] = useState<GlscopeCursors | null>(null);
-  const cursorsChangeRef = useRef((cursors: GlscopeCursors) => setCursorReport(cursors));
-  // The cursor fields as typed, the last valid values, and the message of a bad value.
+  // The cursor fields as typed, the values for the chart, and the message of a bad value.
   const [cursorTexts, setCursorTexts] = useState({
     lineWidth: '1',
     clickDistance: '4',
     grabDistance: '5',
   });
-  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5, shade: true });
+  const [cursorStyle, setCursorStyle] = useState({
+    lineWidth: 1,
+    clickDistance: 4,
+    grabDistance: 5,
+  });
   const [cursorShade, setCursorShade] = useState(true);
   const [cursorError, setCursorError] = useState<string | null>(null);
-  // The view fields as typed, the last valid values, and the message of a bad value.
+  // The view fields as typed, the values for the chart, and the message of a bad value.
   const [viewTexts, setViewTexts] = useState({
     zoomStep: '0.8',
     panStep: '0.1',
@@ -1479,7 +1324,7 @@ export default function App() {
     wheelZoomFactor: '0.9',
     autoShrinkDelay: '1000',
   });
-  const viewStyleRef = useRef<ViewStyle>({
+  const [viewStyle, setViewStyle] = useState<ViewStyle>({
     zoomStep: 0.8,
     panStep: 0.1,
     minXSpan: 1,
@@ -1487,58 +1332,49 @@ export default function App() {
     autoShrinkDelay: 1000,
   });
   const [viewError, setViewError] = useState<string | null>(null);
-  // The limits as typed, the limits the chart took, and the message of a bad limit.
+  // The limits as typed, the limits for the chart, and the message of a bad limit.
   const [limitRows, setLimitRows] = useState(DEFAULT_LIMIT_ROWS);
-  const limitsRef = useRef(toLimits(DEFAULT_LIMIT_ROWS));
+  const [limits, setLimits] = useState(() => toLimits(DEFAULT_LIMIT_ROWS));
   const [limitError, setLimitError] = useState<string | null>(null);
-  // The look of the limits as typed, and the last valid values.
+  // The look of the limits as typed, and the values for the chart.
   const [showLimits, setShowLimits] = useState(true);
   const [limitStyleTexts, setLimitStyleTexts] = useState<Record<LimitStyleField, string>>({
     grain: '0.6',
     fadeHeight: '48',
     fadeAlpha: '0.15',
   });
-  const limitStyleRef = useRef<LimitStyle>({
+  const [limitStyle, setLimitStyle] = useState<LimitStyle>({
     show: true,
     grain: 0.6,
     fadeHeight: 48,
     fadeAlpha: 0.15,
   });
-  // The key fields as typed, the keys the chart took, and the message of a bad key.
+  // The key fields as typed, the keys for the chart, and the message of a bad key.
   const [keyFields, setKeyFields] = useState(() => keyTexts(DEFAULT_KEYS));
-  const keysRef = useRef<GlscopeKeys>({});
+  const [keys, setKeys] = useState<GlscopeKeys>({});
   const [keyError, setKeyError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
   const themeName = dark ? 'dark' : 'light';
-  // The theme the chart uses, for a chart that is built later, such as after a new capacity.
-  const themeRef = useRef<GlscopeTheme>(themes[themeName]);
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
-  const reductionRef = useRef(true);
   // The scales as typed, and the scales of the chart: one per quantity in use.
   const [scaleRows, setScaleRows] = useState(DEFAULT_SCALE_ROWS);
-  const scalesRef = useRef(toScales(DEFAULT_SCALE_ROWS, 1));
+  const [scales, setScales] = useState(() => toScales(DEFAULT_SCALE_ROWS, 1));
   const [scaleError, setScaleError] = useState<string | null>(null);
   const [gridToggles, setGridToggles] = useState(true);
   const [axisUnits, setAxisUnits] = useState(false);
-  const axisUnitsRef = useRef(false);
-  const gridTogglesRef = useRef(true);
-  // A click on a grid toggle in the chart. The scale row and the chart's scales take the new grid,
-  // so the next change of a scale row keeps it.
-  const gridChangeRef = useRef((scale: string, shown: boolean) => {
+  // A click on a grid toggle in the chart. The scale row takes the new grid, so the next change of
+  // a scale row keeps it.
+  function changeGridFromChart(scale: string, shown: boolean) {
     const grid = shown ? 'on' : 'off';
     setScaleRows((rows) =>
       rows.map((row, index) => (scaleName(index) === scale ? { ...row, grid } : row)),
     );
-    scalesRef.current = {
-      ...scalesRef.current,
-      [scale]: { ...scalesRef.current[scale], grid: shown },
-    };
-  });
-  // A range the mouse gave a scale in the chart. The scale row and the chart's scales take it, so
-  // the next change of a scale row keeps it. The text keeps 6 significant digits.
-  const scaleRangeRef = useRef((scale: string, range: [number, number]) => {
+  }
+  // A range the mouse gave a scale in the chart. The scale row takes it, so the next change of a
+  // scale row keeps it. The text keeps 6 significant digits.
+  function changeRangeFromChart(scale: string, range: [number, number]) {
     /** The value as short text. */
     const text = (value: number) => String(Number(value.toPrecision(6)));
     setScaleRows((rows) =>
@@ -1548,27 +1384,18 @@ export default function App() {
           : row,
       ),
     );
-    scalesRef.current = {
-      ...scalesRef.current,
-      [scale]: { ...scalesRef.current[scale], range },
-    };
-  });
-  // An auto range the chart turned on or off. The scale row and the chart's scales take it.
-  const scaleAutoRef = useRef((scale: string, on: boolean) => {
+  }
+  // An auto range the chart turned on or off. The scale row takes it.
+  function changeAutoFromChart(scale: string, on: boolean) {
     setScaleRows((rows) =>
       rows.map((row, index) => (scaleName(index) === scale ? { ...row, auto: on } : row)),
     );
-    scalesRef.current = {
-      ...scalesRef.current,
-      [scale]: { ...scalesRef.current[scale], auto: on },
-    };
-  });
+  }
   const [yFormatName, setYFormatName] = useState('SI prefix');
-  const yFormatRef = useRef<TickFormat>(Y_FORMATS['SI prefix']);
-  // The language as typed, the language the chart took, and the message of a bad one. Empty takes
+  // The language as typed, the language for the chart, and the message of a bad one. Empty takes
   // the language of the browser.
   const [localeText, setLocaleText] = useState('');
-  const localeRef = useRef<string | undefined>(undefined);
+  const [locale, setLocale] = useState<string | undefined>(undefined);
   const [localeError, setLocaleError] = useState<string | null>(null);
 
   // The info line reads the chart on its own timer, so React does not render on every frame.
@@ -1582,7 +1409,7 @@ export default function App() {
   }, []);
   // The window as typed, and the last valid window.
   const [windowText, setWindowText] = useState('5000');
-  const windowRef = useRef(5000);
+  const [chartWindow, setChartWindow] = useState(5000);
   // The capacity as typed, and the capacity of the chart. A new capacity builds a new chart, so it
   // applies only on Enter or when the input loses focus, not on every key.
   const [capacityText, setCapacityText] = useState('120000');
@@ -1612,27 +1439,15 @@ export default function App() {
     return () => clearInterval(timer);
   }, [running]);
 
-  /** Gives a theme to the chart. A bad value leaves the chart's theme as it was. */
-  function applyTheme(theme: GlscopeTheme) {
-    try {
-      scopeRef.current?.setTheme(theme);
-      themeRef.current = theme;
-      setThemeError(null);
-    } catch (error) {
-      setThemeError((error as Error).message);
-    }
-  }
-
-  // setTheme keeps the data, so the chart goes on running.
+  // The chart keeps its data through a new theme, so it goes on running.
   function switchTheme() {
-    const next = dark ? 'light' : 'dark';
     setDark(!dark);
-    applyTheme(themes[next]);
+    setThemeError(null);
   }
 
   function editTheme(theme: GlscopeTheme) {
     setThemes({ ...themes, [themeName]: theme });
-    applyTheme(theme);
+    setThemeError(null);
   }
 
   function resetTheme() {
@@ -1643,8 +1458,7 @@ export default function App() {
     setWindowText(text);
     const value = positiveInteger(text);
     if (value !== undefined) {
-      windowRef.current = value;
-      scopeRef.current?.setWindow(value);
+      setChartWindow(value);
     }
   }
 
@@ -1697,30 +1511,12 @@ export default function App() {
   /** Gives traces to the list and to the chart. A bad value shows its message. */
   function applyTraces(traces: GlscopeTrace[]) {
     setListTraces(traces);
-    try {
-      scopeRef.current?.setTraces(traces);
-      tracesRef.current = traces;
-      setTraceError(null);
-    } catch (error) {
-      setTraceError((error as Error).message);
-    }
+    setTraceError(null);
   }
 
   function changeLayout(next: GlscopeLayout) {
     setLayout(next);
-    layoutRef.current = next;
-    scopeRef.current?.setLayout(next);
   }
-
-  /** The set method of the chart for each typed hover size. */
-  const HOVER_SETTERS = {
-    lineWidth: (scope: Glscope, value: number) => scope.setHoverLineWidth(value),
-    pointRadius: (scope: Glscope, value: number) => scope.setHoverPointRadius(value),
-    labelPadding: (scope: Glscope, value: number) => scope.setHoverLabelPadding(value),
-    labelHeight: (scope: Glscope, value: number) => scope.setHoverLabelHeight(value),
-    labelGap: (scope: Glscope, value: number) => scope.setHoverLabelGap(value),
-    deltaGap: (scope: Glscope, value: number) => scope.setHoverDeltaGap(value),
-  };
 
   /**
    * Takes a typed hover field. The chart checks the value; a bad one shows its message and keeps
@@ -1728,24 +1524,16 @@ export default function App() {
    */
   function changeHover(field: keyof typeof hoverTexts, text: string) {
     setHoverTexts({ ...hoverTexts, [field]: text });
-    try {
-      if (field === 'lineDash') {
-        /** The lengths, or an empty pattern for an empty field. */
-        const dash = text.trim() === '' ? [] : text.split(',').map((part) => Number(part));
-        scopeRef.current?.setHoverLineDash(dash);
-        hoverRef.current = { ...hoverRef.current, lineDash: dash };
-      } else {
-        /** The number, or not a number for an empty field. */
-        const value = text.trim() === '' ? NaN : Number(text);
-        if (scopeRef.current !== null) {
-          HOVER_SETTERS[field](scopeRef.current, value);
-        }
-        hoverRef.current = { ...hoverRef.current, [field]: value };
-      }
-      setHoverError(null);
-    } catch (error) {
-      setHoverError((error as Error).message);
+    if (field === 'lineDash') {
+      /** The lengths, or an empty pattern for an empty field. */
+      const dash = text.trim() === '' ? [] : text.split(',').map((part) => Number(part));
+      setHoverStyle({ ...hoverStyle, lineDash: dash });
+    } else {
+      /** The number, or not a number for an empty field. */
+      const value = text.trim() === '' ? NaN : Number(text);
+      setHoverStyle({ ...hoverStyle, [field]: value });
     }
+    setHoverError(null);
   }
 
   /** Takes a typed cursor field. The chart checks it; a bad value shows its message. */
@@ -1753,19 +1541,8 @@ export default function App() {
     setCursorTexts({ ...cursorTexts, [field]: text });
     /** The number, or not a number for an empty field. */
     const value = text.trim() === '' ? NaN : Number(text);
-    try {
-      if (field === 'lineWidth') {
-        scopeRef.current?.setCursorLineWidth(value);
-      } else if (field === 'clickDistance') {
-        scopeRef.current?.setClickDistance(value);
-      } else {
-        scopeRef.current?.setCursorGrabDistance(value);
-      }
-      cursorStyleRef.current = { ...cursorStyleRef.current, [field]: value };
-      setCursorError(null);
-    } catch (error) {
-      setCursorError((error as Error).message);
-    }
+    setCursorStyle({ ...cursorStyle, [field]: value });
+    setCursorError(null);
   }
 
   /** Takes a typed view field. The chart checks it; a bad value shows its message. */
@@ -1773,44 +1550,21 @@ export default function App() {
     setViewTexts({ ...viewTexts, [field]: text });
     /** The number, or not a number for an empty field. */
     const value = text.trim() === '' ? NaN : Number(text);
-    try {
-      if (field === 'zoomStep') {
-        scopeRef.current?.setZoomStep(value);
-      } else if (field === 'panStep') {
-        scopeRef.current?.setPanStep(value);
-      } else if (field === 'wheelZoomFactor') {
-        scopeRef.current?.setWheelZoomFactor(value);
-      } else if (field === 'autoShrinkDelay') {
-        scopeRef.current?.setAutoShrinkDelay(value);
-      } else {
-        scopeRef.current?.setMinXSpan(value);
-      }
-      viewStyleRef.current = { ...viewStyleRef.current, [field]: value };
-      setViewError(null);
-    } catch (error) {
-      setViewError((error as Error).message);
-    }
+    setViewStyle({ ...viewStyle, [field]: value });
+    setViewError(null);
   }
 
   /** Takes the limit rows as typed. The chart checks them; a bad limit shows its message. */
   function changeLimitRows(rows: LimitRow[]) {
     setLimitRows(rows);
-    /** The limits for the chart. */
-    const limits = toLimits(rows);
-    try {
-      scopeRef.current?.setLimits(limits);
-      limitsRef.current = limits;
-      setLimitError(null);
-    } catch (error) {
-      setLimitError((error as Error).message);
-    }
+    setLimits(toLimits(rows));
+    setLimitError(null);
   }
 
   /** Shows or hides the limits. */
   function changeShowLimits(show: boolean) {
-    limitStyleRef.current = { ...limitStyleRef.current, show };
+    setLimitStyle({ ...limitStyle, show });
     setShowLimits(show);
-    scopeRef.current?.setShowLimits(show);
   }
 
   /** Takes a typed field of the limit look. The chart checks it; a bad value shows its message. */
@@ -1818,19 +1572,8 @@ export default function App() {
     setLimitStyleTexts({ ...limitStyleTexts, [field]: text });
     /** The number, or not a number for an empty field. */
     const value = text.trim() === '' ? NaN : Number(text);
-    try {
-      if (field === 'grain') {
-        scopeRef.current?.setLimitGrain(value);
-      } else if (field === 'fadeHeight') {
-        scopeRef.current?.setLimitFadeHeight(value);
-      } else {
-        scopeRef.current?.setLimitFadeAlpha(value);
-      }
-      limitStyleRef.current = { ...limitStyleRef.current, [field]: value };
-      setLimitError(null);
-    } catch (error) {
-      setLimitError((error as Error).message);
-    }
+    setLimitStyle({ ...limitStyle, [field]: value });
+    setLimitError(null);
   }
 
   /** Takes a typed key field. The chart checks the keys; a bad key shows its message. */
@@ -1841,35 +1584,25 @@ export default function App() {
       .split(',')
       .map((code) => code.trim())
       .filter((code) => code !== '');
-    /** The keys with the change. */
-    const keys = { ...keysRef.current, [action]: codes };
-    try {
-      scopeRef.current?.setKeys(keys);
-      keysRef.current = keys;
-      setKeyError(null);
-    } catch (error) {
-      setKeyError((error as Error).message);
-    }
+    setKeys({ ...keys, [action]: codes });
+    setKeyError(null);
   }
 
   function switchHoverLabels() {
-    hoverRef.current = { ...hoverRef.current, labels: !hoverLabels };
+    setHoverStyle({ ...hoverStyle, labels: !hoverLabels });
     setHoverLabels(!hoverLabels);
-    scopeRef.current?.setHoverLabels(!hoverLabels);
   }
 
   function changeHoverValueFormat(name: string) {
-    hoverRef.current = { ...hoverRef.current, valueFormat: name };
+    setHoverStyle({ ...hoverStyle, valueFormat: name });
     setHoverValueFormat(name);
-    scopeRef.current?.setHoverValueFormat(HOVER_VALUE_FORMATS[name]);
   }
 
   function changeLaneGap(text: string) {
     setLaneGapText(text);
     const value = nonNegativeNumber(text);
     if (value !== undefined) {
-      laneGapRef.current = value;
-      scopeRef.current?.setLaneGap(value);
+      setLaneGap(value);
     }
   }
 
@@ -1932,9 +1665,7 @@ export default function App() {
   function applyScales(rows: ScaleRow[]) {
     setScaleRows(rows);
     try {
-      const scales = toScales(rows, shapeRef.current.quantities);
-      scopeRef.current?.setScales(scales);
-      scalesRef.current = scales;
+      setScales(toScales(rows, shapeRef.current.quantities));
       setScaleError(null);
     } catch (error) {
       setScaleError((error as Error).message);
@@ -1957,8 +1688,6 @@ export default function App() {
 
   function changeYFormat(name: string) {
     setYFormatName(name);
-    yFormatRef.current = Y_FORMATS[name];
-    scopeRef.current?.setYTickFormat(Y_FORMATS[name]);
   }
 
   /** Takes a typed language. The chart checks it; a bad one shows its message. */
@@ -1966,31 +1695,60 @@ export default function App() {
     setLocaleText(text);
     /** The language, or `undefined` for the language of the browser. */
     const locale = text.trim() === '' ? undefined : text.trim();
-    try {
-      scopeRef.current?.setLocale(locale);
-      localeRef.current = locale;
-      setLocaleError(null);
-    } catch (error) {
-      setLocaleError((error as Error).message);
-    }
+    setLocale(locale);
+    setLocaleError(null);
   }
 
   function switchGridToggles() {
-    gridTogglesRef.current = !gridToggles;
     setGridToggles(!gridToggles);
-    scopeRef.current?.setGridToggles(!gridToggles);
   }
 
   function switchAxisUnits() {
-    axisUnitsRef.current = !axisUnits;
     setAxisUnits(!axisUnits);
-    scopeRef.current?.setAxisUnits(!axisUnits);
   }
 
   function switchReduction() {
-    reductionRef.current = !reduction;
     setReduction(!reduction);
-    scopeRef.current?.setReduction(!reduction);
+  }
+
+  /**
+   * Shows a value that the chart refused in the panel of its option. The demo checks the options
+   * without a panel itself, so the chart refuses none of them.
+   */
+  function showOptionError(option: SettableOption, error: Error) {
+    /** The message setter of the panel of each option that a panel can make bad. */
+    const panels: Partial<Record<SettableOption, (message: string) => void>> = {
+      theme: setThemeError,
+      traces: setTraceError,
+      scales: setScaleError,
+      keys: setKeyError,
+      locale: setLocaleError,
+      limits: setLimitError,
+      limitGrain: setLimitError,
+      limitFadeHeight: setLimitError,
+      limitFadeAlpha: setLimitError,
+      hoverLineWidth: setHoverError,
+      hoverLineDash: setHoverError,
+      hoverPointRadius: setHoverError,
+      hoverLabelPadding: setHoverError,
+      hoverLabelHeight: setHoverError,
+      hoverLabelGap: setHoverError,
+      hoverDeltaGap: setHoverError,
+      cursorLineWidth: setCursorError,
+      clickDistance: setCursorError,
+      cursorGrabDistance: setCursorError,
+      zoomStep: setViewError,
+      panStep: setViewError,
+      minXSpan: setViewError,
+      wheelZoomFactor: setViewError,
+      autoShrinkDelay: setViewError,
+    };
+    /** The setter of the panel. */
+    const show = panels[option];
+    if (show === undefined) {
+      throw error;
+    }
+    show(error.message);
   }
 
   function showFixed() {
@@ -2209,31 +1967,55 @@ export default function App() {
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
         {hoverError !== null && <p className="text-sm text-status-bad">{hoverError}</p>}
         <InfoLine info={info} />
-        <Chart
+        {/* `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`. */}
+        <GlscopeReact
+          ref={scopeRef}
+          className="h-[400px] min-h-24 w-full min-w-48 resize overflow-hidden border border-grey-700"
           capacity={capacity}
-          reductionRef={reductionRef}
-          tracesRef={tracesRef}
-          themeRef={themeRef}
-          windowRef={windowRef}
-          scalesRef={scalesRef}
-          layoutRef={layoutRef}
-          laneGapRef={laneGapRef}
-          hoverRef={hoverRef}
-          gridTogglesRef={gridTogglesRef}
-          axisUnitsRef={axisUnitsRef}
-          gridChangeRef={gridChangeRef}
-          scaleRangeRef={scaleRangeRef}
-          scaleAutoRef={scaleAutoRef}
-          hoverReportRef={hoverReportRef}
-          cursorsChangeRef={cursorsChangeRef}
-          cursorStyleRef={cursorStyleRef}
-          viewStyleRef={viewStyleRef}
-          limitsRef={limitsRef}
-          limitStyleRef={limitStyleRef}
-          keysRef={keysRef}
-          yFormatRef={yFormatRef}
-          localeRef={localeRef}
-          scopeRef={scopeRef}
+          theme={themes[themeName]}
+          traces={listTraces}
+          scales={scales}
+          layout={layout}
+          laneGap={laneGap}
+          window={chartWindow}
+          reduction={reduction}
+          yTickFormat={Y_FORMATS[yFormatName]}
+          locale={locale}
+          gridToggles={gridToggles}
+          axisUnits={axisUnits}
+          hoverLineWidth={hoverStyle.lineWidth}
+          hoverLineDash={hoverStyle.lineDash}
+          hoverPointRadius={hoverStyle.pointRadius}
+          hoverLabels={hoverStyle.labels}
+          hoverLabelPadding={hoverStyle.labelPadding}
+          hoverLabelHeight={hoverStyle.labelHeight}
+          hoverLabelGap={hoverStyle.labelGap}
+          hoverDeltaGap={hoverStyle.deltaGap}
+          hoverValueFormat={HOVER_VALUE_FORMATS[hoverStyle.valueFormat]}
+          cursorLineWidth={cursorStyle.lineWidth}
+          cursorShade={cursorShade}
+          clickDistance={cursorStyle.clickDistance}
+          cursorGrabDistance={cursorStyle.grabDistance}
+          zoomStep={viewStyle.zoomStep}
+          panStep={viewStyle.panStep}
+          minXSpan={viewStyle.minXSpan}
+          wheelZoomFactor={viewStyle.wheelZoomFactor}
+          autoShrinkDelay={viewStyle.autoShrinkDelay}
+          keys={keys}
+          limits={limits}
+          showLimits={limitStyle.show}
+          limitGrain={limitStyle.grain}
+          limitFadeHeight={limitStyle.fadeHeight}
+          limitFadeAlpha={limitStyle.fadeAlpha}
+          onGridChange={changeGridFromChart}
+          onScaleRange={changeRangeFromChart}
+          onScaleAuto={changeAutoFromChart}
+          // The demo keeps the newest report, and the info timer shows it.
+          onHover={(hover) => {
+            hoverReportRef.current = hover;
+          }}
+          onCursors={setCursorReport}
+          onOptionError={showOptionError}
         />
         <HoverLine hover={hoverReport} />
         <div className="flex flex-wrap items-end gap-3">
@@ -2309,11 +2091,7 @@ export default function App() {
             <input
               type="checkbox"
               checked={cursorShade}
-              onChange={(event) => {
-                cursorStyleRef.current = { ...cursorStyleRef.current, shade: event.target.checked };
-                setCursorShade(event.target.checked);
-                scopeRef.current?.setCursorShade(event.target.checked);
-              }}
+              onChange={(event) => setCursorShade(event.target.checked)}
             />
             Cursor shade
           </label>

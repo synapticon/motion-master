@@ -967,7 +967,7 @@ function Chart({
   gridChangeRef: RefObject<(scale: string, shown: boolean) => void>;
   hoverReportRef: RefObject<GlscopeHover | null>;
   cursorsChangeRef: RefObject<(cursors: GlscopeCursors) => void>;
-  cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number }>;
+  cursorStyleRef: RefObject<{ lineWidth: number; clickDistance: number; grabDistance: number }>;
   yFormatRef: RefObject<TickFormat>;
   themeRef: RefObject<GlscopeTheme>;
   windowRef: RefObject<number>;
@@ -1007,6 +1007,7 @@ function Chart({
       onCursors: (cursors) => cursorsChangeRef.current(cursors),
       cursorLineWidth: cursorStyleRef.current.lineWidth,
       clickDistance: cursorStyleRef.current.clickDistance,
+      cursorGrabDistance: cursorStyleRef.current.grabDistance,
       yTickFormat: yFormatRef.current,
       capacity,
       window: windowRef.current,
@@ -1114,8 +1115,12 @@ export default function App() {
   const [cursorReport, setCursorReport] = useState<GlscopeCursors | null>(null);
   const cursorsChangeRef = useRef((cursors: GlscopeCursors) => setCursorReport(cursors));
   // The cursor fields as typed, the last valid values, and the message of a bad value.
-  const [cursorTexts, setCursorTexts] = useState({ lineWidth: '1', clickDistance: '4' });
-  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4 });
+  const [cursorTexts, setCursorTexts] = useState({
+    lineWidth: '1',
+    clickDistance: '4',
+    grabDistance: '5',
+  });
+  const cursorStyleRef = useRef({ lineWidth: 1, clickDistance: 4, grabDistance: 5 });
   const [cursorError, setCursorError] = useState<string | null>(null);
   // Both themes as the panel edited them, so a switch keeps the edits of each.
   const [themes, setThemes] = useState({ light: { ...lightTheme }, dark: { ...darkTheme } });
@@ -1323,15 +1328,17 @@ export default function App() {
   }
 
   /** Takes a typed cursor field. The chart checks it; a bad value shows its message. */
-  function changeCursorField(field: 'lineWidth' | 'clickDistance', text: string) {
+  function changeCursorField(field: 'lineWidth' | 'clickDistance' | 'grabDistance', text: string) {
     setCursorTexts({ ...cursorTexts, [field]: text });
     /** The number, or not a number for an empty field. */
     const value = text.trim() === '' ? NaN : Number(text);
     try {
       if (field === 'lineWidth') {
         scopeRef.current?.setCursorLineWidth(value);
-      } else {
+      } else if (field === 'clickDistance') {
         scopeRef.current?.setClickDistance(value);
+      } else {
+        scopeRef.current?.setCursorGrabDistance(value);
       }
       cursorStyleRef.current = { ...cursorStyleRef.current, [field]: value };
       setCursorError(null);
@@ -1690,6 +1697,11 @@ export default function App() {
             label="Click distance (CSS px)"
             value={cursorTexts.clickDistance}
             onChange={(text) => changeCursorField('clickDistance', text)}
+          />
+          <ValueField
+            label="Cursor grab distance (CSS px)"
+            value={cursorTexts.grabDistance}
+            onChange={(text) => changeCursorField('grabDistance', text)}
           />
         </div>
         {cursorError !== null && <p className="text-sm text-status-bad">{cursorError}</p>}

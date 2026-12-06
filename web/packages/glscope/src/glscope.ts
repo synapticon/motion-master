@@ -113,6 +113,11 @@ export interface GlscopeOptions {
    * move is a drag. 4 when not set. `setClickDistance` changes it.
    */
   clickDistance?: number;
+  /**
+   * How near the mouse must be to a placed cursor to grab it, in CSS pixels. A drag that starts
+   * there moves the cursor. 5 when not set. `setCursorGrabDistance` changes it.
+   */
+  cursorGrabDistance?: number;
 }
 
 /** One line on the chart, drawn from one column of the data. */
@@ -354,6 +359,9 @@ const DEFAULT_CURSOR_LINE_WIDTH = 1;
 
 /** How far the mouse may move for a click when the page sets nothing, in CSS pixels. */
 const DEFAULT_CLICK_DISTANCE = 4;
+
+/** How near the mouse must be to grab a cursor when the page sets nothing, in CSS pixels. */
+const DEFAULT_CURSOR_GRAB_DISTANCE = 5;
 
 /** The radius of a hover point when the page sets none, in CSS pixels. */
 const DEFAULT_HOVER_POINT_RADIUS = 3.5;
@@ -788,6 +796,13 @@ export class Glscope {
   private cursors: { a: Cursor | null; b: Cursor | null } = { a: null, b: null };
   /** Where the main button went down, in device pixels, or `null` when it is up. */
   private press: { x: number; y: number } | null = null;
+  /** How near the mouse must be to a cursor to grab it, in CSS pixels. */
+  private cursorGrabDistance: number;
+  /**
+   * The cursor being moved by a drag, and where it stood when the drag began, so Escape can put
+   * it back. `null` while no cursor is moved.
+   */
+  private cursorDrag: { which: 'a' | 'b'; from: Cursor } | null = null;
   /** The x tick step of the last draw. The label at the foot of the hover line writes x with it. */
   private lastXStep = 1;
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
@@ -949,6 +964,11 @@ export class Glscope {
       'cursor line width',
       0,
     );
+    this.cursorGrabDistance = checkSize(
+      options.cursorGrabDistance ?? DEFAULT_CURSOR_GRAB_DISTANCE,
+      'cursor grab distance',
+      0,
+    );
     this.clickDistance = checkSize(
       options.clickDistance ?? DEFAULT_CLICK_DISTANCE,
       'click distance',
@@ -973,7 +993,10 @@ export class Glscope {
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
     // let the mouse through, so the root takes every mouse event, whichever canvas is in front.
     this.root = document.createElement('div');
-    this.root.style.cssText = 'position: relative; width: 100%; height: 100%;';
+    // tabIndex makes the chart take the keyboard focus on a click, for Escape and the keys. The
+    // outline of the focus is not shown, because the whole chart would get a frame.
+    this.root.style.cssText = 'position: relative; width: 100%; height: 100%; outline: none;';
+    this.root.tabIndex = 0;
     this.axesCanvas = document.createElement('canvas');
     this.canvas = document.createElement('canvas');
     this.overlay = document.createElement('canvas');
@@ -1028,6 +1051,7 @@ export class Glscope {
     this.root.addEventListener('pointerleave', () => this.pointerLeave());
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
+    this.root.addEventListener('keydown', (event) => this.keyDown(event));
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -1637,7 +1661,6 @@ export class Glscope {
       return;
     }
     this.hoveredToggle = scale;
-    this.root.style.cursor = scale === null ? '' : 'pointer';
     this.requestDraw();
   }
 
@@ -1649,6 +1672,17 @@ export class Glscope {
   private pointerMove(event: PointerEvent): void {
     this.setHoveredToggle(this.gridToggleAt(event)?.scale ?? null);
     this.mouse = this.pointOf(event);
+    if (this.cursorDrag !== null) {
+      this.moveDraggedCursor();
+    }
+    // The mouse pointer shows what a press does here: a hand over a grid toggle, as over a link,
+    // and a side arrow over a cursor, which a drag moves.
+    this.root.style.cursor =
+      this.hoveredToggle !== null
+        ? 'pointer'
+        : this.cursorDrag !== null || this.cursorNear(this.mouse) !== null
+          ? 'ew-resize'
+          : '';
     // Only the overlay changes, so the traces are not drawn again.
     this.requestOverlay();
   }
@@ -1687,8 +1721,19 @@ export class Glscope {
     /** The toggle under the mouse. */
     const toggle = this.gridToggleAt(event);
     if (toggle === undefined) {
+      this.root.focus({ preventScroll: true });
+      /** Where the button went down. */
+      const point = this.pointOf(event);
+      /** The cursor near the mouse, which a drag moves. */
+      const near = this.cursorNear(point);
+      if (near !== null) {
+        this.cursorDrag = { which: near, from: this.cursors[near]! };
+        // The chart keeps receiving the moves while the button is held, also outside it.
+        this.root.setPointerCapture(event.pointerId);
+        return;
+      }
       // Perhaps the start of a click that places a cursor. The release decides.
-      this.press = this.pointOf(event);
+      this.press = point;
       return;
     }
     /** The last lane, whose toggles these are. */
@@ -1707,6 +1752,13 @@ export class Glscope {
    * @param event The mouse event.
    */
   private pointerUp(event: PointerEvent): void {
+    if (this.cursorDrag !== null) {
+      this.cursorDrag = null;
+      if (this.root.hasPointerCapture(event.pointerId)) {
+        this.root.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     /** Where the button went down. */
     const press = this.press;
     this.press = null;
@@ -1728,24 +1780,128 @@ export class Glscope {
   }
 
   /**
-   * Places the next cursor at a row: cursor A when none is placed or both are, so a third click
-   * starts again with a new A, and cursor B when A waits for it.
+   * The placed cursor within the grab distance of a point, B before A when both are near.
+   *
+   * @param point The point, in device pixels.
+   * @returns Which cursor, or `null` for none.
+   */
+  private cursorNear(point: { x: number; y: number }): 'a' | 'b' | null {
+    /** The lanes and the visible x. */
+    const [lanes, view] = [this.lastLanes, this.lastView];
+    if (view === null || lanes.length === 0) {
+      return null;
+    }
+    /** The rectangle of the first lane. */
+    const first = lanes[0].rect;
+    /** The bottom of the last lane. */
+    const bottom = lanes.at(-1)!.rect.top + lanes.at(-1)!.rect.height;
+    if (point.y < first.top || point.y > bottom) {
+      return null;
+    }
+    for (const which of ['b', 'a'] as const) {
+      /** The cursor. */
+      const cursor = this.cursors[which];
+      if (
+        cursor !== null &&
+        cursor.x >= view.xMin &&
+        cursor.x <= view.xMax &&
+        Math.abs(xToPixel(cursor.x, view, first) - point.x) <=
+          this.cursorGrabDistance * this.pixelRatio
+      ) {
+        return which;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Moves the dragged cursor to the real row nearest to the x of the mouse, inside the visible x.
+   * It reports only when the cursor reaches another row.
+   */
+  private moveDraggedCursor(): void {
+    /** The drag, the mouse, the lanes and the visible x. */
+    const [drag, mouse, lanes, view] = [this.cursorDrag, this.mouse, this.lastLanes, this.lastView];
+    if (drag === null || mouse === null || view === null || lanes.length === 0) {
+      return;
+    }
+    /** The rectangle of the first lane. */
+    const first = lanes[0].rect;
+    /** The x of the mouse, held inside the plot. */
+    const pixelX = Math.min(first.left + first.width, Math.max(first.left, mouse.x));
+    /** The x under the mouse. */
+    const x = view.xMin + ((pixelX - first.left) / first.width) * (view.xMax - view.xMin);
+    /** The nearest real row. */
+    const row = nearestRow(this.columnStorage(0), this.searchX, this.rowSpan(), x);
+    if (row === undefined) {
+      return;
+    }
+    /** The cursor at that row. */
+    const cursor = this.cursorAt(row);
+    if (cursor.x === this.cursors[drag.which]?.x) {
+      return;
+    }
+    this.cursors = { ...this.cursors, [drag.which]: cursor };
+    this.requestOverlay();
+    this.reportCursors();
+  }
+
+  /**
+   * Takes a key while the chart has the focus. Escape cancels the action in progress: a cursor
+   * being moved goes back to where the drag began, and a cursor A that waits for B is removed. C
+   * removes both cursors.
+   *
+   * @param event The keyboard event.
+   */
+  private keyDown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (this.cursorDrag !== null) {
+        this.cursors = { ...this.cursors, [this.cursorDrag.which]: this.cursorDrag.from };
+        this.cursorDrag = null;
+      } else if (this.cursors.a !== null && this.cursors.b === null) {
+        this.cursors = { a: null, b: null };
+      } else {
+        return;
+      }
+      event.preventDefault();
+      this.requestOverlay();
+      this.reportCursors();
+    } else if (event.key === 'c' || event.key === 'C') {
+      event.preventDefault();
+      this.clearCursors();
+    }
+  }
+
+  /**
+   * A cursor at a row: the x of the row and a copy of its values in every column.
    *
    * @param row The row, where 0 is the oldest row.
    */
-  private placeCursor(row: number): void {
+  private cursorAt(row: number): Cursor {
     /** Where the rows lie in the storage of every column. */
     const span = this.rowSpan();
     /** The slot of the row. */
     const slot = (span.start + row) % span.capacity;
-    /** The cursor, with a copy of the row. */
-    const cursor: Cursor = {
+    return {
       x: this.columnStorage(0)[slot],
       values: Float64Array.from(
         { length: this.columnCount() },
         (_, column) => this.columnStorage(column)[slot],
       ),
     };
+  }
+
+  /**
+   * Places the next cursor at a row: cursor A when none is placed or both are, so a third click
+   * starts again with a new A, and cursor B when A waits for it.
+   *
+   * @param row The row, where 0 is the oldest row.
+   */
+  private placeCursor(row: number): void {
+    /** The cursor, with a copy of the row. */
+    const cursor = this.cursorAt(row);
     if (this.cursors.a === null || this.cursors.b !== null) {
       this.cursors = { a: cursor, b: null };
     } else {
@@ -1757,6 +1913,7 @@ export class Glscope {
 
   /** Removes both cursors, and reports it. */
   clearCursors(): void {
+    this.cursorDrag = null;
     if (this.cursors.a === null && this.cursors.b === null) {
       return;
     }
@@ -2507,6 +2664,16 @@ export class Glscope {
    */
   setClickDistance(distance: number): void {
     this.clickDistance = checkSize(distance, 'click distance', 0);
+  }
+
+  /**
+   * Changes how near the mouse must be to a cursor to grab it.
+   *
+   * @param distance The distance, in CSS pixels.
+   * @throws When it is not a finite number of 0 or more. It then stays as it was.
+   */
+  setCursorGrabDistance(distance: number): void {
+    this.cursorGrabDistance = checkSize(distance, 'cursor grab distance', 0);
   }
 
   /**

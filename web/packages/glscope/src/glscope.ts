@@ -803,6 +803,11 @@ export class Glscope {
    * it back. `null` while no cursor is moved.
    */
   private cursorDrag: { which: 'a' | 'b'; from: Cursor } | null = null;
+  /**
+   * The cursors as they were before the first click of a series of clicks. A double-click puts
+   * them back, because the browser reports it as two clicks first, and each click placed a cursor.
+   */
+  private cursorsBeforeClicks: { a: Cursor | null; b: Cursor | null } = { a: null, b: null };
   /** The x tick step of the last draw. The label at the foot of the hover line writes x with it. */
   private lastXStep = 1;
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
@@ -1052,6 +1057,15 @@ export class Glscope {
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
     this.root.addEventListener('keydown', (event) => this.keyDown(event));
+    // A mouse event's `detail` counts the clicks of a series: 1 for a first click, 2 for the second
+    // click of a double-click. The press comes before the release, where a click places its
+    // cursor, so the copy is taken before the first click changes anything.
+    this.root.addEventListener('mousedown', (event) => {
+      if (event.detail === 1) {
+        this.cursorsBeforeClicks = { ...this.cursors };
+      }
+    });
+    this.root.addEventListener('dblclick', () => this.doubleClick());
 
     container.append(this.root);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -1872,6 +1886,22 @@ export class Glscope {
       event.preventDefault();
       this.clearCursors();
     }
+  }
+
+  /**
+   * Takes a double-click: it places no cursor, so the cursors from before its first click come
+   * back. A single click still places its cursor at once, with no wait for a second click.
+   */
+  private doubleClick(): void {
+    /** The cursors before the first click. */
+    const before = this.cursorsBeforeClicks;
+    if (before.a === this.cursors.a && before.b === this.cursors.b) {
+      return;
+    }
+    this.cursorDrag = null;
+    this.cursors = { ...before };
+    this.requestOverlay();
+    this.reportCursors();
   }
 
   /**

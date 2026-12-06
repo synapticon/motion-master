@@ -11,6 +11,7 @@ position, the velocity and the torque of eight servo drives at 1 kHz.
 - A hover line with a label at each trace, and two measurement cursors, A and B.
 - Limits: a line at a value that the data must not pass, with a gradient on the outside.
 - A light theme and a dark theme, and every colour can be changed.
+- Numbers in the language of the browser, or in a language that the page sets, such as `de-DE`.
 
 The work is tracked in
 [synapticon/motion-master#266](https://github.com/synapticon/motion-master/issues/266).

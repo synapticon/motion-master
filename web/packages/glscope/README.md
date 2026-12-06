@@ -1,11 +1,331 @@
 # glscope
 
-glscope is a time-series chart that draws with WebGL2. It is made for many traces of live or
-recorded data, for example the position, the velocity and the torque of several servo drives at
-1 kHz.
+glscope is a time-series chart for the browser. It draws the lines with WebGL2 and everything else
+with the Canvas 2D API. It is made for many traces of live or recorded data, for example the
+position, the velocity and the torque of eight servo drives at 1 kHz.
 
-**The package is in progress.** This version holds no chart yet, and the API is not ready. The work
-is tracked in [synapticon/motion-master#266](https://github.com/synapticon/motion-master/issues/266).
+- Live data in a ring that keeps a fixed number of rows, or fixed data of any length.
+- Lanes: plot areas stacked from top to bottom, each with its own y axes.
+- Zoom and pan with the mouse wheel, a drag, a selection or the keyboard.
+- Scales with a fixed range or an auto range that follows the data.
+- A hover line with a label at each trace, and two measurement cursors, A and B.
+- Limits: a line at a value that the data must not pass, with a gradient on the outside.
+- A light theme and a dark theme, and every colour can be changed.
+
+The work is tracked in
+[synapticon/motion-master#266](https://github.com/synapticon/motion-master/issues/266).
+
+## Install
+
+```bash
+npm install glscope
+```
+
+The package is an ES module with TypeScript types. It has no dependencies.
+
+The browser must support WebGL2. glscope is tested in Chrome only. It is not tested in Firefox or
+Safari.
+
+## Quick start
+
+```ts
+import { Glscope } from 'glscope';
+
+const scope = new Glscope(document.getElementById('chart')!, {
+  traces: [
+    { column: 1, label: 'Position', unit: 'inc', color: '#00849b', scale: 'position' },
+    { column: 2, label: 'Velocity', unit: 'rpm', color: '#e0004d', scale: 'velocity' },
+  ],
+  scales: {
+    position: { side: 'left', range: [-100_000, 100_000] },
+    velocity: { side: 'right', range: [-3000, 3000], auto: true },
+  },
+});
+
+// Live data: one array per column, x first. Call it as often as rows arrive.
+scope.append([
+  [0, 1, 2], // x, in ms
+  [10, 20, 30], // column 1
+  [0, 5, 10], // column 2
+]);
+
+// When the chart is no longer needed:
+scope.destroy();
+```
+
+The chart fills its container, so the container needs a size, for example from CSS. The chart
+follows a change of the container size.
+
+## Data
+
+The data is a set of columns of equal length. Each row holds one sample of every column.
+
+- **Column 0 is x.** x is a time in ms. The x labels write it in seconds, such as `15.4 s`. x must
+  not decrease from one row to the next.
+- **A trace draws one column** from 1 on, on one scale.
+- **A row with `NaN` as its x is a gap.** It has no point, and the hover line and the cursors
+  skip it.
+
+There are two kinds of data:
+
+| Kind  | Method             | What it does                                                                       |
+| ----- | ------------------ | ---------------------------------------------------------------------------------- |
+| Fixed | `setData(columns)` | Replaces all data with the columns, as `Float64Array`s. The chart shows every row. |
+| Live  | `append(columns)`  | Adds rows to a ring. When the ring is full, a new row replaces the oldest row.     |
+
+`clear()` removes all rows and keeps every setting. The option `capacity` sets the number of rows
+of the ring, 120 000 by default, which is 2 minutes at 1 kHz. The option `window` sets the visible
+span of live data, 5000 ms by default. `setWindow` changes it.
+
+While the chart follows the data, the newest row stays at the right edge. A zoom, a pan or a
+selection of x stops it. `toggleLive()` and the Space key switch between following and holding.
+
+`dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
+the drawn points, and whether the chart follows the data.
+
+When more than 2 rows fall on one pixel column, the chart draws only the smallest and the largest
+value of that column. The picture stays the same, and the GPU draws far fewer points. The option
+`reduction` turns this off.
+
+## Lanes
+
+A lane is one plot area. The lanes stack from top to bottom and share the x axis. The option
+`layout` gives each trace its lane:
+
+| Layout   | Lanes                                                                |
+| -------- | -------------------------------------------------------------------- |
+| `one`    | One lane for all traces. The default.                                |
+| `group`  | One lane for each `group` of the traces, such as one lane per drive. |
+| `scale`  | One lane for each scale.                                             |
+| `manual` | One lane for each `lane` name of the traces.                         |
+
+`laneGap` sets the gap between two lanes, 12 CSS pixels by default.
+
+## Scales
+
+A scale maps values to the height of a lane. A trace names its scale in `scale`. When a trace names
+none, it takes the first scale.
+
+```ts
+scales: {
+  position: { side: 'left', range: [-100_000, 100_000], axis: true, grid: true, auto: false },
+}
+```
+
+| Field   | Meaning                                                                                                                                          |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `side`  | The side of the plot for its axis: `left` or `right`. Axes on one side stack outward.                                                            |
+| `range` | The value at the bottom and the value at the top of the plot.                                                                                    |
+| `axis`  | Whether its axis is drawn. Drawn by default.                                                                                                     |
+| `grid`  | Whether its horizontal grid is drawn in a lane with more than one scale. When it is not set, only the first scale of such a lane draws its grid. |
+| `auto`  | Whether the range follows the data in the visible x. Off by default.                                                                             |
+
+An auto range takes the smallest and the largest value in the visible x, adds a margin of 5 %, and
+rounds the ends to a step of about 1/20 of the range. It grows at once. It shrinks only after the
+data fits a smaller range for `autoShrinkDelay` ms, 1000 by default.
+
+The range that the page sets is the home range of the scale. A range that the user chooses with the
+mouse or the keyboard turns the auto range off. A reset goes back to the home state: the home range,
+or the auto range when the page set one.
+
+With `axisUnits` on, each axis shows the unit of its traces above it, when they all have the same
+unit. It is off by default. With `gridToggles` on, the default, a small icon below each y axis of
+the last lane shows or hides the grid of its scale.
+
+## Mouse
+
+| Where  | Action                      | Result                                                                                                                          |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Plot   | Click                       | Places cursor A, then cursor B. A third click starts again with A.                                                              |
+| Plot   | Drag near a cursor          | Moves the cursor.                                                                                                               |
+| Plot   | Drag with the left button   | Selects a span and zooms to it. A drag mostly across selects x. A drag mostly up or down selects y for every scale of the lane. |
+| Plot   | Drag with the middle button | Pans x and the scales of the lane.                                                                                              |
+| Plot   | Wheel                       | Zooms x. The value under the mouse stays under the mouse.                                                                       |
+| Plot   | Shift and wheel             | Zooms every scale of the lane.                                                                                                  |
+| Plot   | Double-click                | Resets the whole view.                                                                                                          |
+| x axis | Drag                        | Pans x.                                                                                                                         |
+| x axis | Wheel                       | Zooms x.                                                                                                                        |
+| x axis | Double-click                | Resets x.                                                                                                                       |
+| y axis | Drag                        | Pans the scale of the axis.                                                                                                     |
+| y axis | Wheel                       | Zooms the scale of the axis.                                                                                                    |
+| y axis | Double-click                | Resets the scale of the axis.                                                                                                   |
+
+A double-click places no cursor. The cursors from before it stay.
+
+`zoomStep`, `panStep`, `wheelZoomFactor` and `minXSpan` set how far a zoom or a pan goes, and how
+far a zoom in can go. `clickDistance` sets how far the mouse can move during a click, 4 CSS pixels
+by default. A longer move is a drag.
+
+## Keys
+
+The chart takes keys only while it has the focus. A click on the chart gives it the focus.
+
+| Action                | Default keys                          | Result                                                       |
+| --------------------- | ------------------------------------- | ------------------------------------------------------------ |
+| `panLeft`, `panRight` | ← →                                   | Pans x.                                                      |
+| `panUp`, `panDown`    | ↑ ↓                                   | Pans the scales of the lane under the mouse.                 |
+| `zoomInX`, `zoomOutX` | = − (also on the number pad)          | Zooms x.                                                     |
+| `zoomInY`, `zoomOutY` | Shift and = −, also on the number pad | Zooms the scales of the lane under the mouse.                |
+| `toggleLive`          | Space                                 | Switches between following the data and holding the view.    |
+| `resetView`           | 0, Home                               | Resets x and every scale.                                    |
+| `fitY`                | F                                     | Fits every scale to the data in the visible x.               |
+| `clearCursors`        | C                                     | Removes both cursors.                                        |
+| `cancel`              | Escape                                | Cancels a selection, a drag, or a cursor A that waits for B. |
+
+The option `keys` changes the keys of some actions. A key is a
+[`KeyboardEvent.code`](https://developer.mozilla.org/docs/Web/API/KeyboardEvent/code) value, so a
+key keeps its place on every keyboard layout. `Shift+` before a code needs Shift. An empty list
+turns an action off.
+
+```ts
+keys: { fitY: ['KeyY'], clearCursors: [] },
+```
+
+`DEFAULT_KEYS` holds the default map. Each action is also a method, such as `scope.fitY()`, so a
+page can give it a button.
+
+## Hover and cursors
+
+The hover line follows the mouse. It snaps to the nearest row. Each trace gets a point and a label
+with its name, its value and its unit. A label at the foot of the line shows x and the row number.
+
+`onHover` reports the row under the mouse, or `null`. The chart draws no legend: a page shows the
+values from `onHover` where it wants them.
+
+The two cursors, A and B, mark two rows. While both are placed, each hover label also shows the
+difference B−A of its trace, and the span between them is shaded. `onCursors` reports both cursors
+and the values of every trace at them.
+
+## Limits
+
+A limit is a value of one scale that the data must not pass, such as a software position limit. The
+chart draws a line at the value, a gradient that fades from the line to the outside, and a label at
+the right end of the line. The limits lie behind the traces.
+
+```ts
+limits: [
+  { scale: 'position', value: 90_000, side: 'upper', label: 'Software position limit' },
+  { scale: 'position', value: -95_000, side: 'lower', label: 'Software position limit' },
+],
+```
+
+| Field   | Meaning                                                                                             |
+| ------- | --------------------------------------------------------------------------------------------------- |
+| `scale` | The scale of the value.                                                                             |
+| `value` | The value.                                                                                          |
+| `side`  | `upper` when the outside is above the line, `lower` when it is below.                               |
+| `label` | The name in the label, before the value.                                                            |
+| `unit`  | The unit in the label. The unit of the traces on the scale when it is not set.                      |
+| `group` | Only lanes with a trace of this group draw the limit. Every lane with the scale when it is not set. |
+| `color` | A hex colour. The `limit` colour of the theme when it is not set.                                   |
+| `width` | The thickness of the line in CSS pixels, 2 by default.                                              |
+
+A label sits outside its line, or inside when the lane has no room outside. A label that would
+overlap another label moves to the left of it.
+
+A smooth fade at a low alpha shows bands, because a colour channel has only 256 steps. A grain of
+random alpha breaks the bands up. `limitGrain` sets its strength from 0 to 1, 0.6 by default.
+`limitFadeHeight` and `limitFadeAlpha` set the height and the strength of the gradient.
+`showLimits` hides and shows all limits.
+
+## Themes, formats and locale
+
+`lightTheme` and `darkTheme` hold every colour that is not a trace, and the font. A page can copy
+one and change any field:
+
+```ts
+import { darkTheme } from 'glscope';
+
+scope.setTheme({ ...darkTheme, limit: '#ff8800' });
+```
+
+A colour is a hex colour: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+
+The y labels come from `yTickFormat`. `siTickFormat`, the default, gives the whole axis one SI
+prefix, such as `0.5M` and `1.0M`. `fullTickFormat` writes the full number. The values in the hover
+labels and the limit labels come from `hoverValueFormat`. A page can pass its own function for
+both.
+
+`locale` sets the language of every number the chart writes, such as `de-DE`, which writes
+`1.234,5`. A format that the page sets gets the locale as an argument. The language of the browser
+is the default.
+
+## Options and methods
+
+Every option is in `GlscopeOptions`, with a doc comment that gives its default. Almost every option
+has a method that changes it later, with the name `set` and the option name, such as `setLimits`
+for `limits`. A method checks its value and throws an `Error` that names the value when it is not
+valid. The chart then keeps the value it had.
+
+| Option               | Default                      | Method                                                       |
+| -------------------- | ---------------------------- | ------------------------------------------------------------ |
+| `theme`              | `lightTheme`                 | `setTheme`                                                   |
+| `traces`             | none                         | `setTraces`                                                  |
+| `scales`             | `y` from −1 to 1 on the left | `setScales`, `setScaleRange`, `setScaleAuto`, `setScaleGrid` |
+| `layout`             | `one`                        | `setLayout`                                                  |
+| `laneGap`            | 12 CSS px                    | `setLaneGap`                                                 |
+| `capacity`           | 120 000 rows                 | none                                                         |
+| `window`             | 5000 ms                      | `setWindow`                                                  |
+| `reduction`          | on                           | `setReduction`                                               |
+| `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
+| `locale`             | the browser's                | `setLocale`                                                  |
+| `axisUnits`          | off                          | `setAxisUnits`                                               |
+| `gridToggles`        | on                           | `setGridToggles`                                             |
+| `autoShrinkDelay`    | 1000 ms                      | `setAutoShrinkDelay`                                         |
+| `zoomStep`           | 0.8                          | `setZoomStep`                                                |
+| `panStep`            | 0.1                          | `setPanStep`                                                 |
+| `wheelZoomFactor`    | 0.9                          | `setWheelZoomFactor`                                         |
+| `minXSpan`           | 1 ms                         | `setMinXSpan`                                                |
+| `keys`               | `DEFAULT_KEYS`               | `setKeys`                                                    |
+| `hoverLineWidth`     | 1 CSS px                     | `setHoverLineWidth`                                          |
+| `hoverLineDash`      | `[4, 3]`                     | `setHoverLineDash`                                           |
+| `hoverPointRadius`   | 3.5 CSS px                   | `setHoverPointRadius`                                        |
+| `hoverLabels`        | on                           | `setHoverLabels`                                             |
+| `hoverLabelPadding`  | 4 CSS px                     | `setHoverLabelPadding`                                       |
+| `hoverLabelHeight`   | 16 CSS px                    | `setHoverLabelHeight`                                        |
+| `hoverLabelGap`      | 8 CSS px                     | `setHoverLabelGap`                                           |
+| `hoverDeltaGap`      | 12 CSS px                    | `setHoverDeltaGap`                                           |
+| `hoverValueFormat`   | 1 decimal                    | `setHoverValueFormat`                                        |
+| `cursorLineWidth`    | 1 CSS px                     | `setCursorLineWidth`                                         |
+| `cursorShade`        | on                           | `setCursorShade`                                             |
+| `clickDistance`      | 4 CSS px                     | `setClickDistance`                                           |
+| `cursorGrabDistance` | 5 CSS px                     | `setCursorGrabDistance`                                      |
+| `limits`             | none                         | `setLimits`                                                  |
+| `showLimits`         | on                           | `setShowLimits`                                              |
+| `limitGrain`         | 0.6                          | `setLimitGrain`                                              |
+| `limitFadeHeight`    | 48 CSS px                    | `setLimitFadeHeight`                                         |
+| `limitFadeAlpha`     | 0.15                         | `setLimitFadeAlpha`                                          |
+
+The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `resetView`,
+`resetX`, `resetScale`, `fitY` and `clearCursors`.
+
+## Callbacks
+
+| Option         | Called                                                                               |
+| -------------- | ------------------------------------------------------------------------------------ |
+| `onHover`      | When the row under the mouse or its values change, with the row or `null`.           |
+| `onCursors`    | When a cursor is placed, moved or removed, with both cursors and the values at them. |
+| `onScaleRange` | When the mouse or the keyboard changes the range of a scale.                         |
+| `onScaleAuto`  | When the chart turns the auto range of a scale on or off.                            |
+| `onGridChange` | When a click on a grid toggle shows or hides the grid of a scale.                    |
+
+A page that keeps its own copy of the scales updates it in `onScaleRange`, `onScaleAuto` and
+`onGridChange`. A later `setScales` then keeps what the user chose.
+
+## Lifetime
+
+The chart draws in the next animation frame after a change, so many changes in one task cost one
+draw. `draw()` draws at once.
+
+`destroy()` removes the canvases, stops the resize observer and the timers, and frees the GPU
+memory. After `destroy()`, the chart draws nothing.
+
+## Demo
+
+The demo in
+[`web/apps/glscope-demo`](https://github.com/synapticon/motion-master/tree/main/web/apps/glscope-demo)
+has a control for every option. It is served at
+<https://motion-master.synapticon.com/apps/glscope-demo/> from the first release that includes it.
 
 ## Licence
 

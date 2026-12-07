@@ -19,6 +19,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.133] - 2026-12-07
+
 ### Added
 
 - The npm package `glscope`, a time-series chart that draws with WebGL2, published at the version
@@ -1492,7 +1494,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.132...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.133...HEAD
+[6.0.0-alpha.133]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.132...v6.0.0-alpha.133
 [6.0.0-alpha.132]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.131...v6.0.0-alpha.132
 [6.0.0-alpha.131]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.130...v6.0.0-alpha.131
 [6.0.0-alpha.130]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.129...v6.0.0-alpha.130

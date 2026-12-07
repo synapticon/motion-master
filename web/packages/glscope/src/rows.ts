@@ -42,3 +42,22 @@ export function rowsToColumns(rows: readonly GlscopeRow[]): Float64Array[] {
   }
   return columns;
 }
+
+/**
+ * Turns columns into rows, the reverse of `rowsToColumns`. Value `n` of each row comes from column
+ * `n`. A `NaN` becomes `null`, so rows that went in with `null` come back the same.
+ *
+ * @param columns The columns, all of one length.
+ * @returns One row per index of the columns, or no rows when there is no column.
+ */
+export function columnsToRows(columns: readonly Float64Array[]): (number | null)[][] {
+  /** The number of rows. */
+  const length = columns.length === 0 ? 0 : columns[0].length;
+  return Array.from({ length }, (_, index) =>
+    columns.map((column) => {
+      /** The value. */
+      const value = column[index];
+      return Number.isNaN(value) ? null : value;
+    }),
+  );
+}

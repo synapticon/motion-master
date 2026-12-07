@@ -118,6 +118,12 @@ the ring in one step, and the view follows the newest row again. `resetX()`, `re
 the drawn points, whether the chart follows the data, whether it is paused, and how many rows the
 pause collected.
 
+`copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
+first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
+page uses it to export the data or to compute statistics over it. It copies every row it returns,
+so a page calls it when needed, not for every frame. `copyRows()` gives the same rows as rows, with `null` for a gap, the form
+that `appendRows` takes. It builds one array per row, so `copyColumns` is faster for many rows.
+
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
 that column. The picture stays the same, and the GPU draws far fewer points. The reduction reads
 every visible row on the CPU in each draw, so with few rows per column it costs more than it saves.

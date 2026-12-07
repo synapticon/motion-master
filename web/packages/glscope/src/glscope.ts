@@ -64,7 +64,7 @@ import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
-import { rowsToColumns, type GlscopeRow } from './rows.ts';
+import { columnsToRows, rowsToColumns, type GlscopeRow } from './rows.ts';
 
 /** The settings of a chart, given once to the constructor. */
 export interface GlscopeOptions {
@@ -4690,6 +4690,67 @@ export class Glscope {
       this.reportCursors();
     }
     this.requestDraw();
+  }
+
+  /**
+   * Copies rows that the chart holds, from the oldest to the newest, one array per column with x
+   * first. A gap stays `NaN`. Rows that arrive during a pause are not in it until `resume`. A page
+   * reads it to export the data or to compute statistics over it. It copies every row it returns,
+   * so call it when needed, not for every frame.
+   *
+   * @param range `'all'` for every row, or `'visible'` for the rows inside the visible x, after a
+   *   zoom or a pan. With fewer than 2 rows, or no x range, `'visible'` gives every row.
+   * @returns The columns, or an empty array when the chart holds no rows.
+   * @throws When the range is neither `'all'` nor `'visible'`.
+   */
+  copyColumns(range: 'all' | 'visible' = 'all'): Float64Array[] {
+    if (range !== 'all' && range !== 'visible') {
+      throw new Error(`glscope copies the rows 'all' or 'visible', not ${range}`);
+    }
+    /** Where the rows lie. */
+    const span = this.rowSpan();
+    if (span.count === 0) {
+      return [];
+    }
+    /** The first row to copy. */
+    let first = 0;
+    /** The row after the last row to copy. */
+    let end = span.count;
+    /** The visible x, for `'visible'`. */
+    const view = range === 'visible' ? this.view() : null;
+    if (view !== null) {
+      first = lowerBound(this.searchX, span, view.xMin);
+      end = lowerBound(this.searchX, span, view.xMax);
+      // The row at the right edge is visible too, and when the chart follows the data it is the
+      // newest row.
+      while (end < span.count && this.searchX[(span.start + end) % span.capacity] <= view.xMax) {
+        end++;
+      }
+    }
+    return Array.from({ length: this.columnCount() }, (_, column) => {
+      /** The storage of the column. */
+      const storage = this.columnStorage(column);
+      /** The copy. */
+      const copy = new Float64Array(end - first);
+      for (let row = first; row < end; row++) {
+        copy[row - first] = storage[(span.start + row) % span.capacity];
+      }
+      return copy;
+    });
+  }
+
+  /**
+   * Copies rows that the chart holds, as `copyColumns` does, but as rows: the x first, then the
+   * value of every other column. A gap is `null`, so rows that went in through `appendRows` or
+   * `setDataRows` come back the same. It builds one array per row, so `copyColumns` is faster for
+   * many rows.
+   *
+   * @param range `'all'` for every row, or `'visible'` for the rows inside the visible x.
+   * @returns The rows, or an empty array when the chart holds no rows.
+   * @throws When the range is neither `'all'` nor `'visible'`.
+   */
+  copyRows(range: 'all' | 'visible' = 'all'): (number | null)[][] {
+    return columnsToRows(this.copyColumns(range));
   }
 
   /** What the chart holds now. Reading it is cheap, and it does not draw. */

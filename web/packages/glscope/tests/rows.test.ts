@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rowsToColumns } from '../src/rows.ts';
+import { columnsToRows, rowsToColumns } from '../src/rows.ts';
 
 describe('rowsToColumns', () => {
   it('gives no columns for no rows', () => {
@@ -72,5 +72,26 @@ describe('rowsToColumns', () => {
         }
       }
     }
+  });
+});
+
+describe('columnsToRows', () => {
+  it('gives no rows for no column', () => {
+    expect(columnsToRows([])).toEqual([]);
+  });
+
+  it('turns columns into rows, NaN into null', () => {
+    expect(columnsToRows([Float64Array.of(0, 1), Float64Array.of(5, NaN)])).toEqual([
+      [0, 5],
+      [1, null],
+    ]);
+  });
+
+  it('gives back the rows that went into rowsToColumns', () => {
+    const rows = [
+      [1_735_821_000_123_456, 1, null],
+      [1_735_821_000_124_456, null, -2.5],
+    ];
+    expect(columnsToRows(rowsToColumns(rows))).toEqual(rows);
   });
 });

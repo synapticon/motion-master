@@ -139,6 +139,148 @@ jobs:
             console.log('writeCsv() and printTable() give the rows as the Python client does')
           "
 
+  # glscope is published from release.yml at the version of this repository. Node.js has no WebGL,
+  # so this job checks the files, the exports, the types and the tick formats, and draws nothing.
+  glscope-package:
+    name: glscope installs from its tarball
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build glscope
+        run: pnpm --filter glscope build
+
+      # The workspace consumes the TypeScript source, so only a packed tarball shows what an npm
+      # user gets. pnpm pack applies publishConfig, the same as pnpm publish.
+      - name: Pack glscope
+        working-directory: web/packages/glscope
+        run: pnpm pack --pack-destination "$RUNNER_TEMP"
+
+      # Each module in src/ must arrive as JavaScript and as declarations, and nothing else may
+      # arrive beside them, such as a test or a build file.
+      - name: The tarball holds the modules, the licence and the README only
+        working-directory: ${{ runner.temp }}
+        env:
+          SRC: ${{ github.workspace }}/web/packages/glscope/src
+        run: |
+          tar -tzf glscope-*.tgz | sed 's|^package/||' | sort > packed.txt
+          {
+            printf '%s\n' LICENSE README.md package.json
+            for module in "$SRC"/*.ts; do
+              name=$(basename "$module" .ts)
+              printf '%s\n' "dist/$name.d.ts" "dist/$name.js"
+            done
+          } | sort > expected.txt
+          diff expected.txt packed.txt
+
+      # React is not installed yet, so this step also shows that the main entry does not need it.
+      - name: Install the tarball in an empty project and load it
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir consumer && cd consumer
+          echo '{ "name": "consumer", "private": true, "type": "module" }' > package.json
+          npm install --no-audit --no-fund ../glscope-*.tgz
+          node --input-type=module -e "
+            import * as glscope from 'glscope'
+            const exports = Object.keys(glscope).sort().join(',')
+            const expected = 'DEFAULT_KEYS,Glscope,darkTheme,fullTickFormat,lightTheme,siTickFormat'
+            if (exports !== expected) {
+              throw new Error('the package exports ' + exports)
+            }
+            if (typeof glscope.Glscope !== 'function' || typeof glscope.lightTheme.limit !== 'string') {
+              throw new Error('the ES module import is incomplete')
+            }
+          "
+
+      # The package ships ES modules only, so there is no require() step. The locale de-DE shows
+      # that the formats pass the locale on: Node.js has the full ICU data.
+      - name: The tick formats of the installed package write the expected labels
+        working-directory: ${{ runner.temp }}/consumer
+        run: |
+          node --input-type=module -e "
+            import { fullTickFormat, siTickFormat } from 'glscope'
+            const axis = { values: [0, 500000, 1000000, 1500000], step: 500000, decimals: 0 }
+            const si = axis.values.map((value) => siTickFormat(value, axis, 'en-US')).join(' ')
+            const full = fullTickFormat(1500000, axis, 'de-DE')
+            if (si !== '0 0.5M 1.0M 1.5M' || full !== '1.500.000') {
+              throw new Error('the formats wrote ' + JSON.stringify([si, full]))
+            }
+            console.log('siTickFormat() and fullTickFormat() write the expected labels')
+          "
+
+      # React is an optional peer dependency, so npm does not install it with glscope.
+      - name: Install React and load glscope/react
+        working-directory: ${{ runner.temp }}/consumer
+        run: |
+          npm install --no-audit --no-fund react @types/react
+          node --input-type=module -e "
+            import { GlscopeReact } from 'glscope/react'
+            if (GlscopeReact?.\$\$typeof !== Symbol.for('react.forward_ref')) {
+              throw new Error('glscope/react does not export the component')
+            }
+          "
+
+      # moduleResolution nodenext reads the exports map of package.json as Node.js does, so a type
+      # that the declarations do not export, or an import without its extension, fails here. The
+      # component is the example of the README.
+      - name: The types of the installed package typecheck
+        working-directory: ${{ runner.temp }}/consumer
+        run: |
+          cat > consumer.tsx <<'EOF'
+          import { useRef } from 'react';
+          import { darkTheme, type Glscope, type GlscopeLimit, type GlscopeTrace } from 'glscope';
+          import type { TickFormat } from 'glscope';
+          import { GlscopeReact } from 'glscope/react';
+          const limit: GlscopeLimit = { scale: 'position', value: 90000, side: 'upper' };
+          const format: TickFormat = (value, ticks, locale) => value.toFixed(ticks.decimals) + locale;
+          const TRACES: GlscopeTrace[] = [
+            { column: 1, label: 'Position', unit: 'inc', color: '#00849b' },
+          ];
+          export function PositionChart() {
+            const scopeRef = useRef<Glscope>(null);
+            return (
+              <GlscopeReact
+                ref={scopeRef}
+                className="h-96"
+                traces={TRACES}
+                theme={darkTheme}
+                limits={[limit]}
+                yTickFormat={format}
+                onOptionError={(option, error) => console.error(option, error.message)}
+              />
+            );
+          }
+          EOF
+          cat > tsconfig.json <<'EOF'
+          {
+            "compilerOptions": {
+              "strict": true,
+              "module": "nodenext",
+              "moduleResolution": "nodenext",
+              "jsx": "react-jsx",
+              "noEmit": true,
+              "lib": ["ES2022", "DOM"],
+              "types": []
+            },
+            "files": ["consumer.tsx"]
+          }
+          EOF
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsc" -p .
+
   # The oldest Python that pyproject.toml allows, and the newest release.
   python-client-package:
     name: Python client installs from its wheel (${{ matrix.python }})

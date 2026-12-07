@@ -5,6 +5,6 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    projects: ['web/packages/motion-master-client'],
+    projects: ['web/packages/glscope', 'web/packages/motion-master-client'],
   },
 });

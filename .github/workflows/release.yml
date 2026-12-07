@@ -345,6 +345,58 @@ jobs:
           esac
           pnpm --filter @synapticon/motion-master-client publish --no-git-checks --tag "$tag"
 
+  # ── Publish glscope to npm ─────────────────────────────────────────────────
+  # glscope is the WebGL2 chart in web/packages/glscope, an MIT package for use outside Motion
+  # Master. It ships at the version of this repository, like the client. The package belongs to a
+  # personal npm account, and its trusted publisher names this repository and this workflow file.
+  # The steps match publish-client, whose comments explain the credential line and the npm upgrade.
+  # A separate job keeps a failure of one package from stopping the other.
+  publish-glscope:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Clear the credential line that would suppress the OIDC exchange
+        run: sed -i '/_authToken/d' "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+
+      - name: Install an npm that can exchange the OIDC token
+        run: npm install -g npm@latest
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build glscope
+        run: pnpm --filter glscope build
+
+      - name: Publish to npm
+        run: |
+          # A tag that is pushed again meets a version this job already published, and npm refuses
+          # a second publish of one version.
+          version="${GITHUB_REF_NAME#v}"
+          if npm view "glscope@${version}" version >/dev/null 2>&1; then
+            echo "glscope@${version} is already on npm; nothing to publish"
+            exit 0
+          fi
+          # A pre-release version goes to the `next` dist-tag, so it never becomes `latest`.
+          tag="latest"
+          case "$GITHUB_REF_NAME" in
+            *-*) tag="next" ;;
+          esac
+          pnpm --filter glscope publish --no-git-checks --tag "$tag"
+
   # ── Publish the Python client motion-master-client to PyPI ─────────────────
   # The same version as the server, like the npm package. Authentication is PyPI trusted
   # publishing: PyPI exchanges the OIDC token of this job for a short-lived credential, so there is

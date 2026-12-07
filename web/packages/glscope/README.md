@@ -113,9 +113,15 @@ it reduces, 4 by default. The option `reduction` turns the reduction off.
 ## Line width
 
 The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. A width of 1
-draws as a plain line, which is the fastest. WebGL draws a line only 1 pixel wide, so any other
-width draws each segment as a rectangle of two triangles. One draw call draws every segment of a
-trace.
+draws as a plain line. WebGL draws a line only 1 pixel wide, so any other width draws each segment
+as a rectangle of two triangles. One draw call draws every segment of a trace.
+
+The rectangles of a wide trace do not go onto the canvas directly. Each one writes how much of
+each pixel it covers into an image off the canvas, and that image keeps the highest coverage of
+each pixel. Then one pass lays the trace onto the canvas, so each pixel is blended once. Where
+segments overlap, which is most of the line when there are more rows than pixels, the edges stay
+as smooth as one segment and do not grow darker. Four traces share one such image, one per colour
+channel.
 
 | Option      | Default   | Meaning                                                                                                       |
 | ----------- | --------- | ------------------------------------------------------------------------------------------------------------- |

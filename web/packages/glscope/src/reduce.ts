@@ -149,7 +149,7 @@ export function columnRuns(
  * @param end The row after the last row of the run.
  * @returns The row, or `end` when the run has no gap.
  */
-function firstGapRow(
+export function firstGapRow(
   x: Float64Array,
   xPyramid: Pyramid,
   rows: RowSpan,

@@ -1,6 +1,6 @@
 import { mixColor, parseHexColor, toCssColor, type Rgba } from './color.ts';
 import { nextAutoRange, snappedRange } from './autorange.ts';
-import { fitRange, visibleMinMax } from './fit.ts';
+import { fitRange, pyramidMinMax, visibleMinMax } from './fit.ts';
 import { gridShown } from './grid.ts';
 import { actionOf, DEFAULT_KEYS, mergeKeys, type GlscopeKeys, type KeyMap } from './keys.ts';
 import { labelSide, spreadLabels } from './labels.ts';
@@ -1580,9 +1580,9 @@ export class Glscope {
   /** The number of points `reducedBuffer` has room for. It grows when it is too small. */
   private reducedRoom = 0;
   /**
-   * The reduced points of each trace, by its place in the list of traces, on the CPU before the
-   * upload. The reduction runs before the axes are drawn, because an auto scale takes its range
-   * from it. The storage is kept between draws, so a draw allocates nothing.
+   * The reduced points of each trace that the CPU reduces, by its place in the list of traces,
+   * before the upload. That is only a trace the GPU did not answer. The storage is kept between
+   * draws, so a draw allocates nothing.
    */
   private reductions: Reduction[] = [];
   /** How long the data must fit a smaller range before an auto scale shrinks, in ms. */
@@ -5514,8 +5514,10 @@ export class Glscope {
    * so a y far from 0, such as a position of a billion counts, keeps its small steps too.
    *
    * The pyramids are repaired first, over the rows that came since the last reduced draw. Then the
-   * rows of each pixel column are found once, and each trace reads the min and max of each from its
-   * pyramid.
+   * rows of each pixel column are found once. The GPU finds the min and max of each from the GPU
+   * copy of each trace's pyramid, and the drawing writes the points from its answers. The CPU reads
+   * its own pyramids only for a trace that the GPU did not answer, because its column or the
+   * answers need a texture larger than the GPU holds.
    *
    * @param lanes The lanes.
    * @param span Where the rows lie in the storage of every column.
@@ -5557,15 +5559,6 @@ export class Glscope {
         if (column >= columns) {
           continue;
         }
-        /** The reduction of the trace, kept from the last draw. */
-        const reduction = (this.reductions[index] ??= {
-          points: new Float32Array(0),
-          count: 0,
-          originY: 0,
-        });
-        if (reduction.points.length < room) {
-          reduction.points = new Float32Array(room);
-        }
         if (gl !== null) {
           /** The GPU copy of the values. */
           const values = this.gpuValuesOf(gl, column, span);
@@ -5580,16 +5573,6 @@ export class Glscope {
             });
           }
         }
-        reduction.originY = this.columnOrigins[column];
-        reduction.count = reduceRuns(
-          runs,
-          x,
-          this.columnStorage(column),
-          this.pyramidOf(column, span),
-          span,
-          [view.xMin, reduction.originY],
-          reduction.points,
-        );
       }
     }
     if (gl !== null) {
@@ -5602,32 +5585,38 @@ export class Glscope {
         this.maxTextureSize,
       );
     }
-  }
-
-  /**
-   * The smallest and the largest value of a reduced trace inside the visible x. The points of the
-   * rows just outside both edges are left out.
-   *
-   * @param index The place of the trace in the list of traces.
-   * @param view The visible x.
-   * @returns The smallest and the largest value, or `null` when no point has a value.
-   */
-  private reducedMinMax(index: number, view: View): [number, number] | null {
-    /** The reduction of the trace. */
-    const { points, count, originY } = this.reductions[index];
-    /** The width of the view, in the x of the points. */
-    const width = view.xMax - view.xMin;
-    /** The smallest and the largest value so far, relative to the origin. */
-    let [min, max] = [Infinity, -Infinity];
-    for (let point = 0; point < count; point++) {
-      /** The x and the y of the point. */
-      const [x, y] = [points[point * 2], points[point * 2 + 1]];
-      if (x < 0 || x > width || Number.isNaN(y)) {
-        continue;
+    // A trace that the GPU did not answer is reduced on the CPU: its column, or all the answers,
+    // need a texture larger than the GPU holds.
+    /** The answers of the GPU, or `null` when the pass did not run. */
+    const answers = gl === null ? null : this.gpuReduction.answers;
+    for (const lane of lanes) {
+      for (const index of lane.traces) {
+        /** The column of the trace. */
+        const column = this.traces[index].column;
+        if (column >= columns || answers?.firstRow.has(index)) {
+          continue;
+        }
+        /** The reduction of the trace, kept from the last draw. */
+        const reduction = (this.reductions[index] ??= {
+          points: new Float32Array(0),
+          count: 0,
+          originY: 0,
+        });
+        if (reduction.points.length < room) {
+          reduction.points = new Float32Array(room);
+        }
+        reduction.originY = this.columnOrigins[column];
+        reduction.count = reduceRuns(
+          runs,
+          x,
+          this.columnStorage(column),
+          this.pyramidOf(column, span),
+          span,
+          [view.xMin, reduction.originY],
+          reduction.points,
+        );
       }
-      [min, max] = [Math.min(min, y), Math.max(max, y)];
     }
-    return min <= max ? [min + originY, max + originY] : null;
   }
 
   /**
@@ -5670,7 +5659,16 @@ export class Glscope {
           }
           /** The smallest and the largest value of the trace. */
           const found = reduced
-            ? this.reducedMinMax(index, view)
+            ? pyramidMinMax(
+                this.columnStorage(0),
+                this.searchX,
+                this.pyramidOf(0, span),
+                this.columnStorage(trace.column),
+                this.pyramidOf(trace.column, span),
+                span,
+                view.xMin,
+                view.xMax,
+              )
             : visibleMinMax(
                 this.columnStorage(0),
                 this.searchX,
@@ -5795,11 +5793,13 @@ export class Glscope {
     wide: boolean,
     gpuPoints: number | null,
   ): number {
-    /** The reduction of the trace on the CPU. */
-    const { points, originY } = this.reductions[index];
+    /** The y the points are relative to: the origin of the trace's column. */
+    const originY = this.columnOrigins[this.traces[index].column];
     /** The number of points to draw. */
     const count = gpuPoints ?? this.reductions[index].count;
     if (gpuPoints === null) {
+      /** The points the CPU wrote. */
+      const points = this.reductions[index].points;
       this.reserveReducedRoom(gl, Math.max(2 * plot.width + 4, count));
       // Every trace writes the same small buffer in turn. The GPU finishes one draw call before
       // the next write reaches it, so one buffer serves every trace.

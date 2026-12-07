@@ -21,7 +21,14 @@ import {
   type TickFormat,
   type ValueFormat,
 } from './format.ts';
-import { lowerBound, reduceMinMax, type RowSpan } from './reduce.ts';
+import { columnRuns, lowerBound, reduceRuns, type RowSpan } from './reduce.ts';
+import {
+  buildPyramid,
+  extendDirty,
+  repairPyramid,
+  type DirtyRun,
+  type Pyramid,
+} from './pyramid.ts';
 import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
@@ -1540,7 +1547,7 @@ export class Glscope {
    * per point: `a_x` from byte 0 and `a_y` from byte 4 of each point. Set by `buildGpu`.
    */
   private reducedVertexArray!: WebGLVertexArrayObject;
-  /** The number of points `reducedBuffer` has room for. It grows when the plot grows. */
+  /** The number of points `reducedBuffer` has room for. It grows when it is too small. */
   private reducedRoom = 0;
   /**
    * The reduced points of each trace, by its place in the list of traces, on the CPU before the
@@ -1649,6 +1656,19 @@ export class Glscope {
   private searchX = new Float64Array(0);
   /** The last real x of the live data so far, for the search copy of the next append. */
   private lastRealX = -Infinity;
+  /**
+   * The pyramid of each data column, x first: the smallest and the largest value of blocks of
+   * rows, so that the reduction reads a few blocks per pixel column instead of every row. A
+   * pyramid is built when a reduced draw first needs it, so a chart that never reduces pays
+   * nothing. `null`, or missing, until then. The x pyramid finds the gap rows.
+   */
+  private pyramids: (Pyramid | null)[] = [];
+  /**
+   * The slots that live rows wrote since the pyramids were last repaired. An append only adds to
+   * it. The next reduced draw repairs every pyramid once, so the work is once per frame, not once
+   * per append.
+   */
+  private dirty: DirtyRun = { start: 0, count: 0 };
   /**
    * The value each uploaded column is relative to, one per column, x first. The GPU computes in
    * 32-bit floats, which keep about 7 digits, so a large value such as a time in µs or a position
@@ -4269,6 +4289,7 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
+    this.dropPyramids();
     // The cursors stood on rows of the data before, and the visible x shows all the new data.
     this.clearCursors();
     this.xRange = null;
@@ -4315,6 +4336,7 @@ export class Glscope {
       this.ring = new ColumnRing(columns.length, this.capacity);
       this.searchX = new Float64Array(this.capacity);
       this.lastRealX = -Infinity;
+      this.dropPyramids();
       if (gl !== null) {
         this.allocateRing(gl, columns.length);
       }
@@ -4341,6 +4363,7 @@ export class Glscope {
       this.capacity,
       this.lastRealX,
     );
+    this.dirty = extendDirty(this.dirty, slot, rows - first, this.capacity);
     if (gl === null) {
       return;
     }
@@ -4367,6 +4390,7 @@ export class Glscope {
     this.ring = null;
     this.fixedColumns = [];
     this.searchX = new Float64Array(0);
+    this.dropPyramids();
     this.clearCursors();
     this.xRange = null;
     this.requestDraw();
@@ -4487,6 +4511,39 @@ export class Glscope {
       );
     }
     this.resetX();
+  }
+
+  /** Drops every pyramid, for a change that replaces the data. The next reduced draw builds them. */
+  private dropPyramids(): void {
+    this.pyramids = [];
+    this.dirty = { start: 0, count: 0 };
+  }
+
+  /**
+   * The pyramid of a column, up to date with the rows. A missing pyramid is built from the
+   * storage, which holds every row so far, so it needs no repair.
+   *
+   * @param column The index of the column. It must exist.
+   * @param span Where the rows lie in the storage.
+   */
+  private pyramidOf(column: number, span: RowSpan): Pyramid {
+    return (this.pyramids[column] ??= buildPyramid(this.columnStorage(column), span.capacity));
+  }
+
+  /**
+   * Repairs every pyramid that exists over the slots that live rows wrote since the last repair,
+   * also those of columns that no trace draws now, because the dirty run is shared and then empty.
+   */
+  private repairPyramids(): void {
+    if (this.dirty.count === 0) {
+      return;
+    }
+    this.pyramids.forEach((pyramid, column) => {
+      if (pyramid !== null) {
+        repairPyramid(pyramid, this.columnStorage(column), this.dirty);
+      }
+    });
+    this.dirty = { start: 0, count: 0 };
   }
 
   /** Ends a pause and drops the collected rows, for a change that replaces the data. */
@@ -5239,16 +5296,34 @@ export class Glscope {
    * after a long live run. y is relative to the origin of the trace's column, a value of its data,
    * so a y far from 0, such as a position of a billion counts, keeps its small steps too.
    *
+   * The pyramids are repaired first, over the rows that came since the last reduced draw. Then the
+   * rows of each pixel column are found once, and each trace reads the min and max of each from its
+   * pyramid.
+   *
    * @param lanes The lanes.
    * @param span Where the rows lie in the storage of every column.
    * @param view The visible x.
    * @param columns The number of data columns, x included.
    */
   private reduceTraces(lanes: Lane[], span: RowSpan, view: View, columns: number): void {
-    /** The number of pixel columns, the same in every lane. */
-    const width = lanes[0].rect.width;
-    /** The most points the reduction can write: 2 per column, plus the rows at both edges. */
-    const room = 2 * width + 4;
+    this.repairPyramids();
+    /** The storage of the x column. */
+    const x = this.columnStorage(0);
+    // x is the same for every trace, so the rows of each pixel column are found once.
+    /** The rows of each pixel column, as pairs. */
+    const runs = columnRuns(
+      x,
+      this.searchX,
+      this.pyramidOf(0, span),
+      span,
+      view.xMin,
+      view.xMax,
+      lanes[0].rect.width,
+    );
+    // A run gives at most 2 points of 2 floats. Gaps split pixel columns, so there can be more
+    // runs than pixel columns.
+    /** The floats a reduction can write. */
+    const room = 2 * runs.length;
     for (const lane of lanes) {
       for (const index of lane.traces) {
         /** The column of the trace. */
@@ -5262,18 +5337,16 @@ export class Glscope {
           count: 0,
           originY: 0,
         });
-        if (reduction.points.length < room * 2) {
-          reduction.points = new Float32Array(room * 2);
+        if (reduction.points.length < room) {
+          reduction.points = new Float32Array(room);
         }
         reduction.originY = this.columnOrigins[column];
-        reduction.count = reduceMinMax(
-          this.columnStorage(0),
-          this.searchX,
+        reduction.count = reduceRuns(
+          runs,
+          x,
           this.columnStorage(column),
+          this.pyramidOf(column, span),
           span,
-          view.xMin,
-          view.xMax,
-          width,
           [view.xMin, reduction.originY],
           reduction.points,
         );
@@ -5422,12 +5495,15 @@ export class Glscope {
   ): number {
     /** The reduction of the trace. */
     const { points, count, originY } = this.reductions[index];
-    /** The most points a reduction can write. */
-    const room = 2 * plot.width + 4;
+    /**
+     * The points the buffer must hold: 2 per pixel column and the edges, or more when gaps make
+     * more points.
+     */
+    const room = Math.max(2 * plot.width + 4, count);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
     if (this.reducedRoom < room) {
-      // The buffer grows only when the plot grows. STREAM_DRAW tells the driver that the data is
-      // written once and drawn once.
+      // The buffer grows only when the plot grows, or when gaps make more points. STREAM_DRAW
+      // tells the driver that the data is written once and drawn once.
       gl.bufferData(gl.ARRAY_BUFFER, room * BYTES_PER_POINT, gl.STREAM_DRAW);
       this.reducedRoom = room;
     }

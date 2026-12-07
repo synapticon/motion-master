@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildPyramid } from '../src/pyramid.ts';
-import { columnRuns, lowerBound, reduceMinMax, reduceRuns, type RowSpan } from '../src/reduce.ts';
+import { columnRuns, lowerBound, reduceRuns, type RowSpan } from '../src/reduce.ts';
 import { writeSearchX } from '../src/search.ts';
 
 /** A span of plain, unwrapped rows over the whole array. */
@@ -31,7 +31,7 @@ function searchOf(x: Float64Array, rows: RowSpan): Float64Array {
   return search;
 }
 
-/** Runs reduceMinMax and returns the points as [x, y] pairs. */
+/** Runs columnRuns and reduceRuns, as the chart does, and returns the points as [x, y] pairs. */
 function reduce(
   x: Float64Array,
   y: Float64Array,
@@ -41,10 +41,72 @@ function reduce(
   columns: number,
   origin: [number, number] = [0, 0],
 ): number[][] {
-  // Gaps split pixel columns, so the room is 2 points per row, more than reduceMinMax asks for.
-  const out = new Float32Array(4 * columns + 8 + 4 * rows.count);
-  const count = reduceMinMax(x, searchOf(x, rows), y, rows, xMin, xMax, columns, origin, out);
+  const runs = columnRuns(
+    x,
+    searchOf(x, rows),
+    buildPyramid(x, rows.capacity),
+    rows,
+    xMin,
+    xMax,
+    columns,
+  );
+  const out = new Float32Array(2 * runs.length);
+  const count = reduceRuns(runs, x, y, buildPyramid(y, rows.capacity), rows, origin, out);
   return Array.from({ length: count }, (_, i) => [out[i * 2], out[i * 2 + 1]]);
+}
+
+/**
+ * The reference for the reduction: a walk through every row. Each pixel column, split at each gap
+ * row, keeps the row of its smallest and of its largest value, the first of equal values, in the
+ * order they happened. One row before the visible x and one after it are walked too.
+ */
+function walk(
+  x: Float64Array,
+  y: Float64Array,
+  rows: RowSpan,
+  xMin: number,
+  xMax: number,
+  columns: number,
+  origin: [number, number] = [0, 0],
+): number[][] {
+  if (rows.count === 0 || !(xMax > xMin) || columns < 1) {
+    return [];
+  }
+  const slot = (row: number) => (rows.start + row) % rows.capacity;
+  const scale = columns / (xMax - xMin);
+  const columnOf = (row: number) => Math.floor((x[slot(row)] - xMin) * scale);
+  const search = searchOf(x, rows);
+  const first = Math.max(0, lowerBound(search, rows, xMin) - 1);
+  const last = Math.min(rows.count - 1, lowerBound(search, rows, xMax));
+  const points: number[][] = [];
+  const point = (row: number) => [
+    Math.fround(x[slot(row)] - origin[0]),
+    Math.fround(y[slot(row)] - origin[1]),
+  ];
+  let row = first;
+  while (row <= last) {
+    if (Number.isNaN(x[slot(row)])) {
+      row++;
+      continue;
+    }
+    const column = columnOf(row);
+    let minRow = row;
+    let maxRow = row;
+    while (row <= last && columnOf(row) === column) {
+      if (y[slot(row)] < y[slot(minRow)]) {
+        minRow = row;
+      }
+      if (y[slot(row)] > y[slot(maxRow)]) {
+        maxRow = row;
+      }
+      row++;
+    }
+    points.push(point(Math.min(minRow, maxRow)));
+    if (minRow !== maxRow) {
+      points.push(point(Math.max(minRow, maxRow)));
+    }
+  }
+  return points;
 }
 
 describe('lowerBound', () => {
@@ -74,7 +136,7 @@ describe('lowerBound', () => {
   });
 });
 
-describe('reduceMinMax', () => {
+describe('columnRuns and reduceRuns', () => {
   it('keeps every row when each pixel column holds at most one', () => {
     const x = new Float64Array([0, 1, 2, 3]);
     const y = new Float64Array([5, 6, 7, 8]);
@@ -179,30 +241,6 @@ describe('reduceMinMax', () => {
   });
 });
 
-/** Runs columnRuns and reduceRuns and returns the points as [x, y] pairs. */
-function reduceByRuns(
-  x: Float64Array,
-  y: Float64Array,
-  rows: RowSpan,
-  xMin: number,
-  xMax: number,
-  columns: number,
-  origin: [number, number] = [0, 0],
-): number[][] {
-  const runs = columnRuns(
-    x,
-    searchOf(x, rows),
-    buildPyramid(x, rows.capacity),
-    rows,
-    xMin,
-    xMax,
-    columns,
-  );
-  const out = new Float32Array(2 * runs.length);
-  const count = reduceRuns(runs, x, y, buildPyramid(y, rows.capacity), rows, origin, out);
-  return Array.from({ length: count }, (_, i) => [out[i * 2], out[i * 2 + 1]]);
-}
-
 /** A small random number generator with a seed, so that a failing case fails every time. */
 function random(seed: number): () => number {
   let state = seed;
@@ -212,19 +250,19 @@ function random(seed: number): () => number {
   };
 }
 
-describe('columnRuns and reduceRuns', () => {
+describe('columnRuns and reduceRuns against the walk', () => {
   it('give no points without rows or without a visible x', () => {
     const x = new Float64Array([1, 2, 3]);
-    expect(reduceByRuns(x, x, { start: 0, count: 0, capacity: 3 }, 0, 10, 10)).toEqual([]);
-    expect(reduceByRuns(x, x, linear(x), 5, 5, 10)).toEqual([]);
-    expect(reduceByRuns(x, x, linear(x), 0, 10, 0)).toEqual([]);
+    expect(reduce(x, x, { start: 0, count: 0, capacity: 3 }, 0, 10, 10)).toEqual([]);
+    expect(reduce(x, x, linear(x), 5, 5, 10)).toEqual([]);
+    expect(reduce(x, x, linear(x), 0, 10, 0)).toEqual([]);
   });
 
   it('split a pixel column at a gap, as the walk does', () => {
     const x = new Float64Array([0, 0.1, NaN, 0.2, 0.3, 1.5]);
     const y = new Float64Array([5, 9, 7, 1, 6, 3]);
-    expect(reduceByRuns(x, y, linear(x), 0, 2, 2)).toEqual(reduce(x, y, linear(x), 0, 2, 2));
-    expect(reduceByRuns(x, y, linear(x), 0, 2, 2)).toHaveLength(5);
+    expect(reduce(x, y, linear(x), 0, 2, 2)).toEqual(walk(x, y, linear(x), 0, 2, 2));
+    expect(reduce(x, y, linear(x), 0, 2, 2)).toHaveLength(5);
   });
 
   it('give the points of the walk through every row, for random data', () => {
@@ -256,9 +294,9 @@ describe('columnRuns and reduceRuns', () => {
       const columns = 1 + Math.floor(next() * 300);
       const origin: [number, number] = [xMin, 2];
       expect(
-        reduceByRuns(x, y, rows, xMin, xMax, columns, origin),
+        reduce(x, y, rows, xMin, xMax, columns, origin),
         `case ${i}: ${count} of ${capacity} rows from slot ${start}, ${columns} columns`,
-      ).toEqual(reduce(x, y, rows, xMin, xMax, columns, origin));
+      ).toEqual(walk(x, y, rows, xMin, xMax, columns, origin));
     }
   });
 });

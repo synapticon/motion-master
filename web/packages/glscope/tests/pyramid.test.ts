@@ -10,7 +10,7 @@ import {
 } from '../src/pyramid.ts';
 
 /**
- * The answer of a walk through every slot of a run, with the rule of `reduceMinMax`: the first
+ * The answer of a walk through every slot of a run, with the rule of the reduction: the first
  * slot is both, and a later slot replaces one only with a strictly smaller or larger value.
  */
 function walk(y: Float64Array, first: number, end: number): [number, number] {

@@ -5,6 +5,9 @@
  */
 export const PYRAMID_BLOCK = 8;
 
+/** The power of 2 that `PYRAMID_BLOCK` is: a block of level n covers `1 << (3 * (n + 1))` slots. */
+const PYRAMID_SHIFT = 3;
+
 /**
  * One level of a pyramid: the smallest and the largest value of each block of slots.
  *
@@ -79,7 +82,7 @@ export function buildPyramid(y: Float64Array, slots: number): Pyramid {
  * The answer is the one a walk through every slot of the run gives, from the first slot on: the
  * first slot is both, and a later slot replaces one of them only with a strictly smaller or larger
  * value. So of equal values the first wins, and a `NaN` in the first slot stays, because nothing
- * compares smaller or larger than `NaN`. That is the rule of `reduceMinMax`.
+ * compares smaller or larger than `NaN`.
  *
  * The query walks the run from left to right. At each slot it takes the largest block that starts
  * there, lies inside the run and holds no `NaN`, or the slot alone. So a run of 120 slots costs
@@ -107,38 +110,79 @@ export function queryMinMax(
 ): void {
   /** The levels, the finest first. */
   const levels = pyramid.levels;
+  /** The number of slots the pyramid covers. */
+  const slots = pyramid.slots;
+  // The answer so far stays in local variables, with its two values, so each part reads only its
+  // own two values. The work per part is a few operations, and it runs about 15 times per pixel
+  // column per trace in every frame.
+  /** The slot of the smallest value so far, or -1 before the first part. */
+  let minSlot = out[0];
+  /** The slot of the largest value so far, or -1 before the first part. */
+  let maxSlot = out[1];
+  /** The smallest value so far. */
+  let min = minSlot < 0 ? 0 : y[minSlot];
+  /** The largest value so far. */
+  let max = maxSlot < 0 ? 0 : y[maxSlot];
   /** The slot the next part of the run starts at. */
   let slot = first;
   while (slot < end) {
     // The largest block that starts at this slot and lies inside the run. A block of a level
     // starts at a slot that is a whole number of its blocks from slot 0, so a block that does not
     // start here, or does not fit, means that no larger block does either. -1 means one slot.
+    // Block sizes are powers of 2, so a shift and a mask replace a division and a remainder.
     /** The level of that block. */
     let level = -1;
+    /** The number of slots of a block of that level, as a power of 2: 0 for one slot. */
+    let shift = 0;
     while (level + 1 < levels.length) {
-      /** The number of slots a block of the next level covers. */
-      const size = levels[level + 1].blockSlots;
-      if (slot % size !== 0 || Math.min(slot + size, pyramid.slots) > end) {
+      /** The power of 2 of a block of the next level. */
+      const next = shift + PYRAMID_SHIFT;
+      if ((slot & ((1 << next) - 1)) !== 0) {
+        // The block of the next level does not start at this slot.
+        break;
+      }
+      if (slot + (1 << next) > end && end < slots) {
+        // It reaches past the run. The short last block of a level fits a run to the last slot.
         break;
       }
       level++;
+      shift = next;
     }
     // A block that holds NaN cannot be taken whole, so the smaller block at the same slot is tried.
-    while (level >= 0 && levels[level].nan[slot / levels[level].blockSlots] === 1) {
+    while (level >= 0 && levels[level].nan[slot >>> shift] === 1) {
       level--;
+      shift -= PYRAMID_SHIFT;
     }
-    if (level < 0) {
-      take(y, slot, slot, out);
-      slot++;
+    /** The slot of the smallest value of this part. */
+    let low = slot;
+    /** The slot of the largest value of this part. */
+    let high = slot;
+    if (level >= 0) {
+      /** The index of the block on its level. */
+      const block = slot >>> shift;
+      low = levels[level].minSlot[block];
+      high = levels[level].maxSlot[block];
+    }
+    slot = Math.min(slot + (1 << shift), slots);
+    if (minSlot < 0) {
+      minSlot = low;
+      maxSlot = high;
+      min = y[low];
+      max = y[high];
       continue;
     }
-    /** The block that is taken. */
-    const blocks = levels[level];
-    /** Its index on its level. */
-    const block = slot / blocks.blockSlots;
-    take(y, blocks.minSlot[block], blocks.maxSlot[block], out);
-    slot = Math.min(slot + blocks.blockSlots, pyramid.slots);
+    // Strict comparisons: of equal values the earlier part wins, and a NaN so far stays.
+    if (y[low] < min) {
+      min = y[low];
+      minSlot = low;
+    }
+    if (y[high] > max) {
+      max = y[high];
+      maxSlot = high;
+    }
   }
+  out[0] = minSlot;
+  out[1] = maxSlot;
 }
 
 /**
@@ -287,29 +331,6 @@ export function repairPyramid(pyramid: Pyramid, y: Float64Array, run: DirtyRun):
   updatePyramid(pyramid, y, run.start, Math.min(end, capacity));
   if (end > capacity) {
     updatePyramid(pyramid, y, 0, end - capacity);
-  }
-}
-
-/**
- * Adds the next part of a run to an answer: a whole block, or one slot, which is both its own
- * smallest and largest value.
- *
- * @param y The storage of the column.
- * @param minSlot The slot of the smallest value of the part.
- * @param maxSlot The slot of the largest value of the part.
- * @param out The answer so far. `-1` means the part is the first.
- */
-function take(y: Float64Array, minSlot: number, maxSlot: number, out: Int32Array): void {
-  if (out[0] < 0) {
-    out[0] = minSlot;
-    out[1] = maxSlot;
-    return;
-  }
-  if (y[minSlot] < y[out[0]]) {
-    out[0] = minSlot;
-  }
-  if (y[maxSlot] > y[out[1]]) {
-    out[1] = maxSlot;
   }
 }
 

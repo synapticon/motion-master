@@ -33,6 +33,13 @@ import {
   writeTexels,
 } from './gpu-pyramid.ts';
 import {
+  GpuReduction,
+  MINMAX_FRAGMENT_SHADER_SOURCE,
+  MINMAX_VERTEX_SHADER_SOURCE,
+  runSlots,
+  type GpuTraceInput,
+} from './gpu-reduce.ts';
+import {
   buildPyramid,
   extendDirty,
   repairPyramid,
@@ -1615,6 +1622,8 @@ export class Glscope {
    * pointed at again in each draw call, because each call starts at another row.
    */
   private wideVertexArray!: WebGLVertexArrayObject;
+  /** The min/max pass on the GPU. Set by `buildGpu`. */
+  private gpuReduction!: GpuReduction;
   /** The largest width and height of a texture on this GPU. Set by `buildGpu`. */
   private maxTextureSize!: number;
   /** How two segments of a wide trace meet. */
@@ -1993,6 +2002,10 @@ export class Glscope {
     this.aX = gl.getAttribLocation(this.program, 'a_x');
     this.aY = gl.getAttribLocation(this.program, 'a_y');
     this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    this.gpuReduction = new GpuReduction(
+      gl,
+      linkProgram(gl, MINMAX_VERTEX_SHADER_SOURCE, MINMAX_FRAGMENT_SHADER_SOURCE),
+    );
     // The textures of a lost context are gone, so the next reduced draw makes them anew.
     this.gpuValues = [];
     this.gpuPyramids = [];
@@ -5505,6 +5518,8 @@ export class Glscope {
     // runs than pixel columns.
     /** The floats a reduction can write. */
     const room = 2 * runs.length;
+    /** The GPU copies of each drawn trace's column, for the min/max pass on the GPU. */
+    const gpuInputs: GpuTraceInput[] = [];
     for (const lane of lanes) {
       for (const index of lane.traces) {
         /** The column of the trace. */
@@ -5522,8 +5537,18 @@ export class Glscope {
           reduction.points = new Float32Array(room);
         }
         if (gl !== null) {
-          this.gpuValuesOf(gl, column, span);
-          this.gpuPyramidOf(gl, column, span);
+          /** The GPU copy of the values. */
+          const values = this.gpuValuesOf(gl, column, span);
+          /** The GPU copy of the pyramid. */
+          const blocks = this.gpuPyramidOf(gl, column, span);
+          if (values !== null && blocks !== null) {
+            gpuInputs.push({
+              trace: index,
+              values,
+              blocks,
+              levelRows: gpuPyramidLayout(this.pyramidOf(column, span)).levelRows,
+            });
+          }
         }
         reduction.originY = this.columnOrigins[column];
         reduction.count = reduceRuns(
@@ -5536,6 +5561,15 @@ export class Glscope {
           reduction.points,
         );
       }
+    }
+    if (gl !== null) {
+      this.gpuReduction.run(
+        gl,
+        runSlots(runs, span),
+        span.capacity,
+        gpuInputs,
+        this.maxTextureSize,
+      );
     }
   }
 
@@ -5875,6 +5909,7 @@ export class Glscope {
     }
     this.prepareColumns(gl, 0);
     this.deleteGpuCopies();
+    this.gpuReduction.destroy(gl);
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);

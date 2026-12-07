@@ -5500,7 +5500,10 @@ export class Glscope {
   draw(): void {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
-    if (gl === null || this.contextLost) {
+    // The browser sends the loss event after the context is already gone, so a draw in between
+    // sees `contextLost` still false. Its GPU calls would do nothing, and a read-back would give
+    // zeros. `isContextLost` knows at once.
+    if (gl === null || this.contextLost || gl.isContextLost()) {
       return;
     }
     /** The lanes, with their rectangles in device pixels, measured from the top left corner. */

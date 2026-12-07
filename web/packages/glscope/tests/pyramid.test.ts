@@ -131,6 +131,30 @@ describe('queryMinMax', () => {
     expect(Array.from(out)).toEqual([10, 11]);
   });
 
+  it('takes at most 7 single slots and 7 blocks per level on each side of a run', () => {
+    const next = random(120);
+    const y = column(next, 120_000, 0);
+    const pyramid = buildPyramid(y, y.length);
+    /** The number of values the query reads. Each part after the first reads 4. */
+    let reads = 0;
+    const counted = new Proxy(y, {
+      get(target, key) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) {
+          reads++;
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    for (let i = 0; i < 1000; i++) {
+      const first = Math.floor(next() * (y.length - 120));
+      reads = 0;
+      queryMinMax(pyramid, counted, first, first + 120, new Int32Array([-1, -1]));
+      // 120 slots reach the blocks of 64: 7 slots and 7 blocks of 8 on each side, and one block of
+      // 64, are 29 parts at most. A walk through every slot reads each of the 120.
+      expect(reads).toBeLessThanOrEqual(4 * 28);
+    }
+  });
+
   it('gives the answer of a walk through every slot, for random runs', () => {
     const next = random(266);
     for (const length of [1, 7, 8, 9, 63, 64, 65, 511, 513, 1000, 5000]) {

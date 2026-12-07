@@ -81,6 +81,10 @@ export function buildPyramid(y: Float64Array, slots: number): Pyramid {
  * value. So of equal values the first wins, and a `NaN` in the first slot stays, because nothing
  * compares smaller or larger than `NaN`. That is the rule of `reduceMinMax`.
  *
+ * The query walks the run from left to right. At each slot it takes the largest block that starts
+ * there, lies inside the run and holds no `NaN`, or the slot alone. So a run of 120 slots costs
+ * about 20 reads instead of 120, and the answer keeps the order of the walk.
+ *
  * The run must not wrap. A run of a ring that passes the end of the storage is two runs, as
  * `slotRuns` splits it, queried one after the other into the same `out`.
  *
@@ -101,12 +105,40 @@ export function queryMinMax(
   end: number,
   out: Int32Array,
 ): void {
-  if (first >= end || pyramid.levels.length === 0) {
-    return;
+  /** The levels, the finest first. */
+  const levels = pyramid.levels;
+  /** The slot the next part of the run starts at. */
+  let slot = first;
+  while (slot < end) {
+    // The largest block that starts at this slot and lies inside the run. A block of a level
+    // starts at a slot that is a whole number of its blocks from slot 0, so a block that does not
+    // start here, or does not fit, means that no larger block does either. -1 means one slot.
+    /** The level of that block. */
+    let level = -1;
+    while (level + 1 < levels.length) {
+      /** The number of slots a block of the next level covers. */
+      const size = levels[level + 1].blockSlots;
+      if (slot % size !== 0 || Math.min(slot + size, pyramid.slots) > end) {
+        break;
+      }
+      level++;
+    }
+    // A block that holds NaN cannot be taken whole, so the smaller block at the same slot is tried.
+    while (level >= 0 && levels[level].nan[slot / levels[level].blockSlots] === 1) {
+      level--;
+    }
+    if (level < 0) {
+      take(y, slot, slot, out);
+      slot++;
+      continue;
+    }
+    /** The block that is taken. */
+    const blocks = levels[level];
+    /** Its index on its level. */
+    const block = slot / blocks.blockSlots;
+    take(y, blocks.minSlot[block], blocks.maxSlot[block], out);
+    slot = Math.min(slot + blocks.blockSlots, pyramid.slots);
   }
-  /** The level with one block, which covers every slot. */
-  const top = pyramid.levels.length - 1;
-  visit(pyramid, y, top, 0, first, end, out);
 }
 
 /**
@@ -204,58 +236,6 @@ export function repairPyramid(pyramid: Pyramid, y: Float64Array, run: DirtyRun):
   updatePyramid(pyramid, y, run.start, Math.min(end, capacity));
   if (end > capacity) {
     updatePyramid(pyramid, y, 0, end - capacity);
-  }
-}
-
-/**
- * Adds one block to the answer of a query: whole when it lies inside the run and holds no `NaN`,
- * otherwise through its blocks on the level below, or through its slots on the first level.
- *
- * @param pyramid The pyramid of the column.
- * @param y The storage of the column.
- * @param level The level of the block.
- * @param block The index of the block on its level.
- * @param first The first slot of the run.
- * @param end The slot after the last slot of the run.
- * @param out The answer so far, as `queryMinMax` describes it.
- */
-function visit(
-  pyramid: Pyramid,
-  y: Float64Array,
-  level: number,
-  block: number,
-  first: number,
-  end: number,
-  out: Int32Array,
-): void {
-  /** The level of the block. */
-  const blocks = pyramid.levels[level];
-  /** The first slot of the block. */
-  const low = block * blocks.blockSlots;
-  /** The slot after the last slot of the block. The last block of a level can be short. */
-  const high = Math.min(low + blocks.blockSlots, pyramid.slots);
-  if (high <= first || low >= end) {
-    // The block lies outside the run.
-    return;
-  }
-  if (low >= first && high <= end && blocks.nan[block] === 0) {
-    take(y, blocks.minSlot[block], blocks.maxSlot[block], out);
-    return;
-  }
-  if (level === 0) {
-    /** The last slot of the block that is in the run, plus one. */
-    const stop = Math.min(high, end);
-    for (let slot = Math.max(low, first); slot < stop; slot++) {
-      take(y, slot, slot, out);
-    }
-    return;
-  }
-  /** The first block on the level below that lies under this block. */
-  const child = block * PYRAMID_BLOCK;
-  /** The block after the last block below, which can be fewer than 8 at the end of a level. */
-  const childEnd = Math.min(child + PYRAMID_BLOCK, pyramid.levels[level - 1].minSlot.length);
-  for (let below = child; below < childEnd; below++) {
-    visit(pyramid, y, level - 1, below, first, end, out);
   }
 }
 

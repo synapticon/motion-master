@@ -65,8 +65,9 @@ follows a change of the container size.
 
 The data is a set of columns of equal length. Each row holds one sample of every column.
 
-- **Column 0 is x.** x is a time in ms. The x labels write it in seconds, such as `15.4 s`. x must
-  not decrease from one row to the next.
+- **Column 0 is x.** x can be in any unit. By default the chart reads x as a time in ms and
+  writes it in seconds, such as `15.4 s`. `xScale` and `xUnit` set another unit. x must not
+  decrease from one row to the next.
 - **A trace draws one column** from 1 on, on one scale.
 - **A row with `NaN` as its x is a gap.** It has no point, and the hover line and the cursors
   skip it.
@@ -77,6 +78,19 @@ There are two kinds of data:
 | ----- | ------------------ | ---------------------------------------------------------------------------------- |
 | Fixed | `setData(columns)` | Replaces all data with the columns, as `Float64Array`s. The chart shows every row. |
 | Live  | `append(columns)`  | Adds rows to a ring. When the ring is full, a new row replaces the oldest row.     |
+
+Data that arrives in rows, one sample per row, can go in as it is. `setDataRows(rows)` and
+`appendRows(rows)` do what `setData` and `append` do. A row is the x, then the value of every other
+column, such as `[x, position, velocity]`. A `null` is a gap, as `NaN` is. The chart stores columns,
+so it sorts each value into its column on the way in.
+
+```ts
+scope.appendRows([
+  [0, 39, 1200],
+  [1, 39, 1201],
+  [2, null, null], // a gap
+]);
+```
 
 `clear()` removes all rows and keeps every setting. The option `capacity` sets the number of rows
 of the ring, 120 000 by default, which is 2 minutes at 1 kHz. The option `window` sets the visible
@@ -103,6 +117,12 @@ the ring in one step, and the view follows the newest row again. `resetX()`, `re
 `dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
 the drawn points, whether the chart follows the data, whether it is paused, and how many rows the
 pause collected.
+
+`copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
+first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
+page uses it to export the data or to compute statistics over it. It copies every row it returns,
+so a page calls it when needed, not for every frame. `copyRows()` gives the same rows as rows, with `null` for a gap, the form
+that `appendRows` takes. It builds one array per row, so `copyColumns` is faster for many rows.
 
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
 that column. The picture stays the same, and the GPU draws far fewer points. The reduction reads
@@ -297,6 +317,27 @@ prefix, such as `0.5M` and `1.0M`. `fullTickFormat` writes the full number. The 
 labels and the limit labels come from `hoverValueFormat`. A page can pass its own function for
 both.
 
+The x labels, the x at the hover line and the distance `B−A` show x times `xScale`, followed by
+`xUnit`. The data does not change. The defaults, 0.001 and `s`, write x in ms as seconds.
+
+| x holds         | `xScale` | `xUnit` | 15 400 reads |
+| --------------- | -------- | ------- | ------------ |
+| ms, shown in s  | 0.001    | `s`     | `15.4 s`     |
+| µs, shown in s  | 0.000001 | `s`     | `0.0154 s`   |
+| µs, shown in ms | 0.001    | `ms`    | `15.4 ms`    |
+| a sample number | 1        | empty   | `15,400`     |
+| degrees         | 1        | `°`     | `15,400 °`   |
+
+The ticks fall on round values of the shown unit. The hover line and `B−A` show at least the
+decimals of one x, so a step of one x shows. Time stamps in epoch µs take
+`xScale: 0.000001` and `xUnit: 's'`.
+
+`xOrigin` is the x that the labels count from. It is 0 by default. With `'first'`, the labels count
+from the first row of the data, so an epoch time reads as `0 s`, `15.4 s`, and so on.
+
+Every option that holds a span of x, such as `window` and `minXSpan`, is in the unit of x. With x
+in µs, a window of 5 s is 5 000 000.
+
 `locale` sets the language of every number the chart writes, such as `de-DE`, which writes
 `1.234,5`. A format that the page sets gets the locale as an argument. The language of the browser
 is the default.
@@ -322,6 +363,9 @@ valid. The chart then keeps the value it had.
 | `joins`              | `'round'`                    | `setJoins`                                                   |
 | `antialias`          | on                           | `setAntialias`                                               |
 | `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
+| `xScale`             | 0.001                        | `setXScale`                                                  |
+| `xUnit`              | `s`                          | `setXUnit`                                                   |
+| `xOrigin`            | 0                            | `setXOrigin`                                                 |
 | `locale`             | the browser's                | `setLocale`                                                  |
 | `axisUnits`          | off                          | `setAxisUnits`                                               |
 | `gridToggles`        | on                           | `setGridToggles`                                             |
@@ -412,8 +456,9 @@ The rules of the component:
 - **A prop that goes back to `undefined` keeps the value of the chart.** The exception is `locale`,
   where `undefined` is the language of the browser.
 - **A new `capacity` builds a new chart.** The new chart starts empty, and keeps every other option.
-- **The data does not go through props.** A page calls `append`, `setData` and `clear` through the
-  ref, because a render for every batch of rows costs more than the draw.
+- **The data does not go through props.** A page calls `append`, `appendRows`, `setData`,
+  `setDataRows` and `clear` through the ref, because a render for every batch of rows costs more
+  than the draw.
 - **The callbacks can change on every render.** The chart calls the callback of the last render.
 - **`onOptionError` gets a value that the chart refuses**, with the name of the option and the
   error. The chart then keeps the value it had, and it does not try the same value again. Without

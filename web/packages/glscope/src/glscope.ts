@@ -15,9 +15,9 @@ import {
 } from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
 import {
-  formatTime,
   siTickFormat,
-  timeDecimals,
+  formatX,
+  xValueDecimals,
   type TickFormat,
   type ValueFormat,
 } from './format.ts';
@@ -64,6 +64,7 @@ import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
 import { panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
+import { columnsToRows, rowsToColumns, type GlscopeRow } from './rows.ts';
 
 /** The settings of a chart, given once to the constructor. */
 export interface GlscopeOptions {
@@ -93,6 +94,23 @@ export interface GlscopeOptions {
    * own function. `setYTickFormat` changes it later.
    */
   yTickFormat?: TickFormat;
+  /**
+   * How many of `xUnit` one x is. The labels of x show x times the scale. 0.001 when not set, so x
+   * in ms reads in seconds. 0.000001 reads x in µs in seconds, and 1 shows x as it is. The data
+   * does not change. `setXScale` changes it later.
+   */
+  xScale?: number;
+  /**
+   * The unit after each label of x, such as `s`, `ms` or `rev`. `s` when not set. An empty unit
+   * writes the number alone, such as a sample number. `setXUnit` changes it later.
+   */
+  xUnit?: string;
+  /**
+   * The x that the labels of x count from. 0 when not set, so a label shows x itself. `'first'`
+   * counts from the x of the first row of the data, so a time stamp reads as the time since the
+   * data started. The ticks fall on round values from the origin. `setXOrigin` changes it later.
+   */
+  xOrigin?: number | 'first';
   /**
    * The number of rows the chart keeps for live data. 120 000, 2 minutes at 1 kHz, when not set.
    */
@@ -721,6 +739,56 @@ const LEADER_THRESHOLD = 2;
  */
 function defaultHoverValueFormat(value: number, locale: string | undefined): string {
   return (Number(value.toFixed(1)) + 0).toLocaleString(locale);
+}
+
+/** How many of the x unit one x is when the page sets none: x in ms reads in seconds. */
+const DEFAULT_X_SCALE = 0.001;
+
+/** The unit after each label of x when the page sets none. */
+const DEFAULT_X_UNIT = 's';
+
+/**
+ * Checks an x scale.
+ *
+ * @param scale A finite number larger than 0.
+ * @returns The same scale.
+ * @throws When the scale is not one.
+ */
+export function checkXScale(scale: number): number {
+  if (!Number.isFinite(scale) || scale <= 0) {
+    throw new Error(`glscope needs an x scale that is a finite number larger than 0, not ${scale}`);
+  }
+  return scale;
+}
+
+/**
+ * Checks an x origin.
+ *
+ * @param origin A finite number, or `'first'`.
+ * @returns The same origin.
+ * @throws When the origin is neither.
+ */
+export function checkXOrigin(origin: number | 'first'): number | 'first' {
+  if (origin !== 'first' && !Number.isFinite(origin)) {
+    throw new Error(`glscope needs an x origin that is a finite number or 'first', not ${origin}`);
+  }
+  return origin;
+}
+
+/**
+ * The first x in a column that is a number, from a row on.
+ *
+ * @param x The x column.
+ * @param from The first row to look at.
+ * @returns The x, or `null` when every x from that row on is `NaN`.
+ */
+function firstRealX(x: ArrayLike<number>, from: number): number | null {
+  for (let row = from; row < x.length; row++) {
+    if (!Number.isNaN(x[row])) {
+      return x[row];
+    }
+  }
+  return null;
 }
 
 /**
@@ -1476,6 +1544,14 @@ export class Glscope {
   private laneGap: number;
   /** Writes the labels of the y axis. */
   private yTickFormat: TickFormat;
+  /** How many of `xUnit` one x is. */
+  private xScale: number;
+  /** The unit after each label of x. */
+  private xUnit: string;
+  /** The x that the labels of x count from, or `'first'` for the first row of the data. */
+  private xOrigin: number | 'first';
+  /** The x of the first row of the data whose x is a number, or `null` before there is one. */
+  private dataStartX: number | null = null;
   /** Whether the chart shows the grid toggles. */
   private gridToggles: boolean;
   /** Whether each y axis shows its unit above it. */
@@ -1567,7 +1643,10 @@ export class Glscope {
    * them back, because the browser reports it as two clicks first, and each click placed a cursor.
    */
   private cursorsBeforeClicks: { a: Cursor | null; b: Cursor | null } = { a: null, b: null };
-  /** The x tick step of the last draw. The label at the foot of the hover line writes x with it. */
+  /**
+   * The x tick step of the last draw, in `xUnit`. The label at the foot of the hover line writes x
+   * with it.
+   */
   private lastXStep = 1;
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
   private overlayFrame: number | null = null;
@@ -1877,6 +1956,9 @@ export class Glscope {
       0,
     );
     this.yTickFormat = options.yTickFormat ?? siTickFormat;
+    this.xScale = checkXScale(options.xScale ?? DEFAULT_X_SCALE);
+    this.xUnit = options.xUnit ?? DEFAULT_X_UNIT;
+    this.xOrigin = checkXOrigin(options.xOrigin ?? 0);
     this.capacity = options.capacity ?? DEFAULT_RING_CAPACITY;
     if (!Number.isInteger(this.capacity) || this.capacity < 1) {
       throw new Error(`glscope needs a capacity of at least 1 row, not ${this.capacity}`);
@@ -2596,38 +2678,61 @@ export class Glscope {
    *
    * @param view The visible x.
    * @param width The width of the plot, in device pixels.
-   * @returns The ticks.
+   * @returns The ticks in `xUnit`, counted from the x origin. A tick lies at its value divided by
+   *   the x scale, plus the origin.
    */
   private xTicks(view: View, width: number): Ticks {
+    /** The x that the labels count from. */
+    const origin = this.originX();
+    /** The smallest visible x, from the origin, in `xUnit`. */
+    const xMin = (view.xMin - origin) * this.xScale;
+    /** The largest visible x, from the origin, in `xUnit`. */
+    const xMax = (view.xMax - origin) * this.xScale;
     /** The ticks so far. */
-    let result = ticks(view.xMin, view.xMax, width / (X_LABEL_ROOM * this.pixelRatio));
+    let result = ticks(xMin, xMax, width / (X_LABEL_ROOM * this.pixelRatio));
     // Each round at least doubles the step, so the loop ends within a few rounds: at the latest
     // when one tick or none is left.
     while (result.values.length > 1) {
-      /** The number of decimals of the labels. */
-      const decimals = timeDecimals(result.step);
+      /** The decimals that show every tick exactly. */
+      const decimals = result.decimals;
       /** The width of the widest label, in device pixels. */
       const widest = Math.max(
         ...result.values.map(
-          (value) => this.axesContext.measureText(formatTime(value, decimals, this.locale)).width,
+          (value) =>
+            this.axesContext.measureText(formatX(value, decimals, this.xUnit, this.locale)).width,
         ),
       );
       /** The distance between two ticks, in device pixels. */
-      const distance = (result.step / (view.xMax - view.xMin)) * width;
+      const distance = (result.step / this.xScale / (view.xMax - view.xMin)) * width;
       if (widest + X_LABEL_GAP * this.pixelRatio <= distance) {
         break;
       }
-      result = ticksWithStep(view.xMin, view.xMax, nextStep(result.step));
+      result = ticksWithStep(xMin, xMax, nextStep(result.step));
     }
     return result;
   }
 
   /**
-   * The number of decimals of a time at the hover line and of `B−A`: those of the x ticks, and at
-   * least 3, so a time shows its ms.
+   * The x that the labels of x count from: the x origin, or the x of the first row of the data
+   * for `'first'`, which is 0 before there is data.
    */
-  private hoverTimeDecimals(): number {
-    return Math.max(3, timeDecimals(this.lastXStep));
+  private originX(): number {
+    return this.xOrigin === 'first' ? (this.dataStartX ?? 0) : this.xOrigin;
+  }
+
+  /**
+   * Writes one x, or a distance of x, at the hover line or as `B−A`. It shows the decimals of the
+   * x ticks, and at least those of one x, so a step of one x shows.
+   *
+   * @param x The x, from the x origin, or the distance.
+   */
+  private formatXValue(x: number): string {
+    return formatX(
+      x * this.xScale,
+      xValueDecimals(this.lastXStep, this.xScale),
+      this.xUnit,
+      this.locale,
+    );
   }
 
   /**
@@ -2648,8 +2753,10 @@ export class Glscope {
     context.clearRect(0, 0, this.axesCanvas.width, this.axesCanvas.height);
     context.lineWidth = 1;
     context.font = `${theme.fontSize * ratio}px ${theme.fontFamily}`;
-    /** The x ticks. All lanes share them. */
+    /** The x ticks, counted from the x origin. All lanes share them. */
     const xTicks = view === null ? null : this.xTicks(view, lanes[0].rect.width);
+    /** The x that the ticks count from. */
+    const xOrigin = this.originX();
     if (xTicks !== null) {
       this.lastXStep = xTicks.step;
     }
@@ -2673,8 +2780,8 @@ export class Glscope {
         context.strokeStyle = theme.grid;
         context.beginPath();
         for (const value of xTicks.values) {
-          /** The x of the line, in the middle of a pixel. */
-          const x = crisp(xToPixel(value, view, rect));
+          /** The x of the line, in the middle of a pixel. A tick counts from the x origin. */
+          const x = crisp(xToPixel(value + xOrigin, view, rect));
           context.moveTo(x, rect.top);
           context.lineTo(x, rect.top + rect.height);
         }
@@ -2720,7 +2827,7 @@ export class Glscope {
     if (view === null || xTicks === null) {
       return;
     }
-    // The x axis, once, below the last lane, with a tick and a time at each x tick.
+    // The x axis, once, below the last lane, with a tick and a label at each x tick.
     /** The last lane. */
     const last = lanes[lanes.length - 1].rect;
     /** The y of the bottom edge of the last lane, where the ticks start. */
@@ -2731,12 +2838,12 @@ export class Glscope {
     context.textBaseline = 'top';
     context.beginPath();
     for (const value of xTicks.values) {
-      /** The x of the tick, in the middle of a pixel. */
-      const x = crisp(xToPixel(value, view, last));
+      /** The x of the tick, in the middle of a pixel. A tick counts from the x origin, in `xUnit`. */
+      const x = crisp(xToPixel(value / this.xScale + xOrigin, view, last));
       context.moveTo(x, bottom);
       context.lineTo(x, bottom + TICK_LENGTH * ratio);
       /** The label of the tick. */
-      const label = formatTime(value, timeDecimals(xTicks.step), this.locale);
+      const label = formatX(value, xTicks.decimals, this.xUnit, this.locale);
       /** Half the width of the label, which is centred on its tick. */
       const half = context.measureText(label).width / 2;
       // A label near an edge of the plot moves inside it, so it is not cut off at the edge of the
@@ -4228,13 +4335,11 @@ export class Glscope {
     /** The parts of the label at the foot of the line. */
     const foot: LabelPart[] = [
       {
-        text: `${formatTime(x, this.hoverTimeDecimals(), this.locale)}  row ${row.toLocaleString(this.locale)}`,
+        text: `${this.formatXValue(x - this.originX())}  row ${row.toLocaleString(this.locale)}`,
         color: this.theme.axisText,
       },
       ...deltaParts(
-        a !== null && b !== null
-          ? formatTime(b.x - a.x, this.hoverTimeDecimals(), this.locale)
-          : null,
+        a !== null && b !== null ? this.formatXValue(b.x - a.x) : null,
         this.theme.axisText,
       ),
     ];
@@ -4412,6 +4517,7 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [...columns];
+    this.dataStartX = firstRealX(columns[0], 0);
     this.dropPyramids();
     // The cursors stood on rows of the data before, and the visible x shows all the new data.
     this.clearCursors();
@@ -4456,6 +4562,7 @@ export class Glscope {
     if (!this.live || this.ring === null) {
       this.live = true;
       this.fixedColumns = [];
+      this.dataStartX = null;
       this.ring = new ColumnRing(columns.length, this.capacity);
       this.searchX = new Float64Array(this.capacity);
       this.lastRealX = -Infinity;
@@ -4473,6 +4580,8 @@ export class Glscope {
     if (this.ring.length === 0 && first < rows) {
       this.columnOrigins = columns.map((column) => Glscope.originOf(column, first));
     }
+    // The first row of the live data stays the origin of `'first'`, also after the ring drops it.
+    this.dataStartX ??= firstRealX(columns[0], first);
     /** The slot that the first kept row goes to. */
     const slot = this.ring.append(columns);
     if (slot === undefined) {
@@ -4518,6 +4627,37 @@ export class Glscope {
   }
 
   /**
+   * Sets fixed data from rows, as `setData` does from columns. A row is the x, then the value of
+   * every other column. A `null` is a gap. No rows removes all data, as `clear` does.
+   *
+   * @param rows The rows. Every row has the same length, at least 1.
+   * @throws When the rows differ in length, or when a row is empty.
+   */
+  setDataRows(rows: readonly GlscopeRow[]): void {
+    if (rows.length === 0) {
+      this.clear();
+      return;
+    }
+    this.setData(rowsToColumns(rows));
+  }
+
+  /**
+   * Adds live rows, as `append` does with columns. A row is the x, then the value of every other
+   * column. A `null` is a gap. Data that arrives in rows, such as the batches of a data stream, can
+   * go in as it is.
+   *
+   * @param rows The new rows. Every row has the same length, at least 1. No rows does nothing.
+   * @throws When the rows differ in length, when a row is empty, or when the number of values
+   *   differs from the number of columns of the live data so far. `clear` allows a new number.
+   */
+  appendRows(rows: readonly GlscopeRow[]): void {
+    if (rows.length === 0) {
+      return;
+    }
+    this.append(rowsToColumns(rows));
+  }
+
+  /**
    * Removes every row, live or fixed, and the cursors, and draws in the next frame. The traces, the
    * ranges, the theme and every other setting stay. The next `append` may bring another number of
    * columns.
@@ -4527,6 +4667,7 @@ export class Glscope {
     this.live = false;
     this.ring = null;
     this.fixedColumns = [];
+    this.dataStartX = null;
     this.searchX = new Float64Array(0);
     this.dropPyramids();
     this.clearCursors();
@@ -4549,6 +4690,67 @@ export class Glscope {
       this.reportCursors();
     }
     this.requestDraw();
+  }
+
+  /**
+   * Copies rows that the chart holds, from the oldest to the newest, one array per column with x
+   * first. A gap stays `NaN`. Rows that arrive during a pause are not in it until `resume`. A page
+   * reads it to export the data or to compute statistics over it. It copies every row it returns,
+   * so call it when needed, not for every frame.
+   *
+   * @param range `'all'` for every row, or `'visible'` for the rows inside the visible x, after a
+   *   zoom or a pan. With fewer than 2 rows, or no x range, `'visible'` gives every row.
+   * @returns The columns, or an empty array when the chart holds no rows.
+   * @throws When the range is neither `'all'` nor `'visible'`.
+   */
+  copyColumns(range: 'all' | 'visible' = 'all'): Float64Array[] {
+    if (range !== 'all' && range !== 'visible') {
+      throw new Error(`glscope copies the rows 'all' or 'visible', not ${range}`);
+    }
+    /** Where the rows lie. */
+    const span = this.rowSpan();
+    if (span.count === 0) {
+      return [];
+    }
+    /** The first row to copy. */
+    let first = 0;
+    /** The row after the last row to copy. */
+    let end = span.count;
+    /** The visible x, for `'visible'`. */
+    const view = range === 'visible' ? this.view() : null;
+    if (view !== null) {
+      first = lowerBound(this.searchX, span, view.xMin);
+      end = lowerBound(this.searchX, span, view.xMax);
+      // The row at the right edge is visible too, and when the chart follows the data it is the
+      // newest row.
+      while (end < span.count && this.searchX[(span.start + end) % span.capacity] <= view.xMax) {
+        end++;
+      }
+    }
+    return Array.from({ length: this.columnCount() }, (_, column) => {
+      /** The storage of the column. */
+      const storage = this.columnStorage(column);
+      /** The copy. */
+      const copy = new Float64Array(end - first);
+      for (let row = first; row < end; row++) {
+        copy[row - first] = storage[(span.start + row) % span.capacity];
+      }
+      return copy;
+    });
+  }
+
+  /**
+   * Copies rows that the chart holds, as `copyColumns` does, but as rows: the x first, then the
+   * value of every other column. A gap is `null`, so rows that went in through `appendRows` or
+   * `setDataRows` come back the same. It builds one array per row, so `copyColumns` is faster for
+   * many rows.
+   *
+   * @param range `'all'` for every row, or `'visible'` for the rows inside the visible x.
+   * @returns The rows, or an empty array when the chart holds no rows.
+   * @throws When the range is neither `'all'` nor `'visible'`.
+   */
+  copyRows(range: 'all' | 'visible' = 'all'): (number | null)[][] {
+    return columnsToRows(this.copyColumns(range));
   }
 
   /** What the chart holds now. Reading it is cheap, and it does not draw. */
@@ -5408,6 +5610,38 @@ export class Glscope {
    */
   setYTickFormat(format: TickFormat): void {
     this.yTickFormat = format;
+    this.requestDraw();
+  }
+
+  /**
+   * Changes how many of `xUnit` one x is, and draws in the next frame. The data does not change.
+   *
+   * @param scale The scale, such as 0.001 for x in ms shown in seconds.
+   * @throws When the scale is not a finite number larger than 0.
+   */
+  setXScale(scale: number): void {
+    this.xScale = checkXScale(scale);
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the unit after each label of x, and draws in the next frame.
+   *
+   * @param unit The unit, such as `s`, or an empty string for none.
+   */
+  setXUnit(unit: string): void {
+    this.xUnit = unit;
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the x that the labels of x count from, and draws in the next frame.
+   *
+   * @param origin A number, or `'first'` for the x of the first row of the data.
+   * @throws When the origin is neither a finite number nor `'first'`.
+   */
+  setXOrigin(origin: number | 'first'): void {
+    this.xOrigin = checkXOrigin(origin);
     this.requestDraw();
   }
 

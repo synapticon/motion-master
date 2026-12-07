@@ -19,6 +19,23 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- glscope takes rows and gives them back (#267). `appendRows` and `setDataRows` take rows of the x
+  and the values, with `null` for a gap, and `copyRows` and `copyColumns` copy every row the chart
+  holds or only the rows in the visible x. `xScale` and `xUnit` set how x reads, so x can be in any
+  unit, and `xOrigin` makes the labels count from the first row.
+
+### Changed
+
+- The Console draws every chart with glscope (#267). One panel serves the Motion, Monitorings,
+  Recorder and High Resolution Data pages. It has a toolbar to pause, resume and clear live data, to
+  reset the view, to choose the window and to download CSV, the statistics of the cycle time, and a
+  legend that shows the value of each trace and hides or shows it. The Motion page shows position,
+  velocity and torque in one chart, position on the left axis and the other two on the right. The
+  Monitorings page keeps the newest 120 000 rows, 2 minutes at 1 kHz, where the number of samples
+  to keep was a setting. The Console no longer uses uPlot.
+
 ## [6.0.0-alpha.133] - 2026-12-07
 
 ### Added

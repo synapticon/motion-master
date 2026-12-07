@@ -36,7 +36,12 @@ import {
   GpuReduction,
   MINMAX_FRAGMENT_SHADER_SOURCE,
   MINMAX_VERTEX_SHADER_SOURCE,
+  POINTS_FEEDBACK_VARYINGS,
+  POINTS_FRAGMENT_SHADER_SOURCE,
+  POINTS_VERTEX_SHADER_SOURCE,
   runSlots,
+  splitFloat,
+  splitFloats,
   type GpuTraceInput,
 } from './gpu-reduce.ts';
 import {
@@ -1331,6 +1336,8 @@ function compileShader(gl: WebGL2RenderingContext, type: GLenum, source: string)
  * @param gl The context that owns the program.
  * @param vertexSource The GLSL source of the vertex shader.
  * @param fragmentSource The GLSL source of the fragment shader.
+ * @param feedback The outputs of the vertex shader that transform feedback catches in a buffer, in
+ *   the order of the buffer, or none.
  * @returns The linked program.
  * @throws When a shader does not compile, or when the program does not link.
  */
@@ -1338,6 +1345,7 @@ function linkProgram(
   gl: WebGL2RenderingContext,
   vertexSource: string,
   fragmentSource: string,
+  feedback: string[] = [],
 ): WebGLProgram {
   /** The compiled vertex shader. */
   const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
@@ -1347,6 +1355,11 @@ function linkProgram(
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
+  if (feedback.length > 0) {
+    // The outputs to catch must be named before the link. INTERLEAVED_ATTRIBS writes them one
+    // after the other into one buffer.
+    gl.transformFeedbackVaryings(program, feedback, gl.INTERLEAVED_ATTRIBS);
+  }
   gl.linkProgram(program);
   // The program keeps the compiled code, so the shaders are no longer needed.
   gl.deleteShader(vertex);
@@ -1692,7 +1705,8 @@ export class Glscope {
   private dirty: DirtyRun = { start: 0, count: 0 };
   /**
    * The GPU copy of each data column, x first, as a texture of 32-bit floats relative to the
-   * column's origin, slot by slot like the storage on the CPU. The reduction on the GPU reads it.
+   * column's origin, slot by slot like the storage on the CPU. x holds two floats per slot, split
+   * with `splitFloats`, so its points keep their small steps far from the origin. The reduction on the GPU reads it.
    * A copy is made when a reduced draw first needs it, and `append` keeps it up to date. `null`, or
    * missing, until then, and for a column too long for a texture.
    */
@@ -2005,6 +2019,12 @@ export class Glscope {
     this.gpuReduction = new GpuReduction(
       gl,
       linkProgram(gl, MINMAX_VERTEX_SHADER_SOURCE, MINMAX_FRAGMENT_SHADER_SOURCE),
+      linkProgram(
+        gl,
+        POINTS_VERTEX_SHADER_SOURCE,
+        POINTS_FRAGMENT_SHADER_SOURCE,
+        POINTS_FEEDBACK_VARYINGS,
+      ),
     );
     // The textures of a lost context are gone, so the next reduced draw makes them anew.
     this.gpuValues = [];
@@ -4417,11 +4437,18 @@ export class Glscope {
       const texture = this.gpuValues[index];
       if (texture) {
         gl.bindTexture(gl.TEXTURE_2D, texture);
+        /** The floats per slot: 2 for x, 1 for every other column. */
+        const channels = index === 0 ? 2 : 1;
+        /** The kept rows in the form of the copy. */
+        const texels =
+          index === 0 ? splitFloats(column, first, rows, this.columnOrigins[0]) : values;
+        /** The format of the copy. */
+        const format = index === 0 ? gl.RG : gl.RED;
         /** The number of kept rows that fit before the end of the ring. */
-        const beforeEnd = Math.min(values.length, this.capacity - slot);
-        writeTexels(gl, slot, values.subarray(0, beforeEnd), 1, gl.RED, gl.FLOAT);
-        if (beforeEnd < values.length) {
-          writeTexels(gl, 0, values.subarray(beforeEnd), 1, gl.RED, gl.FLOAT);
+        const beforeEnd = Math.min(rows - first, this.capacity - slot);
+        writeTexels(gl, slot, texels.subarray(0, beforeEnd * channels), channels, format, gl.FLOAT);
+        if (beforeEnd < rows - first) {
+          writeTexels(gl, 0, texels.subarray(beforeEnd * channels), channels, format, gl.FLOAT);
         }
       }
     });
@@ -4612,16 +4639,17 @@ export class Glscope {
       this.gpuValues[column] = null;
       return null;
     }
+    /** The storage of the column. */
+    const storage = this.columnStorage(column);
+    /** The origin of the column. */
+    const origin = this.columnOrigins[column];
     /** The texture. */
-    const texture = createDataTexture(gl, gl.R32F, rows);
-    writeTexels(
-      gl,
-      0,
-      Glscope.toFloats(this.columnStorage(column), 0, span.capacity, this.columnOrigins[column]),
-      1,
-      gl.RED,
-      gl.FLOAT,
-    );
+    const texture = createDataTexture(gl, column === 0 ? gl.RG32F : gl.R32F, rows);
+    if (column === 0) {
+      writeTexels(gl, 0, splitFloats(storage, 0, span.capacity, origin), 2, gl.RG, gl.FLOAT);
+    } else {
+      writeTexels(gl, 0, Glscope.toFloats(storage, 0, span.capacity, origin), 1, gl.RED, gl.FLOAT);
+    }
     this.gpuValues[column] = texture;
     return texture;
   }
@@ -5461,6 +5489,8 @@ export class Glscope {
           trace.width === undefined || trace.width === 1
             ? null
             : (trace.width * this.pixelRatio) / 2;
+        /** The number of points the GPU wrote from its answers, or `null` to use the CPU points. */
+        const gpuPoints = reduce ? this.writeGpuPoints(gl, index, view) : null;
         /** Where the visible area goes, in the program of the trace. */
         const uniforms = this.useTraceProgram(
           gl,
@@ -5470,7 +5500,7 @@ export class Glscope {
           rect,
         );
         drawnPoints += reduce
-          ? this.drawReduced(gl, index, view, range, rect, uniforms, halfWidth !== null)
+          ? this.drawReduced(gl, index, view, range, rect, uniforms, halfWidth !== null, gpuPoints)
           : this.drawEveryRow(gl, trace.column, span, view, range, uniforms, halfWidth, rect);
       }
     }
@@ -5566,6 +5596,7 @@ export class Glscope {
       this.gpuReduction.run(
         gl,
         runSlots(runs, span),
+        span.start,
         span.capacity,
         gpuInputs,
         this.maxTextureSize,
@@ -5692,7 +5723,57 @@ export class Glscope {
   }
 
   /**
-   * Draws one trace from its reduced points, which `reduceTraces` wrote in this draw.
+   * Makes the buffer of the reduced points hold at least a number of points. It grows only when the
+   * plot grows, or when gaps make more points.
+   *
+   * @param gl The context.
+   * @param points The number of points.
+   */
+  private reserveReducedRoom(gl: WebGL2RenderingContext, points: number): void {
+    if (this.reducedRoom >= points) {
+      return;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+    // STREAM_DRAW tells the driver that the data is written once and drawn once.
+    gl.bufferData(gl.ARRAY_BUFFER, points * BYTES_PER_POINT, gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.reducedRoom = points;
+  }
+
+  /**
+   * Writes the reduced points of one trace on the GPU, from the answers of the min/max pass of this
+   * draw, into the buffer of the reduced points.
+   *
+   * @param gl The context.
+   * @param index The place of the trace in the list of traces.
+   * @param view The visible x.
+   * @returns The number of points, or `null` when the GPU has no answers for the trace. The CPU
+   *   points are drawn then.
+   */
+  private writeGpuPoints(gl: WebGL2RenderingContext, index: number, view: View): number | null {
+    /** The answers of the min/max pass. */
+    const answers = this.gpuReduction.answers;
+    /** The GPU copy of x. */
+    const x = this.gpuValues[0];
+    /** The GPU copy of the trace's column. */
+    const y = this.gpuValues[this.traces[index].column];
+    if (answers === null || !answers.firstRow.has(index) || !x || !y) {
+      return null;
+    }
+    this.reserveReducedRoom(gl, 2 * answers.runs);
+    return this.gpuReduction.writePoints(
+      gl,
+      index,
+      this.reducedBuffer,
+      x,
+      y,
+      splitFloat(view.xMin - this.columnOrigins[0]),
+    );
+  }
+
+  /**
+   * Draws one trace from its reduced points: the points that the GPU wrote into the buffer in this
+   * draw, or else the points that `reduceTraces` wrote on the CPU.
    *
    * @param gl The context.
    * @param index The place of the trace in the list of traces.
@@ -5701,6 +5782,7 @@ export class Glscope {
    * @param plot The plot area of its lane.
    * @param uniforms Where the visible area goes, in the program of the trace.
    * @param wide Whether the trace is drawn as triangles.
+   * @param gpuPoints The number of points the GPU wrote, or `null` to draw the CPU points.
    * @returns The number of points drawn.
    */
   private drawReduced(
@@ -5711,24 +5793,19 @@ export class Glscope {
     plot: PixelRect,
     uniforms: VisibleAreaUniforms,
     wide: boolean,
+    gpuPoints: number | null,
   ): number {
-    /** The reduction of the trace. */
-    const { points, count, originY } = this.reductions[index];
-    /**
-     * The points the buffer must hold: 2 per pixel column and the edges, or more when gaps make
-     * more points.
-     */
-    const room = Math.max(2 * plot.width + 4, count);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
-    if (this.reducedRoom < room) {
-      // The buffer grows only when the plot grows, or when gaps make more points. STREAM_DRAW
-      // tells the driver that the data is written once and drawn once.
-      gl.bufferData(gl.ARRAY_BUFFER, room * BYTES_PER_POINT, gl.STREAM_DRAW);
-      this.reducedRoom = room;
+    /** The reduction of the trace on the CPU. */
+    const { points, originY } = this.reductions[index];
+    /** The number of points to draw. */
+    const count = gpuPoints ?? this.reductions[index].count;
+    if (gpuPoints === null) {
+      this.reserveReducedRoom(gl, Math.max(2 * plot.width + 4, count));
+      // Every trace writes the same small buffer in turn. The GPU finishes one draw call before
+      // the next write reaches it, so one buffer serves every trace.
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
     }
-    // Every trace writes the same small buffer in turn. The GPU finishes one draw call before the
-    // next write reaches it, so one buffer serves every trace.
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, points, 0, count * 2);
     gl.uniform2f(uniforms.uMin, 0, range[0] - originY);
     gl.uniform2f(uniforms.uMax, view.xMax - view.xMin, range[1] - originY);
     if (wide) {

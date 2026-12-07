@@ -163,6 +163,108 @@ void main() {
 `;
 
 /**
+ * The source of the vertex shader of the points pass, in GLSL ES 3.00. Transform feedback catches
+ * its output in a buffer, and the GPU draws nothing.
+ *
+ * It runs twice per run of rows, once per point. Point 0 of a run is the earlier of its two answer
+ * slots, and point 1 the later, by row, as `reduceRuns` orders them. The slot of row 0 is
+ * `u_start`, so a slot before it holds a later row.
+ *
+ * - `u_answers` holds the two slots of each run, from texture row `u_firstRow` on.
+ * - `u_x` holds x as two floats per slot, the large part and the rest. `u_xMin` is the left edge
+ *   of the view relative to the origin of x, split the same way. Each part is subtracted from its
+ *   own, so x relative to the left edge keeps its small steps also far from the origin of x.
+ * - `u_y` holds y, relative to the origin of the column.
+ * - `v_point` is the output: x relative to the left edge of the view, and y.
+ */
+export const POINTS_VERTEX_SHADER_SOURCE = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp isampler2D u_answers;
+uniform highp sampler2D u_x;
+uniform highp sampler2D u_y;
+uniform int u_firstRow;
+uniform int u_start;
+uniform int u_slots;
+uniform vec2 u_xMin;
+out vec2 v_point;
+void main() {
+  int run = gl_VertexID >> 1;
+  ivec2 slots = texelFetch(u_answers, ivec2(run & ${TEXTURE_WIDTH - 1}, u_firstRow + (run >> ${TEXTURE_SHIFT})), 0).xy;
+  int minRow = (slots.x - u_start + u_slots) % u_slots;
+  int maxRow = (slots.y - u_start + u_slots) % u_slots;
+  int earlier = minRow <= maxRow ? slots.x : slots.y;
+  int later = minRow <= maxRow ? slots.y : slots.x;
+  int slot = (gl_VertexID & 1) == 0 ? earlier : later;
+  ivec2 texel = ivec2(slot & ${TEXTURE_WIDTH - 1}, slot >> ${TEXTURE_SHIFT});
+  vec2 x = texelFetch(u_x, texel, 0).xy;
+  v_point = vec2((x.x - u_xMin.x) + (x.y - u_xMin.y), texelFetch(u_y, texel, 0).r);
+  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+}
+`;
+
+/**
+ * The source of the fragment shader of the points pass. WebGL2 needs one to link a program, but the
+ * pass turns rasterisation off, so it never runs.
+ */
+export const POINTS_FRAGMENT_SHADER_SOURCE = `#version 300 es
+precision highp float;
+out vec4 o_color;
+void main() {
+  o_color = vec4(0.0);
+}
+`;
+
+/** The output of the points pass that transform feedback catches. */
+export const POINTS_FEEDBACK_VARYINGS = ['v_point'];
+
+/** The float that `splitFloat` rounds to. */
+const ROUNDED = new Float32Array(1);
+
+/**
+ * Splits a value into two 32-bit floats: the value rounded, and the rest rounded. Their sum is the
+ * value to about 14 digits instead of 7. The GPU subtracts two split values part by part, so the
+ * difference of two large values close to each other keeps its small steps.
+ *
+ * @param value The value.
+ * @returns The large part and the rest.
+ */
+export function splitFloat(value: number): [number, number] {
+  ROUNDED[0] = value;
+  /** The large part. */
+  const high = ROUNDED[0];
+  ROUNDED[0] = value - high;
+  return [high, ROUNDED[0]];
+}
+
+/**
+ * Splits part of a column, relative to an origin, into pairs of floats with `splitFloat`, the form
+ * of the GPU copy of x. The subtraction happens in full precision, before the split.
+ *
+ * @param column The column.
+ * @param from The index of the first row.
+ * @param to The index after the last row.
+ * @param origin The value to subtract.
+ * @returns Two floats per row.
+ */
+export function splitFloats(
+  column: ArrayLike<number>,
+  from: number,
+  to: number,
+  origin: number,
+): Float32Array {
+  /** The pairs. */
+  const out = new Float32Array(2 * (to - from));
+  for (let i = from; i < to; i++) {
+    /** The value, split. */
+    const [high, low] = splitFloat(column[i] - origin);
+    out[2 * (i - from)] = high;
+    out[2 * (i - from) + 1] = low;
+  }
+  return out;
+}
+
+/**
  * Turns the runs of `columnRuns`, which are rows, into the form the min/max shader reads: the slot
  * of the first row and the number of rows of each run.
  *
@@ -196,6 +298,10 @@ export interface GpuTraceInput {
 export interface GpuAnswers {
   /** The answer texture: two slots per run, as `RG32I`. */
   texture: WebGLTexture;
+  /** The slot of row 0, for the order of the two points of a run. */
+  start: number;
+  /** The number of slots of the storage. */
+  slots: number;
   /** The number of runs. */
   runs: number;
   /** The texture rows of the answers of one trace. */
@@ -222,6 +328,22 @@ export class GpuReduction {
   };
   /** The framebuffer the pass draws into, with the answer texture attached. */
   private readonly framebuffer: WebGLFramebuffer;
+  /** The program of the points pass. */
+  private readonly pointsProgram: WebGLProgram;
+  /** Where each uniform of the points program lives. */
+  private readonly pointsUniforms: {
+    firstRow: WebGLUniformLocation | null;
+    start: WebGLUniformLocation | null;
+    slots: WebGLUniformLocation | null;
+    xMin: WebGLUniformLocation | null;
+  };
+  /** The transform feedback object of the points pass: which buffer catches the output. */
+  private readonly feedback: WebGLTransformFeedback;
+  /**
+   * An empty vertex array for the points pass, which reads no attribute. A buffer that transform
+   * feedback writes must not be an attribute of the bound vertex array.
+   */
+  private readonly emptyVertexArray: WebGLVertexArrayObject;
   /** The texture of the runs. It grows when the runs need more rows. */
   private runsTexture: WebGLTexture | null = null;
   /** The texture rows of `runsTexture`. */
@@ -239,8 +361,10 @@ export class GpuReduction {
    * @param gl The context.
    * @param program The linked program of `MINMAX_VERTEX_SHADER_SOURCE` and
    *   `MINMAX_FRAGMENT_SHADER_SOURCE`.
+   * @param pointsProgram The linked program of `POINTS_VERTEX_SHADER_SOURCE` and
+   *   `POINTS_FRAGMENT_SHADER_SOURCE`, with `POINTS_FEEDBACK_VARYINGS` caught.
    */
-  constructor(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  constructor(gl: WebGL2RenderingContext, program: WebGLProgram, pointsProgram: WebGLProgram) {
     this.program = program;
     this.uniforms = {
       levels: gl.getUniformLocation(program, 'u_levels'),
@@ -255,6 +379,19 @@ export class GpuReduction {
     gl.uniform1i(gl.getUniformLocation(program, 'u_blocks'), 1);
     gl.uniform1i(gl.getUniformLocation(program, 'u_runs'), 2);
     this.framebuffer = gl.createFramebuffer();
+    this.pointsProgram = pointsProgram;
+    this.pointsUniforms = {
+      firstRow: gl.getUniformLocation(pointsProgram, 'u_firstRow'),
+      start: gl.getUniformLocation(pointsProgram, 'u_start'),
+      slots: gl.getUniformLocation(pointsProgram, 'u_slots'),
+      xMin: gl.getUniformLocation(pointsProgram, 'u_xMin'),
+    };
+    gl.useProgram(pointsProgram);
+    gl.uniform1i(gl.getUniformLocation(pointsProgram, 'u_answers'), 0);
+    gl.uniform1i(gl.getUniformLocation(pointsProgram, 'u_x'), 1);
+    gl.uniform1i(gl.getUniformLocation(pointsProgram, 'u_y'), 2);
+    this.feedback = gl.createTransformFeedback();
+    this.emptyVertexArray = gl.createVertexArray();
   }
 
   /**
@@ -262,6 +399,7 @@ export class GpuReduction {
    *
    * @param gl The context.
    * @param runs The runs, as pairs of the first slot and the number of rows (see `runSlots`).
+   * @param start The slot of row 0.
    * @param slots The number of slots of the storage.
    * @param traces The GPU copies of each trace's column.
    * @param maxTextureSize The largest texture size of the GPU.
@@ -271,6 +409,7 @@ export class GpuReduction {
   run(
     gl: WebGL2RenderingContext,
     runs: Int32Array,
+    start: number,
     slots: number,
     traces: GpuTraceInput[],
     maxTextureSize: number,
@@ -339,18 +478,89 @@ export class GpuReduction {
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.answers = { texture: this.answerTexture!, runs: runCount, rowsPerTrace, firstRow };
+    this.answers = {
+      texture: this.answerTexture!,
+      start,
+      slots,
+      runs: runCount,
+      rowsPerTrace,
+      firstRow,
+    };
     return true;
   }
 
   /**
-   * Deletes the program, the textures and the framebuffer.
+   * Writes the points of one trace from the answers of the last pass into a buffer: two points per
+   * run, x relative to the left edge of the view and y relative to the origin of the column, in the
+   * form of `reduceRuns`. When min and max are one slot, the two points are the same.
+   *
+   * @param gl The context.
+   * @param trace The index of the trace.
+   * @param buffer The buffer that takes the points. It must hold 8 bytes per point.
+   * @param x The GPU copy of x, split with `splitFloats`.
+   * @param y The GPU copy of the trace's column.
+   * @param xMin The left edge of the view relative to the origin of x, split with `splitFloat`.
+   * @returns The number of points, or `null` when the last pass has no answers for the trace.
+   */
+  writePoints(
+    gl: WebGL2RenderingContext,
+    trace: number,
+    buffer: WebGLBuffer,
+    x: WebGLTexture,
+    y: WebGLTexture,
+    xMin: [number, number],
+  ): number | null {
+    /** The answers of the last pass. */
+    const answers = this.answers;
+    /** The first texture row of the trace's answers. */
+    const firstRow = answers?.firstRow.get(trace);
+    if (answers === null || firstRow === undefined) {
+      return null;
+    }
+    /** The number of points. */
+    const points = 2 * answers.runs;
+    gl.useProgram(this.pointsProgram);
+    gl.uniform1i(this.pointsUniforms.firstRow, firstRow);
+    gl.uniform1i(this.pointsUniforms.start, answers.start);
+    gl.uniform1i(this.pointsUniforms.slots, answers.slots);
+    gl.uniform2f(this.pointsUniforms.xMin, xMin[0], xMin[1]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, answers.texture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, x);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, y);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindVertexArray(this.emptyVertexArray);
+    // WebGL refuses a draw while the buffer that transform feedback writes is also bound for
+    // drawing, and the drawing of the trace before leaves it bound as ARRAY_BUFFER.
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.feedback);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+    // Rasterisation off: the points go into the buffer, not onto the canvas.
+    gl.enable(gl.RASTERIZER_DISCARD);
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, points);
+    gl.endTransformFeedback();
+    gl.disable(gl.RASTERIZER_DISCARD);
+    // The buffer leaves transform feedback, so the drawing can read it as points.
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+    gl.bindVertexArray(null);
+    return points;
+  }
+
+  /**
+   * Deletes the programs, the textures, the framebuffer and the transform feedback object.
    *
    * @param gl The context.
    */
   destroy(gl: WebGL2RenderingContext): void {
     gl.deleteProgram(this.program);
     gl.deleteFramebuffer(this.framebuffer);
+    gl.deleteProgram(this.pointsProgram);
+    gl.deleteTransformFeedback(this.feedback);
+    gl.deleteVertexArray(this.emptyVertexArray);
     for (const texture of [this.runsTexture, this.answerTexture]) {
       if (texture !== null) {
         gl.deleteTexture(texture);

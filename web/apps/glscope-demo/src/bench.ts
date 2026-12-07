@@ -46,6 +46,18 @@ interface BenchResult extends BenchCase {
   frameMedian: number;
   /** The longest time of a whole frame, in ms. */
   frameMax: number;
+  /** The median time that the GPU took for one draw, in ms, or `null` without a GPU timer. */
+  gpuMedian: number | null;
+  /** The longest time that the GPU took for one draw, in ms, or `null` without a GPU timer. */
+  gpuMax: number | null;
+}
+
+/** The constants of `EXT_disjoint_timer_query_webgl2` that the bench uses. */
+interface TimerQueryExtension {
+  /** The target of a query that measures the time of the GPU commands between begin and end. */
+  TIME_ELAPSED_EXT: number;
+  /** The parameter that says whether the GPU clock jumped, which makes the open queries invalid. */
+  GPU_DISJOINT_EXT: number;
 }
 
 /**
@@ -165,27 +177,52 @@ function median(values: number[]): number {
  *
  * @param scope The chart, with the data of the case set.
  * @param gl The WebGL2 context of the chart, for the read that waits for the GPU.
+ * @param timer The GPU timer extension, or `null` when the browser does not offer it.
  * @param draws The number of measured draws.
- * @returns The draw times and the frame times, in ms, and the visible rows and the points of the
- *   last draw.
+ * @returns The draw times, the frame times and the GPU times, in ms, and the visible rows and the
+ *   points of the last draw. The GPU times are empty without a timer.
  */
-function measure(
+async function measure(
   scope: Glscope,
   gl: WebGL2RenderingContext,
+  timer: TimerQueryExtension | null,
   draws: number,
-): { drawTimes: number[]; frameTimes: number[]; drawnPoints: number; visibleRows: number } {
+): Promise<{
+  drawTimes: number[];
+  frameTimes: number[];
+  gpuTimes: number[];
+  drawnPoints: number;
+  visibleRows: number;
+}> {
   /** The pixel that the read writes. */
   const pixel = new Uint8Array(4);
   /** The time of each draw. */
   const drawTimes: number[] = [];
   /** The time of each frame. */
   const frameTimes: number[] = [];
+  /** The GPU time query of each measured draw. */
+  const queries: WebGLQuery[] = [];
+  /** Whether the GPU clock jumped during a measured draw. */
+  let disjoint = false;
+  if (timer !== null) {
+    // Reading the flag clears it, so a jump before the case does not count.
+    gl.getParameter(timer.GPU_DISJOINT_EXT);
+  }
   for (let draw = 0; draw < WARM_UP_DRAWS + draws; draw++) {
+    /** The GPU time query of this draw, or `null` for a warm-up draw or without a timer. */
+    const query = timer !== null && draw >= WARM_UP_DRAWS ? gl.createQuery() : null;
+    if (query !== null && timer !== null) {
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+    }
     /** The start of the draw. */
     const start = performance.now();
     scope.draw();
     /** The end of the WebGL calls on the CPU. */
     const drawn = performance.now();
+    if (query !== null && timer !== null) {
+      gl.endQuery(timer.TIME_ELAPSED_EXT);
+      queries.push(query);
+    }
     // readPixels must return the pixel, so it waits until the GPU has run every call before it.
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     /** The end of the frame. */
@@ -194,10 +231,30 @@ function measure(
       drawTimes.push(drawn - start);
       frameTimes.push(end - start);
     }
+    if (timer !== null && gl.getParameter(timer.GPU_DISJOINT_EXT) === true) {
+      disjoint = true;
+    }
+  }
+  /** The GPU time of each measured draw. */
+  const gpuTimes: number[] = [];
+  for (const query of queries) {
+    // WebGL gives a query result only after the page returns to the browser.
+    while (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) !== true) {
+      await nextFrame();
+    }
+    if (timer !== null && gl.getParameter(timer.GPU_DISJOINT_EXT) === true) {
+      disjoint = true;
+    }
+    /** The GPU time of the draw, in ns. */
+    const nanoseconds = gl.getQueryParameter(query, gl.QUERY_RESULT) as number;
+    gpuTimes.push(nanoseconds / 1e6);
+    gl.deleteQuery(query);
   }
   return {
     drawTimes,
     frameTimes,
+    // A jump of the GPU clock makes every time of the case invalid.
+    gpuTimes: disjoint ? [] : gpuTimes,
     drawnPoints: scope.dataInfo.drawnPoints,
     visibleRows: scope.dataInfo.visibleRows,
   };
@@ -225,6 +282,8 @@ const HEADERS = [
   'Draw max',
   'Frame median',
   'Frame max',
+  'GPU median',
+  'GPU max',
   'Fits 16.7 ms',
 ];
 
@@ -246,6 +305,8 @@ function cells(result: BenchResult): string[] {
     ms(result.drawMax),
     ms(result.frameMedian),
     ms(result.frameMax),
+    result.gpuMedian === null ? 'n/a' : ms(result.gpuMedian),
+    result.gpuMax === null ? 'n/a' : ms(result.gpuMax),
     result.frameMedian <= 1000 / 60 ? 'yes' : 'no',
   ];
 }
@@ -343,6 +404,8 @@ async function run(): Promise<void> {
     if (gl === null) {
       throw new Error('The chart has no WebGL2 context');
     }
+    /** The GPU timer, or `null` when the browser does not offer it. */
+    const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerQueryExtension | null;
     environmentLine = environment(gl);
     results = [];
     showResults();
@@ -372,7 +435,7 @@ async function run(): Promise<void> {
             await nextFrame();
             await nextFrame();
             /** The times of the case. */
-            const measured = measure(scope, gl, draws);
+            const measured = await measure(scope, gl, timer, draws);
             results.push({
               traces,
               span,
@@ -384,6 +447,8 @@ async function run(): Promise<void> {
               drawMax: Math.max(...measured.drawTimes),
               frameMedian: median(measured.frameTimes),
               frameMax: Math.max(...measured.frameTimes),
+              gpuMedian: measured.gpuTimes.length === 0 ? null : median(measured.gpuTimes),
+              gpuMax: measured.gpuTimes.length === 0 ? null : Math.max(...measured.gpuTimes),
             });
             showResults();
           }

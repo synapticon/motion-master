@@ -15,8 +15,11 @@
         monitoring. "Draw" is the time of
         <code>draw()</code> on the CPU: the reduction, the auto ranges, the axes, the overlay, and
         the WebGL calls. "Frame" adds a read of one pixel, which waits until the GPU has drawn
-        everything, so it is the time of the whole frame. One frame at 60 Hz has 16.7 ms. Keep this
-        tab in front while it runs, and close other heavy tabs.
+        everything, so it is the time of the whole frame. "GPU" is the time that the GPU itself took
+        for the commands of one draw, from <code>EXT_disjoint_timer_query_webgl2</code>. It is "n/a"
+        when the browser does not offer that extension, or when the GPU clock jumped during the
+        case. One frame at 60 Hz has 16.7 ms. Keep this tab in front while it runs, and close other
+        heavy tabs.
       </p>
       <form id="form" class="flex flex-wrap items-end gap-3">
         <label class="flex flex-col gap-1 text-xs">

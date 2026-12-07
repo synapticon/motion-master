@@ -15,7 +15,7 @@ import {
 import Checkbox from '../components/Checkbox';
 import PageHeader from '../components/PageHeader';
 import RecorderExplainer from '../components/RecorderExplainer';
-import MonitoringChart from '../components/MonitoringChart';
+import UplotChart from '../components/UplotChart';
 import CycleStatsBar from '../components/CycleStatsBar';
 import SlavePositionBadge from '../components/SlavePositionBadge';
 import { useConnection } from '../contexts/ConnectionContext';
@@ -178,7 +178,7 @@ export default function DataRecorderPage() {
   const flat = useMemo(() => (file ? flatten(file) : []), [file]);
 
   // uPlot data for the selected series: x is microseconds elapsed since the first cycle (matching
-  // the live MonitoringChart), then one decoded value array per chosen object.
+  // the live UplotChart), then one decoded value array per chosen object.
   const chart = useMemo(() => {
     const empty = {
       data: [[]] as unknown as uPlot.AlignedData,
@@ -402,7 +402,7 @@ export default function DataRecorderPage() {
             {chart.labels.length > 0 ? (
               <div>
                 <CycleStatsBar stats={stats} />
-                <MonitoringChart data={chart.data} labels={chart.labels} titles={chart.titles} />
+                <UplotChart data={chart.data} labels={chart.labels} titles={chart.titles} />
               </div>
             ) : (
               <p className="text-sm text-grey-500">Select one or more objects below to plot.</p>

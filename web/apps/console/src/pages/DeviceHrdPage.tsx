@@ -5,7 +5,7 @@ import type { HrdRecording } from '@synapticon/motion-master-client';
 import Checkbox from '../components/Checkbox';
 import DevicePageHeader from '../components/DevicePageHeader';
 import HrdExplainer from '../components/HrdExplainer';
-import MonitoringChart, { SAMPLE_INDEX } from '../components/MonitoringChart';
+import UplotChart, { SAMPLE_INDEX } from '../components/UplotChart';
 import { RequestTiming, useRequestTiming } from '../components/RequestTiming';
 import { useConnection } from '../contexts/ConnectionContext';
 import { downloadText } from '../utils/download';
@@ -220,7 +220,7 @@ export default function DeviceHrdPage() {
                     </label>
                   ))}
                 </div>
-                <MonitoringChart
+                <UplotChart
                   data={chart.data}
                   labels={chart.labels}
                   hidden={HIDDEN_BY_DEFAULT}

@@ -66,7 +66,7 @@ export const SAMPLE_INDEX: XAxis = {
  * data). Keying on reference instead would rebuild the canvas on every batch (~60×/s), collapsing
  * the chart to zero height and yanking the page scroll back to the top.
  */
-export default function MonitoringChart({
+export default function UplotChart({
   data,
   labels,
   titles = [],

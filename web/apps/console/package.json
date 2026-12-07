@@ -15,6 +15,7 @@
     "@synapticon/ui": "workspace:*",
     "@tanstack/react-query": "^5.0.0",
     "dompurify": "^3.4.17",
+    "glscope": "workspace:*",
     "lucide-react": "^1.17.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type uPlot from 'uplot';
 import DevicePageHeader from '../components/DevicePageHeader';
-import MonitoringChart from '../components/MonitoringChart';
+import type { Glscope } from 'glscope';
+import MonitoringChart, { type MonitoringTrace } from '../components/MonitoringChart';
 import { useMonitoringSocket, type SampleRows } from '../contexts/MonitoringSocketContext';
 import { useConnection } from '../contexts/ConnectionContext';
 import { cia402StatusKey, useCia402Status } from '../hooks/useCia402Status';
@@ -440,69 +440,36 @@ function MotionGraph({
     // series is stable unless the OD changes; recreate the monitoring if it does.
   }, [api, topic, slavePosition, series, paramsQuery.isPending]);
 
-  // Streaming buffer: one y-series per monitored object, x in µs elapsed since the first sample.
-  const RETENTION = 4000;
-  const t0Ref = useRef<number | null>(null);
-  const xsRef = useRef<number[]>([]);
-  const ysRef = useRef<(number | null)[][]>([]);
-  const [data, setData] = useState<uPlot.AlignedData>([[]] as unknown as uPlot.AlignedData);
+  // The chart keeps the rows itself, so the page appends each batch as the server sends it. Column
+  // i + 1 of a row holds series i.
+  const chartRef = useRef<Glscope | null>(null);
 
-  // Reset the buffer whenever the series set changes (column meaning changes).
+  // A new series set changes what each column means, so the rows so far no longer fit.
   useEffect(() => {
-    t0Ref.current = null;
-    xsRef.current = [];
-    ysRef.current = series.map(() => []);
-    setData([[], ...series.map(() => [])] as uPlot.AlignedData);
+    chartRef.current?.clear();
   }, [series]);
 
   useEffect(() => {
     if (!ready) {
       return;
     }
-    const onBatch = (rows: SampleRows) => {
-      const n = seriesRef.current.length;
-      for (const row of rows) {
-        const ts = typeof row[0] === 'number' ? row[0] : 0;
-        if (t0Ref.current === null) {
-          t0Ref.current = ts;
-        }
-        xsRef.current.push(ts - t0Ref.current);
-        for (let i = 0; i < n; i++) {
-          const v = row[i + 1];
-          ysRef.current[i]?.push(typeof v === 'number' ? v : null);
-        }
-      }
-      const overflow = xsRef.current.length - RETENTION;
-      if (overflow > 0) {
-        xsRef.current.splice(0, overflow);
-        for (const ys of ysRef.current) {
-          ys.splice(0, overflow);
-        }
-      }
-      setData([xsRef.current, ...ysRef.current] as uPlot.AlignedData);
-    };
-    return subscribe(topic, onBatch);
+    return subscribe(topic, (rows: SampleRows) => chartRef.current?.appendRows(rows));
   }, [ready, subscribe, topic]);
 
-  // Project the two columns (target, actual) for the selected quantity out of the full buffer. A
-  // fresh array each batch is fine: MonitoringChart keys its canvas rebuild on label content, not
-  // array identity, so it streams via setData without tearing down.
-  const view = useMemo(() => {
-    const targetIdx = series.findIndex((s) => s.quantity === quantity && s.role === 'target');
-    const actualIdx = series.findIndex((s) => s.quantity === quantity && s.role === 'actual');
-    const xs = (data[0] ?? []) as number[];
-    const cols: (number | null)[][] = [];
-    const labels: string[] = [];
-    if (targetIdx >= 0) {
-      cols.push((data[targetIdx + 1] ?? []) as (number | null)[]);
-      labels.push('Target');
+  // The target and the actual trace of the selected quantity. Target is grey and hidden at first,
+  // so the colour of the quantity belongs to the measured value.
+  const traces = useMemo(() => {
+    const result: MonitoringTrace[] = [];
+    const targetIndex = series.findIndex((s) => s.quantity === quantity && s.role === 'target');
+    const actualIndex = series.findIndex((s) => s.quantity === quantity && s.role === 'actual');
+    if (targetIndex >= 0) {
+      result.push({ column: targetIndex + 1, label: 'Target', color: '#9ca3af' });
     }
-    if (actualIdx >= 0) {
-      cols.push((data[actualIdx + 1] ?? []) as (number | null)[]);
-      labels.push('Actual');
+    if (actualIndex >= 0) {
+      result.push({ column: actualIndex + 1, label: 'Actual', color: QUANTITY_COLOR[quantity] });
     }
-    return { data: [xs, ...cols] as uPlot.AlignedData, labels };
-  }, [data, series, quantity]);
+    return result;
+  }, [series, quantity]);
 
   if (paramsQuery.isPending) {
     return <p className="text-sm text-grey-500">Reading object dictionary…</p>;
@@ -514,12 +481,6 @@ function MotionGraph({
       </p>
     );
   }
-
-  // The visible "actual" trace carries the quantity's Synapticon colour; the (hidden-by-default)
-  // target trace is a neutral grey so the recognisable colour belongs to the measured value.
-  const traceColors = view.labels.map((l) =>
-    l === 'Actual' ? QUANTITY_COLOR[quantity] : '#9ca3af',
-  );
 
   return (
     <div className="space-y-3">
@@ -550,12 +511,7 @@ function MotionGraph({
       ) : !ready ? (
         <p className="text-sm text-grey-500">Starting live stream…</p>
       ) : (
-        <MonitoringChart
-          data={view.data}
-          labels={view.labels}
-          hidden={['Target']}
-          colors={traceColors}
-        />
+        <MonitoringChart ref={chartRef} traces={traces} hidden={['Target']} />
       )}
     </div>
   );

@@ -12,7 +12,7 @@ import {
   parseInteger,
 } from '@synapticon/motion-master-client';
 import CycleStatsBar from '../components/CycleStatsBar';
-import MonitoringChart from '../components/MonitoringChart';
+import UplotChart from '../components/UplotChart';
 import PageHeader from '../components/PageHeader';
 import ParameterPicker from '../components/ParameterPicker';
 import SlavePositionBadge from '../components/SlavePositionBadge';
@@ -416,7 +416,7 @@ function MonitoringCard({
           </span>
         </div>
         <CycleStatsBar stats={stats} />
-        <MonitoringChart data={data} labels={labels} titles={titles} />
+        <UplotChart data={data} labels={labels} titles={titles} />
       </div>
     </div>
   );

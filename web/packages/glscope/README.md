@@ -323,8 +323,8 @@ The x labels, the x at the hover line and the distance `B−A` show x times `xSc
 | degrees         | 1        | `°`     | `15,400 °`   |
 
 The ticks fall on round values of the shown unit. The hover line and `B−A` show at least the
-decimals of one x, so a step of one x shows. A Motion Master monitoring sends its time stamps
-in epoch µs, so it takes `xScale: 0.000001` and `xUnit: 's'`.
+decimals of one x, so a step of one x shows. Time stamps in epoch µs take
+`xScale: 0.000001` and `xUnit: 's'`.
 
 `xOrigin` is the x that the labels count from. It is 0 by default. With `'first'`, the labels count
 from the first row of the data, so an epoch time reads as `0 s`, `15.4 s`, and so on.

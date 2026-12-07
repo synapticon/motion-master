@@ -8,7 +8,7 @@ export type GlscopeRow = readonly (number | null)[];
  * Turns rows into the columns that the chart stores. Value `n` of each row goes to column `n`, so
  * column 0 is x. A `null` becomes `NaN`, which the chart reads as a gap.
  *
- * Data often arrives in rows, one per sample, as a monitoring sends it. The chart stores columns,
+ * Data often arrives in rows, one per sample, as a data stream sends it. The chart stores columns,
  * because the GPU draws a trace from one column, and the search for a row reads the x column.
  *
  * @param rows The rows. Every row has the same length, at least 1.

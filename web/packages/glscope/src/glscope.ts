@@ -4643,7 +4643,7 @@ export class Glscope {
 
   /**
    * Adds live rows, as `append` does with columns. A row is the x, then the value of every other
-   * column. A `null` is a gap. Data that arrives in rows, such as the batches of a monitoring, can
+   * column. A `null` is a gap. Data that arrives in rows, such as the batches of a data stream, can
    * go in as it is.
    *
    * @param rows The new rows. Every row has the same length, at least 1. No rows does nothing.

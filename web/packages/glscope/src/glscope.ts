@@ -31,11 +31,11 @@ import {
 import {
   changedBlocks,
   createDataTexture,
-  gpuPyramidLayout,
-  INTS_PER_BLOCK,
-  packBlocks,
-  TEXTURE_WIDTH,
+  levelUploads,
+  packLevel,
+  sharedPyramidLayout,
   textureRows,
+  writeLevel,
   writeTexels,
 } from './gpu-pyramid.ts';
 import {
@@ -48,6 +48,7 @@ import {
   runSlots,
   splitFloat,
   splitFloats,
+  type GpuPyramids,
   type GpuTraceInput,
 } from './gpu-reduce.ts';
 import {
@@ -1385,6 +1386,17 @@ function linkProgram(
   return program;
 }
 
+/**
+ * The GPU copy of the pyramids of the columns that the traces read, in one shared texture. One
+ * texture upload per level then writes the changed blocks of every column.
+ */
+interface SharedPyramids extends GpuPyramids {
+  /** The columns in the texture, in the order of their place. */
+  columns: number[];
+  /** The place of each column in the texture, by the index of the column. */
+  places: Map<number, number>;
+}
+
 /** The program that draws wide traces, and where each of its uniforms lives. */
 interface WideProgram {
   /** The linked program. */
@@ -1742,10 +1754,10 @@ export class Glscope {
    */
   private gpuValues: (WebGLTexture | null)[] = [];
   /**
-   * The GPU copy of each column's pyramid, in the form of `packBlocks`. It is made with the
-   * pyramid on the CPU, and the repair of that pyramid updates it. `null`, or missing, until then.
+   * The GPU copy of the pyramids of the columns that the traces read. It is made with the pyramids
+   * on the CPU, and their repair updates it. `null` until a reduced draw needs it.
    */
-  private gpuPyramids: (WebGLTexture | null)[] = [];
+  private sharedPyramids: SharedPyramids | null = null;
   /**
    * The value each uploaded column is relative to, one per column, x first. The GPU computes in
    * 32-bit floats, which keep about 7 digits, so a large value such as a time in µs or a position
@@ -2058,7 +2070,7 @@ export class Glscope {
     );
     // The textures of a lost context are gone, so the next reduced draw makes them anew.
     this.gpuValues = [];
-    this.gpuPyramids = [];
+    this.sharedPyramids = null;
     this.columnBuffers = [];
     this.columnVertexArrays = [];
     this.reducedBuffer = gl.createBuffer();
@@ -4650,14 +4662,17 @@ export class Glscope {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     if (gl !== null && !this.contextLost) {
-      for (const texture of [...this.gpuValues, ...this.gpuPyramids]) {
+      for (const texture of this.gpuValues) {
         if (texture) {
           gl.deleteTexture(texture);
         }
       }
+      if (this.sharedPyramids !== null) {
+        gl.deleteTexture(this.sharedPyramids.texture);
+      }
     }
     this.gpuValues = [];
-    this.gpuPyramids = [];
+    this.sharedPyramids = null;
   }
 
   /**
@@ -4701,53 +4716,87 @@ export class Glscope {
   }
 
   /**
-   * The GPU copy of a column's pyramid, up to date with the rows. A missing copy is made from the
-   * pyramid on the CPU, after its repair.
+   * The GPU copy of the pyramids of a set of columns, up to date with the rows. The copy is made
+   * again when a column of the set is not in it, so it changes only when the traces change. It is
+   * then filled in full from the pyramids on the CPU, after their repair.
+   *
+   * A column whose place would need more texture rows than the GPU holds gets none, and its traces
+   * are reduced on the CPU. At 5 minutes of rows at 1 kHz a column needs 27 rows, so even a GPU at
+   * the WebGL2 minimum of 2048 rows holds 75 columns.
    *
    * @param gl The context.
-   * @param column The index of the column. It must exist.
+   * @param wanted The columns the traces read, without repeats. Each must exist.
    * @param span Where the rows lie in the storage.
-   * @returns The texture, or `null` when the pyramid needs more rows than a texture holds.
+   * @returns The copy, or `null` when not even one column fits.
    */
-  private gpuPyramidOf(
+  private sharedPyramidsFor(
     gl: WebGL2RenderingContext,
-    column: number,
+    wanted: number[],
     span: RowSpan,
-  ): WebGLTexture | null {
-    /** The copy, when one exists. */
-    const existing = this.gpuPyramids[column];
-    if (existing !== undefined) {
+  ): SharedPyramids | null {
+    /** The copy there is. */
+    const existing = this.sharedPyramids;
+    if (existing !== null && wanted.every((column) => existing.places.has(column))) {
       return existing;
     }
-    /** The pyramid on the CPU. */
-    const pyramid = this.pyramidOf(column, span);
-    /** Where its levels lie in the texture. */
-    const layout = gpuPyramidLayout(pyramid);
-    if (layout.rows > this.maxTextureSize) {
-      this.gpuPyramids[column] = null;
+    if (existing !== null) {
+      gl.deleteTexture(existing.texture);
+      this.sharedPyramids = null;
+    }
+    if (wanted.length === 0) {
       return null;
     }
+    /** The number of blocks of each level, the same for every column. */
+    const levelBlocks = this.pyramidOf(wanted[0], span).levels.map((level) => level.minSlot.length);
+    /** The texture rows one column needs. */
+    const rowsPerColumn = sharedPyramidLayout(levelBlocks, 1).rows;
+    /** The columns that fit, in the order the traces read them. */
+    const columns = wanted.slice(0, Math.floor(this.maxTextureSize / rowsPerColumn));
+    if (columns.length === 0) {
+      return null;
+    }
+    /** Where each level and each column lies. */
+    const layout = sharedPyramidLayout(levelBlocks, columns.length);
     /** The texture. */
     const texture = createDataTexture(gl, gl.RGBA32I, layout.rows);
-    pyramid.levels.forEach((level, index) => {
-      writeTexels(
-        gl,
-        layout.levelRows[index] * TEXTURE_WIDTH,
-        packBlocks(
-          pyramid,
-          this.columnStorage(column),
-          this.columnOrigins[column],
-          index,
-          0,
-          level.minSlot.length,
-        ),
-        INTS_PER_BLOCK,
-        gl.RGBA_INTEGER,
-        gl.INT,
-      );
+    /** The copy. */
+    const copy: SharedPyramids = {
+      texture,
+      layout,
+      columns,
+      places: new Map(columns.map((column, place) => [column, place])),
+    };
+    for (const column of columns) {
+      // Builds the pyramid on the CPU when the column has none yet.
+      this.pyramidOf(column, span);
+    }
+    /** The pyramid, the storage and the origin of each column, in the order of its place. */
+    const sources = this.pyramidSources(copy);
+    levelBlocks.forEach((blocks, level) => {
+      /** The rectangles that write the whole level of every column. */
+      const uploads = levelUploads(layout, level, 0, blocks);
+      writeLevel(gl, uploads, packLevel(uploads, sources, level));
     });
-    this.gpuPyramids[column] = texture;
-    return texture;
+    this.sharedPyramids = copy;
+    return copy;
+  }
+
+  /**
+   * The pyramid, the storage and the origin of each column of the shared copy, in the order of its
+   * place, as `packLevel` takes them. Every column of the copy has a pyramid on the CPU, because
+   * the copy is made from them, and both are dropped together.
+   *
+   * @param copy The shared copy.
+   * @returns One entry per column.
+   */
+  private pyramidSources(
+    copy: SharedPyramids,
+  ): { pyramid: Pyramid; values: Float64Array; origin: number }[] {
+    return copy.columns.map((column) => ({
+      pyramid: this.pyramids[column]!,
+      values: this.columnStorage(column),
+      origin: this.columnOrigins[column],
+    }));
   }
 
   /**
@@ -4772,38 +4821,25 @@ export class Glscope {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     this.pyramids.forEach((pyramid, column) => {
-      if (pyramid === null) {
-        return;
-      }
-      repairPyramid(pyramid, this.columnStorage(column), this.dirty);
-      /** The GPU copy of the pyramid, when one exists. */
-      const texture = this.gpuPyramids[column];
-      if (gl === null || !texture) {
-        return;
-      }
-      // Only the blocks over the dirty slots changed, so only they go up: a few blocks per level
-      // for the rows of one frame.
-      /** Where the levels lie in the texture. */
-      const layout = gpuPyramidLayout(pyramid);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      for (const blocks of changedBlocks(pyramid, this.dirty)) {
-        writeTexels(
-          gl,
-          layout.levelRows[blocks.level] * TEXTURE_WIDTH + blocks.first,
-          packBlocks(
-            pyramid,
-            this.columnStorage(column),
-            this.columnOrigins[column],
-            blocks.level,
-            blocks.first,
-            blocks.end,
-          ),
-          INTS_PER_BLOCK,
-          gl.RGBA_INTEGER,
-          gl.INT,
-        );
+      if (pyramid !== null) {
+        repairPyramid(pyramid, this.columnStorage(column), this.dirty);
       }
     });
+    /** The GPU copy, when one exists. */
+    const copy = this.sharedPyramids;
+    if (gl !== null && copy !== null) {
+      // Only the blocks over the dirty slots changed, so only they go up: a few blocks per level
+      // for the rows of one frame. Every column has the same blocks, so one upload per level and
+      // part of the dirty run writes them for every column.
+      /** The pyramid, the storage and the origin of each column. */
+      const sources = this.pyramidSources(copy);
+      gl.bindTexture(gl.TEXTURE_2D, copy.texture);
+      for (const blocks of changedBlocks(sources[0].pyramid, this.dirty)) {
+        /** The rectangles of the run. */
+        const uploads = levelUploads(copy.layout, blocks.level, blocks.first, blocks.end);
+        writeLevel(gl, uploads, packLevel(uploads, sources, blocks.level));
+      }
+    }
     this.dirty = { start: 0, count: 0 };
   }
 
@@ -5616,40 +5652,48 @@ export class Glscope {
     // runs than pixel columns.
     /** The floats a reduction can write. */
     const room = 2 * runs.length;
+    /** The columns that the traces read, without repeats, in drawing order. */
+    const wanted = [
+      ...new Set(
+        lanes.flatMap((lane) =>
+          lane.traces
+            .map((index) => this.traces[index].column)
+            .filter((column) => column < columns),
+        ),
+      ),
+    ];
+    /** The GPU copy of their pyramids, or `null` without a context or when none fits. */
+    const pyramids = gl === null ? null : this.sharedPyramidsFor(gl, wanted, span);
     /** The GPU copies of each drawn trace's column, for the min/max pass on the GPU. */
     const gpuInputs: GpuTraceInput[] = [];
     for (const lane of lanes) {
       for (const index of lane.traces) {
         /** The column of the trace. */
         const column = this.traces[index].column;
-        if (column >= columns) {
+        /** The place of the column's pyramid in the shared copy. */
+        const place = pyramids?.places.get(column);
+        if (gl === null || column >= columns || place === undefined) {
           continue;
         }
-        if (gl !== null) {
-          /** The GPU copy of the values. */
-          const values = this.gpuValuesOf(gl, column, span);
-          /** The GPU copy of the pyramid. */
-          const blocks = this.gpuPyramidOf(gl, column, span);
-          if (values !== null && blocks !== null) {
-            gpuInputs.push({
-              trace: index,
-              values,
-              blocks,
-              levelRows: gpuPyramidLayout(this.pyramidOf(column, span)).levelRows,
-            });
-          }
+        /** The GPU copy of the values. */
+        const values = this.gpuValuesOf(gl, column, span);
+        if (values !== null) {
+          gpuInputs.push({ trace: index, values, place });
         }
       }
     }
-    if (gl !== null) {
+    if (gl !== null && pyramids !== null) {
       this.gpuReduction.run(
         gl,
         runSlots(runs, span),
         span.start,
         span.capacity,
         gpuInputs,
+        pyramids,
         this.maxTextureSize,
       );
+    } else {
+      this.gpuReduction.answers = null;
     }
     // A trace that the GPU did not answer is reduced on the CPU: its column, or all the answers,
     // need a texture larger than the GPU holds.

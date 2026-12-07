@@ -1,5 +1,6 @@
 import {
   createDataTexture,
+  type SharedPyramidLayout,
   TEXTURE_SHIFT,
   TEXTURE_WIDTH,
   textureRows,
@@ -45,8 +46,10 @@ void main() {
  * that precision compare equal here, so the earlier slot wins where the CPU can pick the other one.
  * The two points then lie at the same height.
  *
- * - `u_values` holds the column, slot by slot. `u_blocks` holds the pyramid in the form of
- *   `packBlocks`, level after level from the texture row in `u_levelRow`.
+ * - `u_values` holds the column, slot by slot. `u_blocks` holds the pyramids of several columns
+ *   in the form of `packBlocks`, laid out by `sharedPyramidLayout`: level after level from the
+ *   texture row in `u_levelRow`, and inside a level the `u_columns` columns interleaved row by
+ *   row. `u_place` is the place of this column. The address is the one `sharedBlockTexel` gives.
  * - `u_runs` holds each run as its first slot and its number of rows.
  * - `u_firstRow` is the first texture row of this trace's answers. A run is numbered from there.
  * - The output is the two slots. A texel past the last run gets -1.
@@ -59,6 +62,8 @@ uniform highp isampler2D u_blocks;
 uniform highp isampler2D u_runs;
 uniform int u_levels;
 uniform int u_levelRow[${MAX_PYRAMID_LEVELS}];
+uniform int u_columns;
+uniform int u_place;
 uniform int u_slots;
 uniform int u_runCount;
 uniform int u_firstRow;
@@ -93,7 +98,7 @@ void walk(int first, int end) {
     ivec4 block = ivec4(0);
     while (level >= 0) {
       int index = slot >> shift;
-      block = texelFetch(u_blocks, ivec2(index & ${TEXTURE_WIDTH - 1}, u_levelRow[level] + (index >> ${TEXTURE_SHIFT})), 0);
+      block = texelFetch(u_blocks, ivec2(index & ${TEXTURE_WIDTH - 1}, u_levelRow[level] + (index >> ${TEXTURE_SHIFT}) * u_columns + u_place), 0);
       // -1 marks a block that holds NaN.
       if (block.z >= 0) {
         break;
@@ -288,10 +293,16 @@ export interface GpuTraceInput {
   trace: number;
   /** The texture of the column's values. */
   values: WebGLTexture;
-  /** The texture of the column's pyramid. */
-  blocks: WebGLTexture;
-  /** The first texture row of each level of the pyramid. */
-  levelRows: number[];
+  /** The place of the column's pyramid in the shared pyramid texture. */
+  place: number;
+}
+
+/** The texture that holds the pyramids of every column the min/max pass reads. */
+export interface GpuPyramids {
+  /** The texture. */
+  texture: WebGLTexture;
+  /** Where each level and each column lies in it. */
+  layout: SharedPyramidLayout;
 }
 
 /** Where the answers of the last min/max pass lie in the answer texture. */
@@ -322,6 +333,8 @@ export class GpuReduction {
   private readonly uniforms: {
     levels: WebGLUniformLocation | null;
     levelRow: WebGLUniformLocation | null;
+    columns: WebGLUniformLocation | null;
+    place: WebGLUniformLocation | null;
     slots: WebGLUniformLocation | null;
     runCount: WebGLUniformLocation | null;
     firstRow: WebGLUniformLocation | null;
@@ -369,6 +382,8 @@ export class GpuReduction {
     this.uniforms = {
       levels: gl.getUniformLocation(program, 'u_levels'),
       levelRow: gl.getUniformLocation(program, 'u_levelRow'),
+      columns: gl.getUniformLocation(program, 'u_columns'),
+      place: gl.getUniformLocation(program, 'u_place'),
       slots: gl.getUniformLocation(program, 'u_slots'),
       runCount: gl.getUniformLocation(program, 'u_runCount'),
       firstRow: gl.getUniformLocation(program, 'u_firstRow'),
@@ -402,6 +417,7 @@ export class GpuReduction {
    * @param start The slot of row 0.
    * @param slots The number of slots of the storage.
    * @param traces The GPU copies of each trace's column.
+   * @param pyramids The texture of the pyramids of every column in `traces`.
    * @param maxTextureSize The largest texture size of the GPU.
    * @returns Whether the pass ran. It does not run when the answers need a texture larger than the
    *   GPU allows.
@@ -412,6 +428,7 @@ export class GpuReduction {
     start: number,
     slots: number,
     traces: GpuTraceInput[],
+    pyramids: GpuPyramids,
     maxTextureSize: number,
   ): boolean {
     /** The number of runs. */
@@ -459,19 +476,23 @@ export class GpuReduction {
     const firstRow = new Map<number, number>();
     /** The first texture row of each level, padded to the length of the uniform array. */
     const levelRow = new Int32Array(MAX_PYRAMID_LEVELS);
+    /** The levels of the pyramids. */
+    const levelRows = pyramids.layout.levelRows;
+    levelRow.set(levelRows.slice(0, MAX_PYRAMID_LEVELS));
+    // Every trace reads the same pyramid texture, so its layout is set once.
+    gl.uniform1i(this.uniforms.levels, Math.min(levelRows.length, MAX_PYRAMID_LEVELS));
+    gl.uniform1iv(this.uniforms.levelRow, levelRow);
+    gl.uniform1i(this.uniforms.columns, pyramids.layout.columns);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, pyramids.texture);
     traces.forEach((input, index) => {
       /** The first texture row of this trace's answers. */
       const row = index * rowsPerTrace;
       firstRow.set(input.trace, row);
-      levelRow.fill(0);
-      levelRow.set(input.levelRows.slice(0, MAX_PYRAMID_LEVELS));
-      gl.uniform1i(this.uniforms.levels, Math.min(input.levelRows.length, MAX_PYRAMID_LEVELS));
-      gl.uniform1iv(this.uniforms.levelRow, levelRow);
       gl.uniform1i(this.uniforms.firstRow, row);
+      gl.uniform1i(this.uniforms.place, input.place);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, input.values);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, input.blocks);
       // The viewport covers this trace's answer rows only, so the triangle fills exactly them.
       gl.viewport(0, row, TEXTURE_WIDTH, rowsPerTrace);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

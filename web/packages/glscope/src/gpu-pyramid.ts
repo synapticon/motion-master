@@ -14,18 +14,6 @@ export const TEXTURE_SHIFT = 11;
 export const INTS_PER_BLOCK = 4;
 
 /**
- * Where each level of a pyramid lies in its texture. The levels lie one after the other, the
- * finest first, and each level starts at a texture row of its own, so the shader finds a block
- * with one addition and one shift.
- */
-export interface GpuPyramidLayout {
-  /** The first texture row of each level. */
-  levelRows: number[];
-  /** The texture rows the whole pyramid needs. */
-  rows: number;
-}
-
-/**
  * The texture rows that a number of texels needs.
  *
  * @param texels The number of texels.
@@ -33,24 +21,6 @@ export interface GpuPyramidLayout {
  */
 export function textureRows(texels: number): number {
   return Math.ceil(texels / TEXTURE_WIDTH);
-}
-
-/**
- * Lays out the levels of a pyramid in a texture.
- *
- * @param pyramid The pyramid.
- * @returns Where each level lies.
- */
-export function gpuPyramidLayout(pyramid: Pyramid): GpuPyramidLayout {
-  /** The first texture row of each level. */
-  const levelRows: number[] = [];
-  /** The texture rows so far. */
-  let rows = 0;
-  for (const level of pyramid.levels) {
-    levelRows.push(rows);
-    rows += textureRows(level.minSlot.length);
-  }
-  return { levelRows, rows };
 }
 
 /** The float that `FLOAT_BITS` reads as an integer. */
@@ -224,6 +194,191 @@ export function texelRects(first: number, count: number): TexelRect[] {
     add(left, 1);
   }
   return rects;
+}
+
+/**
+ * Where the levels of the pyramids of several columns lie in one shared texture.
+ *
+ * Every column of the texture has a pyramid of the same size, because every column has the same
+ * number of slots. The levels lie one after the other, the finest first. Inside a level, the
+ * columns are interleaved row by row: texture row r of the level holds row r of the first column,
+ * then row r of the second, and so on. So block b of a level lies at the same x in every column,
+ * in neighbouring texture rows, and a run of blocks of one level is one rectangle across every
+ * column. One upload then writes that run for every column.
+ */
+export interface SharedPyramidLayout {
+  /** The number of columns in the texture. */
+  columns: number;
+  /** The first texture row of each level. */
+  levelRows: number[];
+  /** The texture rows the whole texture needs. */
+  rows: number;
+}
+
+/**
+ * Lays out the pyramids of several columns in one shared texture.
+ *
+ * @param levelBlocks The number of blocks of each level of one pyramid, the finest first.
+ * @param columns The number of columns.
+ * @returns The layout.
+ */
+export function sharedPyramidLayout(levelBlocks: number[], columns: number): SharedPyramidLayout {
+  /** The first texture row of each level. */
+  const levelRows: number[] = [];
+  /** The texture rows so far. */
+  let rows = 0;
+  for (const blocks of levelBlocks) {
+    levelRows.push(rows);
+    rows += textureRows(blocks) * columns;
+  }
+  return { columns, levelRows, rows };
+}
+
+/**
+ * Finds the texel of one block in the shared texture. The min/max shader computes the same
+ * address.
+ *
+ * @param layout The layout of the texture.
+ * @param level The level of the block.
+ * @param block The block, counted from the start of its level.
+ * @param place The place of the column in the texture.
+ * @returns The x and the y of the texel.
+ */
+export function sharedBlockTexel(
+  layout: SharedPyramidLayout,
+  level: number,
+  block: number,
+  place: number,
+): { x: number; y: number } {
+  return {
+    x: block & (TEXTURE_WIDTH - 1),
+    y: layout.levelRows[level] + (block >> TEXTURE_SHIFT) * layout.columns + place,
+  };
+}
+
+/** One rectangle of an upload of a run of blocks of one level, for every column of the texture. */
+export interface LevelUpload {
+  /** The texel column of the left edge. */
+  x: number;
+  /** The texture row of the top edge: the row of the first column. */
+  y: number;
+  /** The number of blocks across. */
+  width: number;
+  /** The number of texture rows: one per column. */
+  height: number;
+  /** The first block of the rectangle, counted from the start of its level. */
+  first: number;
+  /** The texel in the packed data where the rectangle starts. */
+  offset: number;
+}
+
+/**
+ * Splits a run of blocks of one level into the rectangles that write it for every column. A run
+ * inside one texture row is one rectangle. A run over several texture rows is one rectangle per
+ * texture row, because the rows of the other columns lie between them.
+ *
+ * @param layout The layout of the texture.
+ * @param level The level.
+ * @param first The first block of the run.
+ * @param end The block after the last one.
+ * @returns The rectangles in order. Their data lies one after the other, each row by row: the
+ *   blocks of the first column, then those of the second, and so on.
+ */
+export function levelUploads(
+  layout: SharedPyramidLayout,
+  level: number,
+  first: number,
+  end: number,
+): LevelUpload[] {
+  /** The rectangles so far. */
+  const uploads: LevelUpload[] = [];
+  /** The first block not yet in a rectangle. */
+  let block = first;
+  /** The texel in the packed data where the next rectangle starts. */
+  let offset = 0;
+  while (block < end) {
+    /** The blocks up to the end of the run or of the texture row, whichever comes first. */
+    const width = Math.min(end - block, TEXTURE_WIDTH - (block & (TEXTURE_WIDTH - 1)));
+    /** Where the rectangle starts, in the first column. */
+    const corner = sharedBlockTexel(layout, level, block, 0);
+    uploads.push({
+      x: corner.x,
+      y: corner.y,
+      width,
+      height: layout.columns,
+      first: block,
+      offset,
+    });
+    offset += width * layout.columns;
+    block += width;
+  }
+  return uploads;
+}
+
+/**
+ * Writes a run of blocks of one level of every column into the shared texture, which must be
+ * bound to `TEXTURE_2D`. One texture upload per rectangle.
+ *
+ * @param gl The context.
+ * @param uploads The rectangles, from `levelUploads`.
+ * @param data The blocks, from `packLevel`.
+ */
+export function writeLevel(
+  gl: WebGL2RenderingContext,
+  uploads: LevelUpload[],
+  data: Int32Array,
+): void {
+  for (const upload of uploads) {
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      upload.x,
+      upload.y,
+      upload.width,
+      upload.height,
+      gl.RGBA_INTEGER,
+      gl.INT,
+      data,
+      upload.offset * INTS_PER_BLOCK,
+    );
+  }
+}
+
+/**
+ * Packs a run of blocks of one level of every column, in the order of `levelUploads`, so that one
+ * texture upload per rectangle writes it.
+ *
+ * @param uploads The rectangles, from `levelUploads`.
+ * @param columns The pyramid, the storage and the origin of each column, in the order of its
+ *   place in the texture.
+ * @param level The level.
+ * @returns The blocks, `INTS_PER_BLOCK` integers each, in the form of `packBlocks`.
+ */
+export function packLevel(
+  uploads: LevelUpload[],
+  columns: { pyramid: Pyramid; values: Float64Array; origin: number }[],
+  level: number,
+): Int32Array {
+  /** The number of texels in every rectangle together. */
+  const texels = uploads.reduce((sum, upload) => sum + upload.width * upload.height, 0);
+  /** The packed blocks. */
+  const out = new Int32Array(texels * INTS_PER_BLOCK);
+  for (const upload of uploads) {
+    columns.forEach((column, place) => {
+      out.set(
+        packBlocks(
+          column.pyramid,
+          column.values,
+          column.origin,
+          level,
+          upload.first,
+          upload.first + upload.width,
+        ),
+        (upload.offset + place * upload.width) * INTS_PER_BLOCK,
+      );
+    });
+  }
+  return out;
 }
 
 /**

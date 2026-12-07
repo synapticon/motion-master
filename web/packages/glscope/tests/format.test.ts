@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatTime, fullTickFormat, siPrefix, siTickFormat, timeDecimals } from '../src/format.ts';
+import { formatX, fullTickFormat, siPrefix, siTickFormat, xValueDecimals } from '../src/format.ts';
+import { checkXOrigin, checkXScale } from '../src/glscope.ts';
 import { ticks } from '../src/ticks.ts';
 
 /** The labels of an axis from min to max with about n ticks, in English. */
@@ -87,29 +88,76 @@ describe('fullTickFormat', () => {
   });
 });
 
-describe('timeDecimals', () => {
-  it.each([
-    [10_000, 0],
-    [1000, 0],
-    [500, 1],
-    [100, 1],
-    [20, 2],
-    [1, 3],
-    [0.5, 4],
-  ])('gives a step of %f ms %i decimals of a second', (step, decimals) => {
-    expect(timeDecimals(step)).toBe(decimals);
+describe('formatX', () => {
+  it('writes the number, a space and the unit', () => {
+    expect(formatX(15.4, 1, 's', 'en-US')).toBe('15.4 s');
+    expect(formatX(15, 1, 's', 'en-US')).toBe('15.0 s');
+    expect(formatX(1234.5, 0, 'ms', 'en-US')).toBe('1,235 ms');
+    expect(formatX(15.437, 3, 's', 'de-DE')).toBe('15,437 s');
+  });
+
+  it('writes the number alone for an empty unit', () => {
+    expect(formatX(1200, 0, '', 'en-US')).toBe('1,200');
+  });
+
+  it('never writes a negative zero', () => {
+    expect(formatX(-0, 1, 's', 'en-US')).toBe('0.0 s');
   });
 });
 
-describe('formatTime', () => {
-  it('writes seconds with the decimals given', () => {
-    expect(formatTime(15_400, 1, 'en-US')).toBe('15.4 s');
-    expect(formatTime(15_000, 1, 'en-US')).toBe('15.0 s');
-    expect(formatTime(1_234_500, 0, 'en-US')).toBe('1,235 s');
-    expect(formatTime(15_437, 3, 'de-DE')).toBe('15,437 s');
+describe('xValueDecimals', () => {
+  it.each([
+    // x in ms shown in seconds: at least the ms.
+    [1, 0.001, 3],
+    [0.1, 0.001, 3],
+    [0.0001, 0.001, 4],
+    // x in µs shown in seconds: at least the µs.
+    [1, 0.000001, 6],
+    // x shown as it is: the decimals of the step.
+    [200, 1, 0],
+    [0.5, 1, 1],
+    // x in µs shown in ms.
+    [10, 0.001, 3],
+    // A large scale needs no decimals.
+    [1000, 1000, 0],
+  ])('step %s and scale %s give %s', (step, scale, decimals) => {
+    expect(xValueDecimals(step, scale)).toBe(decimals);
   });
 
-  it('never writes -0', () => {
-    expect(formatTime(-0, 1, 'en-US')).toBe('0.0 s');
+  it('gives at most 20', () => {
+    expect(xValueDecimals(1, 1e-30)).toBe(20);
+  });
+
+  it('keeps the µs of an epoch time from the origin', () => {
+    const origin = 1_735_821_000_123_456;
+    const x = (origin + 2_000_001 - origin) * 0.000001;
+    expect(formatX(x, xValueDecimals(1, 0.000001), 's', 'en-US')).toBe('2.000001 s');
+  });
+});
+
+describe('checkXScale', () => {
+  it('accepts a finite number larger than 0', () => {
+    expect(checkXScale(0.001)).toBe(0.001);
+    expect(checkXScale(1)).toBe(1);
+  });
+
+  it.each([0, -1, NaN, Infinity])('refuses %s', (scale) => {
+    expect(() => checkXScale(scale)).toThrow('glscope needs an x scale');
+  });
+});
+
+describe('checkXOrigin', () => {
+  it('accepts a finite number and first', () => {
+    expect(checkXOrigin(0)).toBe(0);
+    expect(checkXOrigin(-12.5)).toBe(-12.5);
+    expect(checkXOrigin('first')).toBe('first');
+  });
+
+  it.each([NaN, Infinity, -Infinity])('refuses %s', (origin) => {
+    expect(() => checkXOrigin(origin)).toThrow('glscope needs an x origin');
+  });
+
+  it('refuses another string', () => {
+    expect(() => checkXOrigin('last' as 'first')).toThrow('glscope needs an x origin');
   });
 });

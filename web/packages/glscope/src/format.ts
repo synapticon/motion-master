@@ -119,25 +119,28 @@ export function fullTickFormat(value: number, ticks: Ticks, locale?: string): st
 }
 
 /**
- * The number of decimals of a time in seconds that shows every x tick exactly: 0 for a step of
- * 1 s or more, 1 for a step of 100 ms, 200 ms or 500 ms, 3 for a step of 1 ms, and so on.
+ * Writes one x label: the number with a fixed number of decimals, a space and the unit, such as
+ * `15.4 s`. An empty unit writes the number alone.
  *
- * @param stepMs The distance between two x ticks, in ms, larger than 0.
+ * @param x The x, in the unit of the label.
+ * @param decimals The number of decimals.
+ * @param unit The unit, or an empty string for none.
+ * @param locale The language of the number. `undefined` takes the language of the browser.
+ * @returns The label, such as `15.4 s`.
  */
-export function timeDecimals(stepMs: number): number {
-  return decimalsOf(stepMs / 1000);
+export function formatX(x: number, decimals: number, unit: string, locale?: string): string {
+  /** The number. Adding 0 turns -0 into 0, so a label never reads "-0.0 s". */
+  const number = formatNumber(x + 0, decimals, locale);
+  return unit === '' ? number : `${number} ${unit}`;
 }
 
 /**
- * Writes a time in seconds with a fixed number of decimals, such as `15.4 s`. Seconds keep the
- * labels short at every zoom: `15.4 s` takes 6 characters, where `15,400 ms` takes 9.
+ * The decimals of an x at the hover line or as `B−A`: those of the tick step, and at least those of
+ * one x, so a step of one x shows. At most 20, the most that a number format allows.
  *
- * @param ms The time, in ms.
- * @param decimals The number of decimals of the seconds.
- * @param locale The language of the number. `undefined` takes the language of the browser.
- * @returns The time, such as `15.4 s`.
+ * @param step The distance between two x ticks, in the unit of the label, larger than 0.
+ * @param scale How many of that unit one x is, larger than 0.
  */
-export function formatTime(ms: number, decimals: number, locale?: string): string {
-  // Adding 0 turns -0 into 0, so a time never reads "-0.0 s".
-  return `${formatNumber(ms / 1000 + 0, decimals, locale)} s`;
+export function xValueDecimals(step: number, scale: number): number {
+  return Math.min(20, Math.max(decimalsOf(step), decimalsOf(scale)));
 }

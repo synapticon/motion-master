@@ -1485,6 +1485,12 @@ export default function App() {
     );
   }
   const [yFormatName, setYFormatName] = useState('SI prefix');
+  // The x scale as typed, the x unit, and the message of a bad scale. The demo's x is in ms.
+  const [xScaleText, setXScaleText] = useState('0.001');
+  const [xUnit, setXUnit] = useState('s');
+  const [xError, setXError] = useState<string | null>(null);
+  // The x that the labels count from: 0, or the first row of the data.
+  const [xOriginFirst, setXOriginFirst] = useState(false);
   // The language as typed, the language for the chart, and the message of a bad one. Empty takes
   // the language of the browser.
   const [localeText, setLocaleText] = useState('');
@@ -1794,6 +1800,12 @@ export default function App() {
     setYFormatName(name);
   }
 
+  /** Takes a typed x scale. The chart checks it; a bad one shows its message. */
+  function changeXScale(text: string) {
+    setXScaleText(text);
+    setXError(null);
+  }
+
   /** Takes a typed language. The chart checks it; a bad one shows its message. */
   function changeLocale(text: string) {
     setLocaleText(text);
@@ -1827,6 +1839,7 @@ export default function App() {
       scales: setScaleError,
       keys: setKeyError,
       locale: setLocaleError,
+      xScale: setXError,
       limits: setLimitError,
       limitGrain: setLimitError,
       limitFadeHeight: setLimitError,
@@ -2031,6 +2044,24 @@ export default function App() {
               ))}
             </select>
           </label>
+          <ValueField label="x scale (x is ms)" value={xScaleText} onChange={changeXScale} />
+          <label className="flex flex-col gap-1 text-xs text-grey-600">
+            x unit
+            <input
+              type="text"
+              className={INPUT}
+              value={xUnit}
+              onChange={(event) => setXUnit(event.target.value)}
+            />
+          </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={xOriginFirst}
+              onChange={(event) => setXOriginFirst(event.target.checked)}
+            />
+            x from the first row
+          </label>
           <ValueField label="Locale (empty: browser)" value={localeText} onChange={changeLocale} />
           <label className="flex h-[38px] items-center gap-2 text-sm">
             <input type="checkbox" checked={gridToggles} onChange={switchGridToggles} />
@@ -2100,6 +2131,7 @@ export default function App() {
           </div>
         ))}
         {localeError !== null && <p className="text-sm text-status-bad">{localeError}</p>}
+        {xError !== null && <p className="text-sm text-status-bad">{xError}</p>}
         {scaleError !== null && <p className="text-sm text-status-bad">{scaleError}</p>}
         {hoverError !== null && <p className="text-sm text-status-bad">{hoverError}</p>}
         <InfoLine info={info} locale={readoutLocale} />
@@ -2119,6 +2151,9 @@ export default function App() {
           joins={joins}
           antialias={antialias}
           yTickFormat={Y_FORMATS[yFormatName]}
+          xScale={Number(xScaleText)}
+          xUnit={xUnit}
+          xOrigin={xOriginFirst ? 'first' : 0}
           locale={locale}
           gridToggles={gridToggles}
           axisUnits={axisUnits}

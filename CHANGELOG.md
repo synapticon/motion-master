@@ -28,11 +28,15 @@ the HTTP/WebSocket API may break between any two alphas.
   hover readout, two measurement cursors, limit lines, a light and a dark theme, and numbers in a
   chosen language. A pause holds the view while new rows are collected. Lines can be wider than 1
   pixel, with round joins and smooth edges. Dense rows are drawn as the minimum and maximum of each
-  pixel column. The chart draws again after the browser restores a lost WebGL context, with no data
-  lost. `glscope/react` holds `GlscopeReact`, the chart as a React component. The Console does not
-  use the chart yet.
+  pixel column. The GPU finds them in a pyramid of blocks of rows, so the cost of a frame does not
+  grow with the number of visible rows. A wide line blends each pixel once, also where its segments
+  overlap. On a laptop with Intel Arc graphics, 25 traces at 1 kHz in a 2-minute window draw in
+  less than 8 ms per frame, at a line width of 1 or 3. The chart draws again after the browser
+  restores a lost WebGL context, with no data lost. `glscope/react` holds `GlscopeReact`, the chart
+  as a React component. The Console does not use the chart yet.
 - The glscope demo, with a control for every option of the chart, and a benchmark page that times
-  a draw by the number of traces, the visible span, the line width and the reduction.
+  a draw by the number of traces, the visible span, the line width and the reduction, on the CPU and
+  on the GPU.
 
 ## [6.0.0-alpha.132] - 2026-11-27
 

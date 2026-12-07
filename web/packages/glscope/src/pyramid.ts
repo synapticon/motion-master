@@ -142,6 +142,57 @@ export function queryMinMax(
 }
 
 /**
+ * Finds the first slot that holds `NaN` in a run of slots. It skips each block whose `nan` flag
+ * says it holds none, with the walk of `queryMinMax`, so a run without `NaN` costs about as much as
+ * a query of it.
+ *
+ * @param pyramid The pyramid of the column.
+ * @param values The storage of the column, the same the pyramid was built from.
+ * @param first The first slot of the run.
+ * @param end The slot after the last slot of the run, at most `pyramid.slots`. The run must not
+ *   wrap.
+ * @returns The slot, or `end` when no slot of the run holds `NaN`.
+ */
+export function firstNaN(
+  pyramid: Pyramid,
+  values: Float64Array,
+  first: number,
+  end: number,
+): number {
+  /** The levels, the finest first. */
+  const levels = pyramid.levels;
+  /** The slot the next part of the run starts at. */
+  let slot = first;
+  while (slot < end) {
+    /** The level of the largest block that starts at this slot and lies inside the run. */
+    let level = -1;
+    while (level + 1 < levels.length) {
+      /** The number of slots a block of the next level covers. */
+      const size = levels[level + 1].blockSlots;
+      if (slot % size !== 0 || Math.min(slot + size, pyramid.slots) > end) {
+        break;
+      }
+      level++;
+    }
+    // A block that holds NaN is looked into through the smaller block at the same slot.
+    while (level >= 0 && levels[level].nan[slot / levels[level].blockSlots] === 1) {
+      level--;
+    }
+    if (level >= 0) {
+      // The whole block holds no NaN.
+      slot = Math.min(slot + levels[level].blockSlots, pyramid.slots);
+      continue;
+    }
+    // Even the block of 8 at this slot holds NaN, or no block fits: the slot is read alone.
+    if (Number.isNaN(values[slot])) {
+      return slot;
+    }
+    slot++;
+  }
+  return end;
+}
+
+/**
  * The slots of a ring that new rows wrote since its pyramids were last repaired. Rows go into a
  * ring one after the other, so the slots form one run, which can wrap past the end of the storage.
  */

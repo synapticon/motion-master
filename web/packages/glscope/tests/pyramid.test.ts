@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPyramid,
   extendDirty,
+  firstNaN,
   PYRAMID_BLOCK,
   queryMinMax,
   repairPyramid,
@@ -249,6 +250,42 @@ describe('repairPyramid', () => {
           run = { start: 0, count: 0 };
           expect(pyramid, `capacity ${capacity}, append ${append}`).toEqual(
             buildPyramid(y, capacity),
+          );
+        }
+      }
+    }
+  });
+});
+
+describe('firstNaN', () => {
+  it('finds the first NaN of a run, or the end', () => {
+    const y = new Float64Array(100).fill(1);
+    y[30] = NaN;
+    y[70] = NaN;
+    const pyramid = buildPyramid(y, y.length);
+    expect(firstNaN(pyramid, y, 0, 100)).toBe(30);
+    expect(firstNaN(pyramid, y, 31, 100)).toBe(70);
+    expect(firstNaN(pyramid, y, 31, 70)).toBe(70);
+    expect(firstNaN(pyramid, y, 71, 100)).toBe(100);
+    expect(firstNaN(pyramid, y, 5, 5)).toBe(5);
+  });
+
+  it('gives the answer of a scan through every slot, for random runs', () => {
+    const next = random(30);
+    for (const length of [1, 9, 65, 1000]) {
+      for (const nanShare of [0, 0.003, 0.1]) {
+        const y = column(next, length, nanShare);
+        const pyramid = buildPyramid(y, length);
+        for (let i = 0; i < 200; i++) {
+          const a = Math.floor(next() * (length + 1));
+          const b = Math.floor(next() * (length + 1));
+          const [first, end] = a <= b ? [a, b] : [b, a];
+          let expected = first;
+          while (expected < end && !Number.isNaN(y[expected])) {
+            expected++;
+          }
+          expect(firstNaN(pyramid, y, first, end), `${length} slots, run ${first}..${end}`).toBe(
+            expected,
           );
         }
       }

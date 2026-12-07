@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lowerBound, reduceMinMax, type RowSpan } from '../src/reduce.ts';
+import { buildPyramid } from '../src/pyramid.ts';
+import { columnRuns, lowerBound, reduceMinMax, reduceRuns, type RowSpan } from '../src/reduce.ts';
 import { writeSearchX } from '../src/search.ts';
 
 /** A span of plain, unwrapped rows over the whole array. */
@@ -40,7 +41,8 @@ function reduce(
   columns: number,
   origin: [number, number] = [0, 0],
 ): number[][] {
-  const out = new Float32Array(4 * columns + 8);
+  // Gaps split pixel columns, so the room is 2 points per row, more than reduceMinMax asks for.
+  const out = new Float32Array(4 * columns + 8 + 4 * rows.count);
   const count = reduceMinMax(x, searchOf(x, rows), y, rows, xMin, xMax, columns, origin, out);
   return Array.from({ length: count }, (_, i) => [out[i * 2], out[i * 2 + 1]]);
 }
@@ -174,5 +176,89 @@ describe('reduceMinMax', () => {
     const x = new Float64Array([1, 2, 3]);
     const rows = { start: 0, count, capacity: 3 };
     expect(reduce(x, x, rows, xMin, xMax, columns)).toEqual([]);
+  });
+});
+
+/** Runs columnRuns and reduceRuns and returns the points as [x, y] pairs. */
+function reduceByRuns(
+  x: Float64Array,
+  y: Float64Array,
+  rows: RowSpan,
+  xMin: number,
+  xMax: number,
+  columns: number,
+  origin: [number, number] = [0, 0],
+): number[][] {
+  const runs = columnRuns(
+    x,
+    searchOf(x, rows),
+    buildPyramid(x, rows.capacity),
+    rows,
+    xMin,
+    xMax,
+    columns,
+  );
+  const out = new Float32Array(2 * runs.length);
+  const count = reduceRuns(runs, x, y, buildPyramid(y, rows.capacity), rows, origin, out);
+  return Array.from({ length: count }, (_, i) => [out[i * 2], out[i * 2 + 1]]);
+}
+
+/** A small random number generator with a seed, so that a failing case fails every time. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+}
+
+describe('columnRuns and reduceRuns', () => {
+  it('give no points without rows or without a visible x', () => {
+    const x = new Float64Array([1, 2, 3]);
+    expect(reduceByRuns(x, x, { start: 0, count: 0, capacity: 3 }, 0, 10, 10)).toEqual([]);
+    expect(reduceByRuns(x, x, linear(x), 5, 5, 10)).toEqual([]);
+    expect(reduceByRuns(x, x, linear(x), 0, 10, 0)).toEqual([]);
+  });
+
+  it('split a pixel column at a gap, as the walk does', () => {
+    const x = new Float64Array([0, 0.1, NaN, 0.2, 0.3, 1.5]);
+    const y = new Float64Array([5, 9, 7, 1, 6, 3]);
+    expect(reduceByRuns(x, y, linear(x), 0, 2, 2)).toEqual(reduce(x, y, linear(x), 0, 2, 2));
+    expect(reduceByRuns(x, y, linear(x), 0, 2, 2)).toHaveLength(5);
+  });
+
+  it('give the points of the walk through every row, for random data', () => {
+    const next = random(266);
+    for (let i = 0; i < 400; i++) {
+      /** The number of slots of the storage. */
+      const capacity = 1 + Math.floor(next() * (next() < 0.5 ? 40 : 3000));
+      /** The number of rows, at most the capacity. */
+      const count = next() < 0.3 ? capacity : Math.floor(next() * (capacity + 1));
+      /** The slot of row 0. */
+      const start = Math.floor(next() * capacity);
+      const rows = { start, count, capacity };
+      // Slots that hold no row get values that must not matter.
+      const x = Float64Array.from({ length: capacity }, () => next() * 1e6);
+      const y = Float64Array.from({ length: capacity }, () => next() * 1e6);
+      const gapShare = [0, 0.01, 0.2][Math.floor(next() * 3)];
+      let value = next() * 100;
+      for (let row = 0; row < count; row++) {
+        /** Steps of 0 make equal x, and long steps leave pixel columns empty. */
+        const step = [0, 0.01, 0.1, 1, 30][Math.floor(next() * 5)];
+        value += step;
+        const slot = (start + row) % capacity;
+        x[slot] = next() < gapShare ? NaN : value;
+        y[slot] = next() < 0.02 ? NaN : Math.floor(next() * 7) - 3;
+      }
+      /** A view that may start before the data and end after it. */
+      const xMin = 90 + next() * value;
+      const xMax = xMin + 0.01 + next() * value;
+      const columns = 1 + Math.floor(next() * 300);
+      const origin: [number, number] = [xMin, 2];
+      expect(
+        reduceByRuns(x, y, rows, xMin, xMax, columns, origin),
+        `case ${i}: ${count} of ${capacity} rows from slot ${start}, ${columns} columns`,
+      ).toEqual(reduce(x, y, rows, xMin, xMax, columns, origin));
+    }
   });
 });

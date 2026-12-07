@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import DevicePageHeader from '../components/DevicePageHeader';
-import type { Glscope } from 'glscope';
-import MonitoringChart, { type MonitoringTrace } from '../components/MonitoringChart';
+import type { GlscopeScale } from 'glscope';
+import ChartPanel, { type ChartPanelHandle, type ChartTrace } from '../components/ChartPanel';
 import { useMonitoringSocket, type SampleRows } from '../contexts/MonitoringSocketContext';
 import { useConnection } from '../contexts/ConnectionContext';
 import { cia402StatusKey, useCia402Status } from '../hooks/useCia402Status';
@@ -40,15 +40,23 @@ const QUANTITY_COLOR: Record<Quantity, string> = {
   torque: '#FFDD55', // 0x6077:00 torque actual value
 };
 
-// Black or white text for legibility on a given background — the green/yellow quantity colours need
-// dark text, the magenta needs white. Uses the standard perceived-luminance weighting.
-function readableTextOn(hex: string): string {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.6 ? '#1a1a1a' : '#ffffff';
+// The colour of a target trace: the colour of its quantity, halfway to white, so a target reads as
+// the paler partner of its actual value.
+function targetColor(hex: string): string {
+  const half = (start: number) =>
+    Math.round((parseInt(hex.slice(start, start + 2), 16) + 255) / 2)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${half(1)}${half(3)}${half(5)}`;
 }
+
+// The scales of the live chart: position on the left, velocity and torque on the right. Each follows
+// its own values, because the three quantities have different units and ranges.
+const MOTION_SCALES: Record<Quantity, GlscopeScale> = {
+  position: { side: 'left', range: [-1, 1], auto: true },
+  velocity: { side: 'right', range: [-1, 1], auto: true },
+  torque: { side: 'right', range: [-1, 1], auto: true },
+};
 
 // A drive follows a single setpoint at a time, chosen by its active mode: position in PP/CSP,
 // velocity in PV/CSV, torque in PT/CST. Homing and No-mode have no linear setpoint to command.
@@ -330,30 +338,17 @@ export default function DeviceMotionPage() {
 
         {/* Live — its own full-width row; the chart wants the space. */}
         <section>
-          <div className="border border-grey-200 p-5 space-y-4">
-            <h3 className="text-sm font-display uppercase">Live</h3>
-            <p className="text-xs text-grey-600 max-w-2xl">
-              Target vs. actual, streamed from a monitoring created for this device. Choose which
-              quantity to plot.
-            </p>
-            <MotionGraph slavePosition={slavePosition} defaultQuantity={targetKind ?? 'position'} />
-          </div>
+          <MotionGraph slavePosition={slavePosition} />
         </section>
       </div>
     </div>
   );
 }
 
-// Creates a monitoring for this device's target+actual objects (whichever exist in its OD), streams
-// it over the monitoring WebSocket, and plots the target-vs-actual pair for the selected quantity on
-// a shared time axis. The monitoring is torn down when the page unmounts.
-function MotionGraph({
-  slavePosition,
-  defaultQuantity,
-}: {
-  slavePosition: number;
-  defaultQuantity: Quantity;
-}) {
+// Creates a monitoring for this device's target and actual objects (whichever exist in its OD),
+// streams it over the monitoring WebSocket, and plots every object in one chart on a shared time
+// axis. The monitoring stays after the page unmounts, and a later visit reuses it.
+function MotionGraph({ slavePosition }: { slavePosition: number }) {
   const { api } = useConnection();
   const { subscribe } = useMonitoringSocket();
   const topic = `motion-${slavePosition}`;
@@ -377,25 +372,6 @@ function MotionGraph({
 
   // The series that exist on this device, in a stable order → column i occupies row[i + 1].
   const series = useMemo(() => SERIES.filter((s) => odIndices.has(s.index)), [odIndices]);
-  const available: Quantity[] = useMemo(() => {
-    const q = new Set<Quantity>();
-    for (const s of series) {
-      // A quantity is plottable only when both its target and actual object are present.
-      if (series.some((t) => t.quantity === s.quantity && t.role !== s.role)) {
-        q.add(s.quantity);
-      }
-    }
-    return (['position', 'velocity', 'torque'] as Quantity[]).filter((x) => q.has(x));
-  }, [series]);
-
-  const [quantity, setQuantity] = useState<Quantity>(defaultQuantity);
-  // Fall back to a plottable quantity once the OD is known.
-  useEffect(() => {
-    if (available.length > 0 && !available.includes(quantity)) {
-      setQuantity(available[0]);
-    }
-  }, [available, quantity]);
-
   // Create the monitoring once the OD is loaded. It is NOT deleted on leave — it persists as a
   // normal monitoring (visible on the Monitorings page) and is simply reused on a later visit: a
   // 409 means it already exists (a prior visit, another tab, or React StrictMode's dev double-mount)
@@ -442,7 +418,7 @@ function MotionGraph({
 
   // The chart keeps the rows itself, so the page appends each batch as the server sends it. Column
   // i + 1 of a row holds series i.
-  const chartRef = useRef<Glscope | null>(null);
+  const chartRef = useRef<ChartPanelHandle | null>(null);
 
   // A new series set changes what each column means, so the rows so far no longer fit.
   useEffect(() => {
@@ -456,63 +432,69 @@ function MotionGraph({
     return subscribe(topic, (rows: SampleRows) => chartRef.current?.appendRows(rows));
   }, [ready, subscribe, topic]);
 
-  // The target and the actual trace of the selected quantity. Target is grey and hidden at first,
-  // so the colour of the quantity belongs to the measured value.
-  const traces = useMemo(() => {
-    const result: MonitoringTrace[] = [];
-    const targetIndex = series.findIndex((s) => s.quantity === quantity && s.role === 'target');
-    const actualIndex = series.findIndex((s) => s.quantity === quantity && s.role === 'actual');
-    if (targetIndex >= 0) {
-      result.push({ column: targetIndex + 1, label: 'Target', color: '#9ca3af' });
-    }
-    if (actualIndex >= 0) {
-      result.push({ column: actualIndex + 1, label: 'Actual', color: QUANTITY_COLOR[quantity] });
-    }
-    return result;
-  }, [series, quantity]);
+  // A target and an actual trace per quantity, each on the scale of its quantity. The targets are
+  // hidden at first, so the chart opens with the measured values.
+  const traces = useMemo(
+    () =>
+      series.map((s, index): ChartTrace => {
+        const name = s.quantity.charAt(0).toUpperCase() + s.quantity.slice(1);
+        return {
+          column: index + 1,
+          label: `${name} ${s.role}`,
+          color:
+            s.role === 'actual'
+              ? QUANTITY_COLOR[s.quantity]
+              : targetColor(QUANTITY_COLOR[s.quantity]),
+          scale: s.quantity,
+        };
+      }),
+    [series],
+  );
+  const hiddenTraces = useMemo(
+    () => traces.filter((t) => t.label.endsWith(' target')).map((t) => t.label),
+    [traces],
+  );
 
-  if (paramsQuery.isPending) {
-    return <p className="text-sm text-grey-500">Reading object dictionary…</p>;
-  }
-  if (available.length === 0) {
-    return (
-      <p className="text-sm text-grey-500">
-        This drive exposes no target/actual object pairs to plot.
+  /** The title of the panel, and of the box that stands in for it before the stream runs. */
+  const title = (
+    <>
+      <h3 className="text-sm font-display uppercase">Live</h3>
+      <p className="mt-1 max-w-2xl text-xs text-grey-600">
+        Position on the left axis, velocity and torque on the right, streamed from a monitoring
+        created for this device. The targets start hidden. Click a name below the chart to show or
+        hide its trace.
       </p>
+    </>
+  );
+  /** The message while there is no stream to show, or `null` when the stream runs. */
+  const message = paramsQuery.isPending ? (
+    <p className="text-sm text-grey-500">Reading object dictionary…</p>
+  ) : series.length === 0 ? (
+    <p className="text-sm text-grey-500">
+      This drive exposes no position, velocity or torque object to plot.
+    </p>
+  ) : createError ? (
+    <p className="text-sm text-syn-red">{createError}</p>
+  ) : !ready ? (
+    <p className="text-sm text-grey-500">Starting live stream…</p>
+  ) : null;
+
+  if (message !== null) {
+    return (
+      <div className="space-y-4 border border-grey-200 p-5">
+        {title}
+        {message}
+      </div>
     );
   }
-
   return (
-    <div className="space-y-3">
-      <div className="flex gap-1">
-        {available.map((q) => {
-          const color = QUANTITY_COLOR[q];
-          const active = q === quantity;
-          return (
-            <button
-              key={q}
-              className="border px-3 py-1.5 text-xs uppercase cursor-pointer transition-colors"
-              // The active toggle fills with the quantity's colour; an inactive one is the default
-              // white-with-grey-border control.
-              style={
-                active
-                  ? { backgroundColor: color, borderColor: color, color: readableTextOn(color) }
-                  : { backgroundColor: 'white', borderColor: '#d1d5db', color: '#374151' }
-              }
-              onClick={() => setQuantity(q)}
-            >
-              {q}
-            </button>
-          );
-        })}
-      </div>
-      {createError ? (
-        <p className="text-sm text-syn-red">{createError}</p>
-      ) : !ready ? (
-        <p className="text-sm text-grey-500">Starting live stream…</p>
-      ) : (
-        <MonitoringChart ref={chartRef} traces={traces} hidden={['Target']} />
-      )}
-    </div>
+    <ChartPanel
+      ref={chartRef}
+      title={title}
+      traces={traces}
+      hidden={hiddenTraces}
+      scales={MOTION_SCALES}
+      showCycleStats
+    />
   );
 }

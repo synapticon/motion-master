@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import type uPlot from 'uplot';
 import type { HrdRecording } from '@synapticon/motion-master-client';
 import Checkbox from '../components/Checkbox';
 import DevicePageHeader from '../components/DevicePageHeader';
 import HrdExplainer from '../components/HrdExplainer';
-import UplotChart, { SAMPLE_INDEX } from '../components/UplotChart';
+import ChartPanel, { SAMPLE_NUMBER, type ChartTrace } from '../components/ChartPanel';
 import { RequestTiming, useRequestTiming } from '../components/RequestTiming';
 import { useConnection } from '../contexts/ConnectionContext';
 import { downloadText } from '../utils/download';
@@ -80,10 +79,10 @@ export default function DeviceHrdPage() {
     }
   }
 
-  // uPlot data for the chosen columns: x is the sample number (the samples are evenly spaced and
-  // the recording carries no timestamps), then one array per selected column.
+  // The columns of the chosen data: the sample number (the samples are evenly spaced and the
+  // recording carries no time stamps), then one column per selected column of the recording.
   const chart = useMemo(() => {
-    const empty = { data: [[]] as unknown as uPlot.AlignedData, labels: [] as string[] };
+    const empty = { columns: [] as Float64Array[], traces: [] as ChartTrace[] };
     if (!recording || recording.samples.length === 0) {
       return empty;
     }
@@ -93,9 +92,12 @@ export default function DeviceHrdPage() {
     if (columns.length === 0) {
       return empty;
     }
-    const xs = recording.samples.map((_, i) => i);
-    const ys = columns.map(({ i }) => recording.samples.map((row) => row[i]));
-    return { data: [xs, ...ys] as uPlot.AlignedData, labels: columns.map((c) => c.name) };
+    const xs = Float64Array.from(recording.samples, (_, i) => i);
+    const ys = columns.map(({ i }) => Float64Array.from(recording.samples, (row) => row[i]));
+    return {
+      columns: [xs, ...ys],
+      traces: columns.map(({ name }, i): ChartTrace => ({ column: i + 1, label: name })),
+    };
   }, [recording, shown]);
 
   function toggle(column: string) {
@@ -220,11 +222,11 @@ export default function DeviceHrdPage() {
                     </label>
                   ))}
                 </div>
-                <UplotChart
-                  data={chart.data}
-                  labels={chart.labels}
+                <ChartPanel
+                  columns={chart.columns}
+                  traces={chart.traces}
                   hidden={HIDDEN_BY_DEFAULT}
-                  xAxis={SAMPLE_INDEX}
+                  x={SAMPLE_NUMBER}
                 />
               </>
             )}

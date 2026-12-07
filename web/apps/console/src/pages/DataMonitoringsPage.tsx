@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adjectives, animals, colors, uniqueNamesGenerator } from 'unique-names-generator';
-import { Download, Eraser, Pause, Play, Plus, Trash2, X } from 'lucide-react';
-import type uPlot from 'uplot';
+import { Plus, Trash2, X } from 'lucide-react';
 import {
   type DeviceParameter,
   type Monitoring,
@@ -11,14 +10,12 @@ import {
   MonitoringRecording,
   parseInteger,
 } from '@synapticon/motion-master-client';
-import CycleStatsBar from '../components/CycleStatsBar';
-import UplotChart from '../components/UplotChart';
+import ChartPanel, { type ChartPanelHandle, type ChartTrace } from '../components/ChartPanel';
 import PageHeader from '../components/PageHeader';
 import ParameterPicker from '../components/ParameterPicker';
 import SlavePositionBadge from '../components/SlavePositionBadge';
 import { useConnection } from '../contexts/ConnectionContext';
 import { type SampleRows, useMonitoringSocket } from '../contexts/MonitoringSocketContext';
-import { type CycleStats, cycleStats } from '../utils/cycleStats';
 import { downloadText } from '../utils/download';
 import { apiErrorMessage } from '@synapticon/motion-master-client';
 
@@ -173,130 +170,47 @@ function MonitoringCard({
   const params = monitoring.parameters;
   const seriesCount = params.length;
 
-  const [playing, setPlaying] = useState(true);
-  const playingRef = useRef(true);
-  useEffect(() => {
-    playingRef.current = playing;
-  }, [playing]);
-
-  const [retention, setRetention] = useState(10000);
-  const retentionRef = useRef(10000);
-  useEffect(() => {
-    retentionRef.current = retention;
-  }, [retention]);
-
-  // Live buffer kept in refs (mutated in place for speed); a fresh outer tuple is pushed to
-  // `data` state each batch so the chart's setData runs without copying the whole buffer.
-  // x values are microseconds elapsed since the first sample (t0Ref), so the axis shows relative
-  // time at the data's true resolution rather than coarse whole-second wall-clock ticks.
-  const t0Ref = useRef<number | null>(null);
-  const xsRef = useRef<number[]>([]);
-  const ysRef = useRef<(number | null)[][]>(params.map(() => []));
-  const [data, setData] = useState<uPlot.AlignedData>(
-    () => [[], ...params.map(() => [])] as uPlot.AlignedData,
-  );
-  const [count, setCount] = useState(0);
-  // Cycle-time statistics over the buffer, recomputed at most ~4×/s (the median sort is O(N log N))
-  // even though data streams faster.
-  const [stats, setStats] = useState<CycleStats | null>(null);
-  const statsAtRef = useRef(0);
-
-  // Stable across list refetches (which hand back new param objects): keyed on the content
-  // signature so the chart isn't torn down every poll. Names live in the table below.
-  const sig = useMemo(
-    () => params.map((p) => `${p.devicePosition}:${p.index}:${p.subindex}`).join('|'),
-    [params],
-  );
-  const labels = useMemo(
-    () => params.map((p) => deviceParameterText(p.devicePosition, p.index, p.subindex)),
-    // The memo is keyed on sig, the content of params, so a refetch that returns equal params keeps
-    // the chart.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sig],
-  );
-  // Parameter names, positionally aligned with `labels`, surfaced as the legend row's hover title
-  // (the legend itself shows the compact device·index:subindex key). Empty when the name is unknown.
-  const titles = useMemo(
-    () => params.map((p) => nameByKey.get(paramKey(p.devicePosition, p.index, p.subindex)) ?? ''),
-    // The memo is keyed on sig, the content of params, so a refetch that returns equal params keeps
-    // the chart.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sig, nameByKey],
+  // The panel keeps the rows, so each batch goes to it as the server sends it.
+  const panelRef = useRef<ChartPanelHandle | null>(null);
+  useEffect(
+    () => subscribe(monitoring.topic, (rows: SampleRows) => panelRef.current?.appendRows(rows)),
+    [subscribe, monitoring.topic],
   );
 
-  useEffect(() => {
-    const onBatch = (rows: SampleRows) => {
-      if (!playingRef.current) {
-        return;
-      }
-      for (const row of rows) {
-        // row[0] is the cycle timestamp in epoch microseconds. Plot microseconds elapsed since the
-        // first sample so the x-axis keeps the data's resolution (the chart formats it as µs/ms/s).
-        const ts = typeof row[0] === 'number' ? row[0] : 0;
-        if (t0Ref.current === null) {
-          t0Ref.current = ts;
-        }
-        xsRef.current.push(ts - t0Ref.current);
-        for (let i = 0; i < seriesCount; i++) {
-          const v = row[i + 1];
-          ysRef.current[i].push(typeof v === 'number' ? v : null);
-        }
-      }
-      const overflow = xsRef.current.length - retentionRef.current;
-      if (overflow > 0) {
-        xsRef.current.splice(0, overflow);
-        for (const ys of ysRef.current) {
-          ys.splice(0, overflow);
-        }
-      }
-      setData([xsRef.current, ...ysRef.current] as uPlot.AlignedData);
-      setCount(xsRef.current.length);
-      // Recompute cycle-time stats at most ~4×/s — the median sort is O(N log N) and the buffer can
-      // hold thousands of points, but the figures don't need per-batch updates.
-      const nowMs = performance.now();
-      if (nowMs - statsAtRef.current > 250) {
-        statsAtRef.current = nowMs;
-        setStats(cycleStats(xsRef.current));
-      }
-    };
-    return subscribe(monitoring.topic, onBatch);
-  }, [subscribe, monitoring.topic, seriesCount]);
+  // One trace per parameter, in the order of the rows: column i + 1 holds parameter i. The legend
+  // shows the compact device and address, and its tooltip the name of the parameter.
+  const traces = useMemo(
+    () =>
+      params.map((p, i): ChartTrace => ({
+        column: i + 1,
+        label: deviceParameterText(p.devicePosition, p.index, p.subindex),
+        title: nameByKey.get(paramKey(p.devicePosition, p.index, p.subindex)) ?? '',
+      })),
+    [params, nameByKey],
+  );
 
-  function clear() {
-    t0Ref.current = null;
-    xsRef.current = [];
-    ysRef.current = params.map(() => []);
-    setData([[], ...params.map(() => [])] as uPlot.AlignedData);
-    setCount(0);
-    setStats(null);
-    statsAtRef.current = 0;
-  }
-
-  // Export the retained buffer as CSV, in the layout of MonitoringRecording.toCsv(): the seconds from
-  // the first retained sample, the timestamp of the cycle in epoch microseconds, then one column per
-  // parameter. A value is blank while its device was not exchanging (null on the wire).
+  // Writes rows of the chart as CSV, in the layout of MonitoringRecording.toCsv(): the seconds from
+  // the first row, the time stamp of the cycle in epoch µs, then one column per parameter. A value
+  // is blank while its device was not exchanging.
   //
-  // The time columns are what make the file diagnostic rather than merely a list of values. These
-  // timestamps come from the cycle the sample was recorded in, and the stream is lossless — so a
-  // stall in the *live* stream still exports as an unbroken series, and a reader with only the values
-  // cannot tell a smooth capture from one that froze and caught up. Gaps and duplicated timestamps
-  // are the evidence, and they are only visible if the column is there.
-  function downloadCsv() {
-    const xs = xsRef.current;
-    const ys = ysRef.current;
-    const t0 = t0Ref.current;
-    if (xs.length === 0 || t0 === null) {
-      return;
-    }
-    const rows = xs.map((x, r) => [t0 + x, ...ys.map((series) => series[r])]);
+  // The time columns make the file diagnostic. The time stamps come from the cycle the sample was
+  // recorded in, and the stream is lossless, so a stall in the live stream still exports as an
+  // unbroken series. Gaps and repeated time stamps are the evidence.
+  function downloadCsv(rows: (number | null)[][], range: 'all' | 'visible') {
     const recording = new MonitoringRecording(monitoring.topic, params, rows);
-    downloadText(recording.toCsv(), `${monitoring.topic}.csv`, 'text/csv');
+    /** The name of the file. */
+    const name = range === 'all' ? monitoring.topic : `${monitoring.topic}-visible`;
+    downloadText(recording.toCsv(), `${name}.csv`, 'text/csv');
   }
 
   return (
-    <div className="border border-grey-200 bg-white">
-      <div className="flex items-start justify-between px-5 py-3 border-b border-grey-100">
-        <div>
+    <ChartPanel
+      ref={panelRef}
+      traces={traces}
+      showCycleStats
+      onExport={downloadCsv}
+      title={
+        <>
           <h3 className="font-display text-lg">
             {monitoring.name ?? monitoring.topic}
             {monitoring.name && (
@@ -307,19 +221,21 @@ function MonitoringCard({
             flush every {monitoring.interval} ms · lossless ({seriesCount}{' '}
             {seriesCount === 1 ? 'parameter' : 'parameters'})
           </p>
-        </div>
+        </>
+      }
+      actions={
         <button
           type="button"
           className={`${btnGhostCls} inline-flex items-center gap-1.5`}
           onClick={onDelete}
           disabled={deleting}
-          title="Delete this monitoring on the server — it stops recording and is removed for all clients. The samples buffered in this browser are discarded; export to CSV first if you need them."
+          title="Delete this monitoring on the server — it stops recording and is removed for all clients. The rows in this browser are discarded; export to CSV first if you need them."
         >
           <Trash2 className="h-4 w-4" />
           {deleting ? 'Deleting…' : 'Delete'}
         </button>
-      </div>
-
+      }
+    >
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-grey-500 uppercase tracking-wide">
@@ -330,7 +246,7 @@ function MonitoringCard({
           </tr>
         </thead>
         <tbody>
-          {monitoring.parameters.map((p) => {
+          {params.map((p) => {
             const name = nameByKey.get(paramKey(p.devicePosition, p.index, p.subindex));
             return (
               <tr
@@ -352,73 +268,7 @@ function MonitoringCard({
           })}
         </tbody>
       </table>
-
-      <div className="px-5 py-3 border-t border-grey-100">
-        <div className="flex flex-wrap items-center gap-3 mb-3">
-          <button
-            type="button"
-            className={`${btnGhostCls} inline-flex items-center gap-1.5`}
-            onClick={() => {
-              // Resuming: start fresh. No samples arrive while paused, so the first post-resume
-              // sample is a full pause-duration ahead of the last one — that bridging Δt would
-              // otherwise corrupt the trace and the cycle-time stats.
-              if (!playing) {
-                clear();
-              }
-              setPlaying((p) => !p);
-            }}
-            title={
-              playing
-                ? 'Freeze the chart and stop appending samples. The server keeps recording; this only stops this browser from consuming the stream.'
-                : 'Resume consuming the stream. The buffer is cleared first, because the gap accumulated while paused would otherwise distort the trace and cycle-time stats.'
-            }
-          >
-            {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            {playing ? 'Pause' : 'Resume'}
-          </button>
-          <button
-            type="button"
-            className={`${btnGhostCls} inline-flex items-center gap-1.5`}
-            onClick={clear}
-            title="Discard the samples buffered in this browser and start the chart over. Does not affect server-side recording."
-          >
-            <Eraser className="h-4 w-4" />
-            Clear
-          </button>
-          <button
-            type="button"
-            className={`${btnGhostCls} inline-flex items-center gap-1.5`}
-            onClick={downloadCsv}
-            disabled={count === 0}
-            title="Download the retained samples as CSV: the seconds since the first sample, the cycle timestamp in epoch microseconds, then one column per parameter, named by its device and its object, such as 1:STATUSWORD. One row per collected cycle."
-          >
-            <Download className="h-4 w-4" />
-            CSV
-          </button>
-          <label className="text-xs text-grey-500 flex items-center gap-1.5">
-            Retain
-            <input
-              className="border border-grey-300 px-2 py-1 text-xs w-24 bg-white"
-              value={retention}
-              inputMode="numeric"
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n) && n > 0) {
-                  setRetention(Math.floor(n));
-                }
-              }}
-            />
-            samples
-          </label>
-          <span className="text-xs text-grey-400 ml-auto">
-            {count.toLocaleString()} / {retention.toLocaleString()} samples ·{' '}
-            {playing ? 'live' : 'paused'}
-          </span>
-        </div>
-        <CycleStatsBar stats={stats} />
-        <UplotChart data={data} labels={labels} titles={titles} />
-      </div>
-    </div>
+    </ChartPanel>
   );
 }
 

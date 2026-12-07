@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type uPlot from 'uplot';
 import {
   apiErrorMessage,
   deviceParameterText,
@@ -15,11 +14,9 @@ import {
 import Checkbox from '../components/Checkbox';
 import PageHeader from '../components/PageHeader';
 import RecorderExplainer from '../components/RecorderExplainer';
-import UplotChart from '../components/UplotChart';
-import CycleStatsBar from '../components/CycleStatsBar';
+import ChartPanel, { type ChartTrace } from '../components/ChartPanel';
 import SlavePositionBadge from '../components/SlavePositionBadge';
 import { useConnection } from '../contexts/ConnectionContext';
-import { cycleStats } from '../utils/cycleStats';
 import { DUMPS_FOLDER, userCacheBasename } from '../utils/userCache';
 import { btnOutline } from '../utils/styles';
 
@@ -177,14 +174,12 @@ export default function DataRecorderPage() {
 
   const flat = useMemo(() => (file ? flatten(file) : []), [file]);
 
-  // uPlot data for the selected series: x is microseconds elapsed since the first cycle (matching
-  // the live UplotChart), then one decoded value array per chosen object.
+  // The columns of the chosen objects: the time stamp of each cycle in epoch µs, then one decoded
+  // column per object, with NaN while its device was not exchanging. The chart counts the seconds
+  // from the first cycle, and its statistics of the cycle time read the time stamps, so they cover
+  // the recorded loop whichever objects are chosen.
   const chart = useMemo(() => {
-    const empty = {
-      data: [[]] as unknown as uPlot.AlignedData,
-      labels: [] as string[],
-      titles: [] as string[],
-    };
+    const empty = { columns: [] as Float64Array[], traces: [] as ChartTrace[] };
     if (!file) {
       return empty;
     }
@@ -192,22 +187,18 @@ export default function DataRecorderPage() {
     if (chosen.length === 0) {
       return empty;
     }
-    const tsUs = file.timestampsUs();
-    const t0 = tsUs.length > 0 ? tsUs[0] : 0;
-    const xs = Array.from(tsUs, (t) => t - t0);
-    const ys = chosen.map((e) => file.decodeSeries(e.entry));
+    const ys = chosen.map((e) =>
+      Float64Array.from(file.decodeSeries(e.entry), (v) => (v === null ? NaN : v)),
+    );
     return {
-      data: [xs, ...ys] as uPlot.AlignedData,
-      labels: chosen.map((e) =>
-        deviceParameterText(e.devicePosition, e.entry.index, e.entry.subindex),
-      ),
-      titles: chosen.map((e) => e.entry.name || ''),
+      columns: [file.timestampsUs(), ...ys],
+      traces: chosen.map((e, i): ChartTrace => ({
+        column: i + 1,
+        label: deviceParameterText(e.devicePosition, e.entry.index, e.entry.subindex),
+        title: e.entry.name || '',
+      })),
     };
   }, [file, flat, selected]);
-
-  // Cycle-time stats over the recording's own timestamps — same jitter readout as the live
-  // monitoring chart. Independent of which series are picked, so it reflects the recorded loop.
-  const stats = useMemo(() => (file ? cycleStats(file.timestampsUs()) : null), [file]);
 
   function toggle(key: string) {
     setSelected((prev) => {
@@ -399,11 +390,8 @@ export default function DataRecorderPage() {
               {file.header.devices.length} device{file.header.devices.length === 1 ? '' : 's'}
             </div>
 
-            {chart.labels.length > 0 ? (
-              <div>
-                <CycleStatsBar stats={stats} />
-                <UplotChart data={chart.data} labels={chart.labels} titles={chart.titles} />
-              </div>
+            {chart.traces.length > 0 ? (
+              <ChartPanel columns={chart.columns} traces={chart.traces} showCycleStats />
             ) : (
               <p className="text-sm text-grey-500">Select one or more objects below to plot.</p>
             )}

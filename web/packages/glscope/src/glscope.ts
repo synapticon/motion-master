@@ -26,6 +26,8 @@ import {
   COMPOSITE_FRAGMENT_SHADER_SOURCE,
   COMPOSITE_VERTEX_SHADER_SOURCE,
   COVER_CHANNELS,
+  COVER_GROUP,
+  COVER_IMAGES,
   coverSteps,
 } from './cover.ts';
 import {
@@ -1207,7 +1209,7 @@ const WIDE_X1 = 3;
 const WIDE_Y1 = 4;
 
 /**
- * The colour a wide trace is drawn with into the cover image. The wide shader then writes the
+ * The colour a wide trace is drawn with into a cover image. The wide shader then writes the
  * coverage of each pixel into every channel, and the colour mask keeps the channel of the trace.
  */
 const COVER_WHITE: Rgba = [1, 1, 1, 1];
@@ -1660,14 +1662,14 @@ export class Glscope {
    */
   private wideVertexArray!: WebGLVertexArrayObject;
   /**
-   * The cover image: an RGBA image the size of the canvas. Each wide trace of a group writes how
-   * much of each pixel it covers into one channel, and the composite pass lays the group onto the
-   * canvas. Its size follows the canvas in `prepareCover`. Set by `buildGpu`.
+   * The cover images: RGBA images the size of the canvas. Each wide trace of a group writes how
+   * much of each pixel it covers into one channel of one image, and the composite pass lays the
+   * group onto the canvas. Their size follows the canvas in `prepareCover`. Set by `buildGpu`.
    */
-  private coverTexture!: WebGLTexture;
-  /** The framebuffer that draws into the cover image. Set by `buildGpu`. */
-  private coverFramebuffer!: WebGLFramebuffer;
-  /** The width and height the cover image has now, in device pixels. 0 before the first draw. */
+  private coverTextures: WebGLTexture[] = [];
+  /** The framebuffer that draws into each cover image, in the same order. Set by `buildGpu`. */
+  private coverFramebuffers: WebGLFramebuffer[] = [];
+  /** The width and height the cover images have now, in device pixels. 0 before the first draw. */
   private coverSize: [number, number] = [0, 0];
   /** The program of the composite pass. Set by `buildGpu`. */
   private compositeProgram!: WebGLProgram;
@@ -1676,7 +1678,7 @@ export class Glscope {
   /** Where `u_count` of the composite program lives. Set by `buildGpu`. */
   private uCompositeCount!: WebGLUniformLocation | null;
   /** The colours of the traces of the open group, 4 floats each. Kept, so a draw allocates nothing. */
-  private readonly coverColors = new Float32Array(4 * COVER_CHANNELS);
+  private readonly coverColors = new Float32Array(4 * COVER_GROUP);
   /** The min/max pass on the GPU. Set by `buildGpu`. */
   private gpuReduction!: GpuReduction;
   /** The largest width and height of a texture on this GPU. Set by `buildGpu`. */
@@ -2121,11 +2123,13 @@ export class Glscope {
     this.uCompositeColors = gl.getUniformLocation(this.compositeProgram, 'u_colors');
     this.uCompositeCount = gl.getUniformLocation(this.compositeProgram, 'u_count');
     gl.useProgram(this.compositeProgram);
-    // The cover image is always on texture unit 0 when the composite pass runs.
-    gl.uniform1i(gl.getUniformLocation(this.compositeProgram, 'u_cover'), 0);
+    // Cover image n is always on texture unit n when the composite pass runs.
+    for (let image = 0; image < COVER_IMAGES; image++) {
+      gl.uniform1i(gl.getUniformLocation(this.compositeProgram, `u_cover${image}`), image);
+    }
     gl.useProgram(null);
-    this.coverTexture = gl.createTexture();
-    this.coverFramebuffer = gl.createFramebuffer();
+    this.coverTextures = Array.from({ length: COVER_IMAGES }, () => gl.createTexture());
+    this.coverFramebuffers = Array.from({ length: COVER_IMAGES }, () => gl.createFramebuffer());
     // The image of a lost context is gone, so the next draw makes it anew.
     this.coverSize = [0, 0];
   }
@@ -5567,7 +5571,7 @@ export class Glscope {
         const width = this.traces[index].width;
         return width === undefined || width === 1 ? null : (width * this.pixelRatio) / 2;
       });
-      /** Where each trace is drawn: onto the canvas, or into a channel of the cover image. */
+      /** Where each trace is drawn: onto the canvas, or into a channel of a cover image. */
       const steps = coverSteps(halfWidths.map((halfWidth) => halfWidth !== null));
       for (let place = 0; place < drawing.length; place++) {
         /** The place of the trace in the list of traces. */
@@ -5578,7 +5582,7 @@ export class Glscope {
         const range = this.scales.get(this.scaleName(trace))!.range;
         /** Half the width of a wide trace in device pixels, or `null` for a plain line. */
         const halfWidth = halfWidths[place];
-        /** The channel of the cover image for a wide trace, or `null` for a plain line. */
+        /** The channel of the cover images for a wide trace, or `null` for a plain line. */
         const channel = steps[place].channel;
         /** The colour. The theme's boost moves it toward white or black, for contrast. */
         const color = boostColor(this.traceColors[index], this.theme.boost);
@@ -5831,7 +5835,7 @@ export class Glscope {
   }
 
   /**
-   * Makes the cover image the size of the canvas. It is made anew only when the canvas changes
+   * Makes the cover images the size of the canvas. It is made anew only when the canvas changes
    * size, and after a context restore.
    *
    * @param gl The context.
@@ -5842,27 +5846,33 @@ export class Glscope {
     if (this.coverSize[0] === size[0] && this.coverSize[1] === size[1]) {
       return;
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.coverTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size[0], size[1], 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    // The composite pass reads each texel with texelFetch, but a texture without mipmaps is
-    // complete only with a filter that needs none.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.coverFramebuffer);
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
-      gl.TEXTURE_2D,
-      this.coverTexture,
-      0,
-    );
+    this.coverTextures.forEach((texture, image) => {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        size[0],
+        size[1],
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
+      // The composite pass reads each texel with texelFetch, but a texture without mipmaps is
+      // complete only with a filter that needs none.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.coverFramebuffers[image]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.coverSize = size;
   }
 
   /**
-   * Makes the next draw call of a wide trace write into one channel of the cover image.
+   * Makes the next draw call of a wide trace write into one channel of a cover image.
    *
    * Overlapping segments of one trace each cover a pixel, and blending each of them over the
    * canvas makes the edges darker than the line, and costs the GPU more than anything else in a
@@ -5870,12 +5880,17 @@ export class Glscope {
    * blends each pixel onto the canvas once per trace.
    *
    * @param gl The context.
-   * @param rect The rectangle of the lane. The first trace of a group clears it in the cover image.
-   * @param channel The channel of the trace.
+   * @param rect The rectangle of the lane. The first trace in each cover image clears it there.
+   * @param channel The channel of the trace, counted over all cover images.
    */
   private beginCover(gl: WebGL2RenderingContext, rect: PixelRect, channel: number): void {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.coverFramebuffer);
-    if (channel === 0) {
+    /** The colour channel of the trace in its cover image. */
+    const colorChannel = channel % COVER_CHANNELS;
+    gl.bindFramebuffer(
+      gl.FRAMEBUFFER,
+      this.coverFramebuffers[Math.floor(channel / COVER_CHANNELS)],
+    );
+    if (colorChannel === 0) {
       // A scissor limits the clear to the lane, the only part the composite pass reads.
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(rect.left, this.canvas.height - rect.top - rect.height, rect.width, rect.height);
@@ -5883,7 +5898,7 @@ export class Glscope {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.disable(gl.SCISSOR_TEST);
     }
-    gl.colorMask(channel === 0, channel === 1, channel === 2, channel === 3);
+    gl.colorMask(colorChannel === 0, colorChannel === 1, colorChannel === 2, colorChannel === 3);
     gl.blendEquation(gl.MAX);
   }
 
@@ -5899,7 +5914,7 @@ export class Glscope {
   }
 
   /**
-   * Lays the traces of a group from the cover image onto the canvas, in the lane of the viewport.
+   * Lays the traces of a group from the cover images onto the canvas, in the lane of the viewport.
    *
    * @param gl The context.
    * @param count The number of traces in the group. Their colours are in `coverColors`.
@@ -5908,12 +5923,21 @@ export class Glscope {
     gl.useProgram(this.compositeProgram);
     gl.uniform4fv(this.uCompositeColors, this.coverColors);
     gl.uniform1i(this.uCompositeCount, count);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.coverTexture);
+    // Every image is bound, also one the group does not use: WebGL refuses a draw when a sampler
+    // of the program sees a texture of another kind, such as the integer texture of the min/max
+    // pass, whether the shader reads it or not.
+    for (let image = 0; image < COVER_IMAGES; image++) {
+      gl.activeTexture(gl.TEXTURE0 + image);
+      gl.bindTexture(gl.TEXTURE_2D, this.coverTextures[image]);
+    }
     // The shader reads no attribute, so the draw needs no vertex array.
     gl.bindVertexArray(null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    // The loop ends on unit 0, which the rest of the drawing expects to be active.
+    for (let image = COVER_IMAGES - 1; image >= 0; image--) {
+      gl.activeTexture(gl.TEXTURE0 + image);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
   }
 
   /**
@@ -6189,8 +6213,8 @@ export class Glscope {
     gl.deleteVertexArray(this.wideVertexArray);
     gl.deleteBuffer(this.cornerBuffer);
     gl.deleteProgram(this.wide.program);
-    gl.deleteFramebuffer(this.coverFramebuffer);
-    gl.deleteTexture(this.coverTexture);
+    this.coverFramebuffers.forEach((framebuffer) => gl.deleteFramebuffer(framebuffer));
+    this.coverTextures.forEach((texture) => gl.deleteTexture(texture));
     gl.deleteProgram(this.compositeProgram);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.gl = null;

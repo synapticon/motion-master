@@ -121,7 +121,8 @@ each pixel it covers into an image off the canvas, and that image keeps the high
 each pixel. Then one pass lays the trace onto the canvas, so each pixel is blended once. Where
 segments overlap, which is most of the line when there are more rows than pixels, the edges stay
 as smooth as one segment and do not grow darker. Four traces share one such image, one per colour
-channel.
+channel, and one pass lays up to 16 traces from four images onto the canvas. The four images cost
+four bytes per pixel of the canvas each.
 
 | Option      | Default   | Meaning                                                                                                       |
 | ----------- | --------- | ------------------------------------------------------------------------------------------------------------- |

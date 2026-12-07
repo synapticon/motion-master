@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COVER_CHANNELS, coverSteps } from '../src/cover.ts';
+import { COVER_CHANNELS, COVER_GROUP, COVER_IMAGES, coverSteps } from '../src/cover.ts';
 
 describe('coverSteps', () => {
   it('gives a lane without traces no steps', () => {
@@ -17,12 +17,20 @@ describe('coverSteps', () => {
     expect(coverSteps([true])).toEqual([{ channel: 0, composite: true }]);
   });
 
-  it('groups wide traces that follow each other, up to one per channel', () => {
-    /** Six wide traces: a full group, then a group of two. */
-    const steps = coverSteps([true, true, true, true, true, true]);
-    expect(steps.map((step) => step.channel)).toEqual([0, 1, 2, 3, 0, 1]);
-    expect(steps.map((step) => step.composite)).toEqual([false, false, false, true, false, true]);
-    expect(COVER_CHANNELS).toBe(4);
+  it('groups wide traces that follow each other, up to one per channel of the cover images', () => {
+    expect(COVER_GROUP).toBe(COVER_CHANNELS * COVER_IMAGES);
+    /** Eighteen wide traces: a full group, then a group of two. */
+    const steps = coverSteps(Array.from({ length: COVER_GROUP + 2 }, () => true));
+    expect(steps.map((step) => step.channel)).toEqual([
+      ...Array.from({ length: COVER_GROUP }, (_, channel) => channel),
+      0,
+      1,
+    ]);
+    expect(steps.map((step) => step.composite)).toEqual([
+      ...Array.from({ length: COVER_GROUP }, (_, channel) => channel === COVER_GROUP - 1),
+      false,
+      true,
+    ]);
   });
 
   it('ends a group before a plain line, so the line lies above the traces before it', () => {
@@ -36,9 +44,14 @@ describe('coverSteps', () => {
   });
 
   it('lays every wide trace onto the canvas exactly once', () => {
-    for (let mask = 0; mask < 1 << 10; mask++) {
-      /** Ten traces, wide where the bit is set. */
-      const wide = Array.from({ length: 10 }, (_, bit) => (mask & (1 << bit)) !== 0);
+    /** Every 97th mask of 20 bits, and the mask with every trace wide. */
+    const masks = [
+      ...Array.from({ length: Math.ceil((1 << 20) / 97) }, (_, index) => index * 97),
+      (1 << 20) - 1,
+    ];
+    for (const mask of masks) {
+      /** Twenty traces, wide where the bit is set. */
+      const wide = Array.from({ length: 20 }, (_, bit) => (mask & (1 << bit)) !== 0);
       /** The steps. */
       const steps = coverSteps(wide);
       /** The channels of the open group, which a composite empties. */
@@ -53,6 +66,7 @@ describe('coverSteps', () => {
         }
         expect(step.channel).toBe(open.length);
         open.push(step.channel);
+        expect(open.length).toBeLessThanOrEqual(COVER_GROUP);
         if (step.composite) {
           open = [];
         }

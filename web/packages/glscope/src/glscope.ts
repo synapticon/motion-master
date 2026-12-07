@@ -23,6 +23,16 @@ import {
 } from './format.ts';
 import { columnRuns, lowerBound, reduceRuns, type RowSpan } from './reduce.ts';
 import {
+  changedBlocks,
+  createDataTexture,
+  gpuPyramidLayout,
+  INTS_PER_BLOCK,
+  packBlocks,
+  TEXTURE_WIDTH,
+  textureRows,
+  writeTexels,
+} from './gpu-pyramid.ts';
+import {
   buildPyramid,
   extendDirty,
   repairPyramid,
@@ -1605,6 +1615,8 @@ export class Glscope {
    * pointed at again in each draw call, because each call starts at another row.
    */
   private wideVertexArray!: WebGLVertexArrayObject;
+  /** The largest width and height of a texture on this GPU. Set by `buildGpu`. */
+  private maxTextureSize!: number;
   /** How two segments of a wide trace meet. */
   private joins: GlscopeJoins;
   /** Whether the edges of a wide trace are smoothed. */
@@ -1669,6 +1681,18 @@ export class Glscope {
    * per append.
    */
   private dirty: DirtyRun = { start: 0, count: 0 };
+  /**
+   * The GPU copy of each data column, x first, as a texture of 32-bit floats relative to the
+   * column's origin, slot by slot like the storage on the CPU. The reduction on the GPU reads it.
+   * A copy is made when a reduced draw first needs it, and `append` keeps it up to date. `null`, or
+   * missing, until then, and for a column too long for a texture.
+   */
+  private gpuValues: (WebGLTexture | null)[] = [];
+  /**
+   * The GPU copy of each column's pyramid, in the form of `packBlocks`. It is made with the
+   * pyramid on the CPU, and the repair of that pyramid updates it. `null`, or missing, until then.
+   */
+  private gpuPyramids: (WebGLTexture | null)[] = [];
   /**
    * The value each uploaded column is relative to, one per column, x first. The GPU computes in
    * 32-bit floats, which keep about 7 digits, so a large value such as a time in µs or a position
@@ -1968,6 +1992,10 @@ export class Glscope {
     this.uColor = gl.getUniformLocation(this.program, 'u_color');
     this.aX = gl.getAttribLocation(this.program, 'a_x');
     this.aY = gl.getAttribLocation(this.program, 'a_y');
+    this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    // The textures of a lost context are gone, so the next reduced draw makes them anew.
+    this.gpuValues = [];
+    this.gpuPyramids = [];
     this.columnBuffers = [];
     this.columnVertexArrays = [];
     this.reducedBuffer = gl.createBuffer();
@@ -4369,12 +4397,20 @@ export class Glscope {
     }
     // Only the kept rows are uploaded, into the slots the ring gave them.
     columns.forEach((column, index) => {
-      this.writeRingSlots(
-        gl,
-        this.columnBuffers[index],
-        Glscope.toFloats(column, first, rows, this.columnOrigins[index]),
-        slot,
-      );
+      /** The kept rows of the column, as the GPU holds them. */
+      const values = Glscope.toFloats(column, first, rows, this.columnOrigins[index]);
+      this.writeRingSlots(gl, this.columnBuffers[index], values, slot);
+      /** The GPU copy of the column, when a reduced draw made one. */
+      const texture = this.gpuValues[index];
+      if (texture) {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        /** The number of kept rows that fit before the end of the ring. */
+        const beforeEnd = Math.min(values.length, this.capacity - slot);
+        writeTexels(gl, slot, values.subarray(0, beforeEnd), 1, gl.RED, gl.FLOAT);
+        if (beforeEnd < values.length) {
+          writeTexels(gl, 0, values.subarray(beforeEnd), 1, gl.RED, gl.FLOAT);
+        }
+      }
     });
     this.requestDraw();
   }
@@ -4513,10 +4549,118 @@ export class Glscope {
     this.resetX();
   }
 
-  /** Drops every pyramid, for a change that replaces the data. The next reduced draw builds them. */
+  /**
+   * Drops every pyramid and every GPU copy, for a change that replaces the data. The next reduced
+   * draw builds them.
+   */
   private dropPyramids(): void {
     this.pyramids = [];
     this.dirty = { start: 0, count: 0 };
+    this.deleteGpuCopies();
+  }
+
+  /** Deletes the GPU copies of the columns and of their pyramids. */
+  private deleteGpuCopies(): void {
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    if (gl !== null && !this.contextLost) {
+      for (const texture of [...this.gpuValues, ...this.gpuPyramids]) {
+        if (texture) {
+          gl.deleteTexture(texture);
+        }
+      }
+    }
+    this.gpuValues = [];
+    this.gpuPyramids = [];
+  }
+
+  /**
+   * The GPU copy of a column, up to date with the rows. A missing copy is made from the storage,
+   * which holds every row so far.
+   *
+   * @param gl The context.
+   * @param column The index of the column. It must exist.
+   * @param span Where the rows lie in the storage.
+   * @returns The texture, or `null` when the column has more rows than a texture holds.
+   */
+  private gpuValuesOf(
+    gl: WebGL2RenderingContext,
+    column: number,
+    span: RowSpan,
+  ): WebGLTexture | null {
+    /** The copy, when one exists. */
+    const existing = this.gpuValues[column];
+    if (existing !== undefined) {
+      return existing;
+    }
+    /** The texture rows the column needs. */
+    const rows = textureRows(span.capacity);
+    if (rows > this.maxTextureSize) {
+      this.gpuValues[column] = null;
+      return null;
+    }
+    /** The texture. */
+    const texture = createDataTexture(gl, gl.R32F, rows);
+    writeTexels(
+      gl,
+      0,
+      Glscope.toFloats(this.columnStorage(column), 0, span.capacity, this.columnOrigins[column]),
+      1,
+      gl.RED,
+      gl.FLOAT,
+    );
+    this.gpuValues[column] = texture;
+    return texture;
+  }
+
+  /**
+   * The GPU copy of a column's pyramid, up to date with the rows. A missing copy is made from the
+   * pyramid on the CPU, after its repair.
+   *
+   * @param gl The context.
+   * @param column The index of the column. It must exist.
+   * @param span Where the rows lie in the storage.
+   * @returns The texture, or `null` when the pyramid needs more rows than a texture holds.
+   */
+  private gpuPyramidOf(
+    gl: WebGL2RenderingContext,
+    column: number,
+    span: RowSpan,
+  ): WebGLTexture | null {
+    /** The copy, when one exists. */
+    const existing = this.gpuPyramids[column];
+    if (existing !== undefined) {
+      return existing;
+    }
+    /** The pyramid on the CPU. */
+    const pyramid = this.pyramidOf(column, span);
+    /** Where its levels lie in the texture. */
+    const layout = gpuPyramidLayout(pyramid);
+    if (layout.rows > this.maxTextureSize) {
+      this.gpuPyramids[column] = null;
+      return null;
+    }
+    /** The texture. */
+    const texture = createDataTexture(gl, gl.RGBA32I, layout.rows);
+    pyramid.levels.forEach((level, index) => {
+      writeTexels(
+        gl,
+        layout.levelRows[index] * TEXTURE_WIDTH,
+        packBlocks(
+          pyramid,
+          this.columnStorage(column),
+          this.columnOrigins[column],
+          index,
+          0,
+          level.minSlot.length,
+        ),
+        INTS_PER_BLOCK,
+        gl.RGBA_INTEGER,
+        gl.INT,
+      );
+    });
+    this.gpuPyramids[column] = texture;
+    return texture;
   }
 
   /**
@@ -4538,9 +4682,39 @@ export class Glscope {
     if (this.dirty.count === 0) {
       return;
     }
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
     this.pyramids.forEach((pyramid, column) => {
-      if (pyramid !== null) {
-        repairPyramid(pyramid, this.columnStorage(column), this.dirty);
+      if (pyramid === null) {
+        return;
+      }
+      repairPyramid(pyramid, this.columnStorage(column), this.dirty);
+      /** The GPU copy of the pyramid, when one exists. */
+      const texture = this.gpuPyramids[column];
+      if (gl === null || !texture) {
+        return;
+      }
+      // Only the blocks over the dirty slots changed, so only they go up: a few blocks per level
+      // for the rows of one frame.
+      /** Where the levels lie in the texture. */
+      const layout = gpuPyramidLayout(pyramid);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      for (const blocks of changedBlocks(pyramid, this.dirty)) {
+        writeTexels(
+          gl,
+          layout.levelRows[blocks.level] * TEXTURE_WIDTH + blocks.first,
+          packBlocks(
+            pyramid,
+            this.columnStorage(column),
+            this.columnOrigins[column],
+            blocks.level,
+            blocks.first,
+            blocks.end,
+          ),
+          INTS_PER_BLOCK,
+          gl.RGBA_INTEGER,
+          gl.INT,
+        );
       }
     });
     this.dirty = { start: 0, count: 0 };
@@ -5307,6 +5481,13 @@ export class Glscope {
    */
   private reduceTraces(lanes: Lane[], span: RowSpan, view: View, columns: number): void {
     this.repairPyramids();
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    // Each column that a trace draws gets its GPU copies here, with the copy of x. From then on,
+    // `append` and the repair keep them up to date.
+    if (gl !== null) {
+      this.gpuValuesOf(gl, 0, span);
+    }
     /** The storage of the x column. */
     const x = this.columnStorage(0);
     // x is the same for every trace, so the rows of each pixel column are found once.
@@ -5339,6 +5520,10 @@ export class Glscope {
         });
         if (reduction.points.length < room) {
           reduction.points = new Float32Array(room);
+        }
+        if (gl !== null) {
+          this.gpuValuesOf(gl, column, span);
+          this.gpuPyramidOf(gl, column, span);
         }
         reduction.originY = this.columnOrigins[column];
         reduction.count = reduceRuns(
@@ -5689,6 +5874,7 @@ export class Glscope {
       this.overlayFrame = null;
     }
     this.prepareColumns(gl, 0);
+    this.deleteGpuCopies();
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);

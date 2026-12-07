@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildPyramid, PYRAMID_BLOCK, queryMinMax } from '../src/pyramid.ts';
+import {
+  buildPyramid,
+  extendDirty,
+  PYRAMID_BLOCK,
+  queryMinMax,
+  repairPyramid,
+  updatePyramid,
+} from '../src/pyramid.ts';
 
 /**
  * The answer of a walk through every slot of a run, with the rule of `reduceMinMax`: the first
@@ -141,6 +148,83 @@ describe('queryMinMax', () => {
           queryMinMax(pyramid, y, first, end, out);
           expect([out[0], out[1]], `${length} slots, run ${first}..${end}`).toEqual(
             walk(y, first, end),
+          );
+        }
+      }
+    }
+  });
+});
+
+describe('extendDirty', () => {
+  it('starts a run at the first new rows', () => {
+    expect(extendDirty({ start: 0, count: 0 }, 5, 3, 10)).toEqual({ start: 5, count: 3 });
+  });
+
+  it('adds rows that continue the run, also past the end of the storage', () => {
+    expect(extendDirty({ start: 5, count: 3 }, 8, 4, 10)).toEqual({ start: 5, count: 7 });
+  });
+
+  it('covers every slot once the rows reach the capacity', () => {
+    expect(extendDirty({ start: 5, count: 7 }, 2, 6, 10)).toEqual({ start: 5, count: 10 });
+    expect(extendDirty({ start: 0, count: 0 }, 4, 12, 10)).toEqual({ start: 4, count: 10 });
+  });
+
+  it('covers every slot for rows that do not continue the run', () => {
+    expect(extendDirty({ start: 5, count: 3 }, 0, 1, 10)).toEqual({ start: 5, count: 10 });
+  });
+
+  it('ignores no rows', () => {
+    const run = { start: 5, count: 3 };
+    expect(extendDirty(run, 9, 0, 10)).toBe(run);
+  });
+});
+
+describe('updatePyramid', () => {
+  it('refills the blocks over the run on every level', () => {
+    const y = new Float64Array(80).fill(1);
+    const pyramid = buildPyramid(y, y.length);
+    y[70] = 9;
+    y[71] = NaN;
+    updatePyramid(pyramid, y, 70, 72);
+    expect(pyramid).toEqual(buildPyramid(y, y.length));
+  });
+
+  it('finds the new largest value when the old one is replaced', () => {
+    const y = new Float64Array([1, 9, 1, 1, 1, 1, 1, 1, 1, 1]);
+    const pyramid = buildPyramid(y, y.length);
+    y[1] = 2;
+    updatePyramid(pyramid, y, 1, 2);
+    expect(pyramid).toEqual(buildPyramid(y, y.length));
+  });
+});
+
+describe('repairPyramid', () => {
+  it('equals a pyramid built from scratch after random appends into a ring', () => {
+    const next = random(274);
+    for (const capacity of [1, 7, 8, 9, 64, 65, 600]) {
+      /** The storage of the ring. Slots that no row reached yet hold 0. */
+      const y = new Float64Array(capacity);
+      const pyramid = buildPyramid(y, capacity);
+      /** The slot the next row goes to. */
+      let write = 0;
+      let run = { start: 0, count: 0 };
+      for (let append = 0; append < 300; append++) {
+        /** The number of new rows, now and then more than the ring holds. */
+        const rows = 1 + Math.floor(next() * (next() < 0.05 ? 2 * capacity : 20));
+        /** The rows the ring keeps: the newest, at most the capacity. */
+        const kept = Math.min(rows, capacity);
+        /** The slot of the first kept row. */
+        const slot = (write + rows - kept) % capacity;
+        for (let row = 0; row < kept; row++) {
+          y[(slot + row) % capacity] = next() < 0.01 ? NaN : Math.floor(next() * 7) - 3;
+        }
+        write = (write + rows) % capacity;
+        run = extendDirty(run, slot, kept, capacity);
+        if (next() < 0.3) {
+          repairPyramid(pyramid, y, run);
+          run = { start: 0, count: 0 };
+          expect(pyramid, `capacity ${capacity}, append ${append}`).toEqual(
+            buildPyramid(y, capacity),
           );
         }
       }

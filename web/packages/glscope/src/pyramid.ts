@@ -110,6 +110,104 @@ export function queryMinMax(
 }
 
 /**
+ * The slots of a ring that new rows wrote since its pyramids were last repaired. Rows go into a
+ * ring one after the other, so the slots form one run, which can wrap past the end of the storage.
+ */
+export interface DirtyRun {
+  /** The first slot of the run. */
+  start: number;
+  /**
+   * The number of slots of the run, from 0 to the capacity. The capacity means every slot, and a
+   * repair then refills the whole pyramid.
+   */
+  count: number;
+}
+
+/**
+ * Adds the slots of new rows to a dirty run.
+ *
+ * @param run The run so far.
+ * @param slot The slot of the first new row.
+ * @param count The number of new rows that the ring keeps.
+ * @param capacity The number of slots of the ring.
+ * @returns The new run. Rows that do not continue the run, which an append does not do, make it
+ *   cover every slot, so that the next repair is correct in any case.
+ */
+export function extendDirty(
+  run: DirtyRun,
+  slot: number,
+  count: number,
+  capacity: number,
+): DirtyRun {
+  if (count <= 0) {
+    return run;
+  }
+  if (run.count === 0) {
+    return { start: slot, count: Math.min(count, capacity) };
+  }
+  if (slot !== (run.start + run.count) % capacity) {
+    return { start: run.start, count: capacity };
+  }
+  return { start: run.start, count: Math.min(run.count + count, capacity) };
+}
+
+/**
+ * Refills the blocks of a pyramid that lie over a run of slots, on every level, after new values
+ * went into those slots. The rest of the pyramid stays as it is.
+ *
+ * A block is read again from its slots or its blocks below, not compared with the new values only:
+ * a new value can replace the one that was the smallest or the largest of its block.
+ *
+ * @param pyramid The pyramid of the column.
+ * @param y The storage of the column, with the new values in it.
+ * @param first The first slot that changed.
+ * @param end The slot after the last slot that changed, at most `pyramid.slots`. The run must not
+ *   wrap.
+ */
+export function updatePyramid(pyramid: Pyramid, y: Float64Array, first: number, end: number): void {
+  if (first >= end || pyramid.levels.length === 0) {
+    return;
+  }
+  /** The first block of the current level that lies over the run. */
+  let low = Math.floor(first / PYRAMID_BLOCK);
+  /** The last block of the current level that lies over the run. */
+  let high = Math.floor((end - 1) / PYRAMID_BLOCK);
+  for (let block = low; block <= high; block++) {
+    fillFromSlots(pyramid.levels[0], block, y, pyramid.slots);
+  }
+  for (let level = 1; level < pyramid.levels.length; level++) {
+    low = Math.floor(low / PYRAMID_BLOCK);
+    high = Math.floor(high / PYRAMID_BLOCK);
+    for (let block = low; block <= high; block++) {
+      fillFromBlocks(pyramid.levels[level], block, pyramid.levels[level - 1], y);
+    }
+  }
+}
+
+/**
+ * Repairs a pyramid after the slots of a dirty run changed. A run that wraps is repaired in its two
+ * parts, and a run of every slot refills the whole pyramid without allocating a new one.
+ *
+ * @param pyramid The pyramid of the column. It covers every slot of the ring.
+ * @param y The storage of the column, with the new values in it.
+ * @param run The slots that changed.
+ */
+export function repairPyramid(pyramid: Pyramid, y: Float64Array, run: DirtyRun): void {
+  /** The number of slots of the ring. */
+  const capacity = pyramid.slots;
+  if (run.count >= capacity) {
+    updatePyramid(pyramid, y, 0, capacity);
+    return;
+  }
+  /** The slot after the last slot of the run, before a wrap. */
+  const end = run.start + run.count;
+  updatePyramid(pyramid, y, run.start, Math.min(end, capacity));
+  if (end > capacity) {
+    updatePyramid(pyramid, y, 0, end - capacity);
+  }
+}
+
+/**
  * Adds one block to the answer of a query: whole when it lies inside the run and holds no `NaN`,
  * otherwise through its blocks on the level below, or through its slots on the first level.
  *

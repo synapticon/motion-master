@@ -1887,7 +1887,7 @@ export default function App() {
       <PageHeader
         eyebrow="glscope"
         title="Demo"
-        description="A time-series chart that draws with WebGL2."
+        description="High-performance WebGL2 time-series charting library."
       />
       <p className="px-8 pt-4 text-sm">
         {/* BASE_URL is the base of the demo, so the link works where the demo is deployed. */}

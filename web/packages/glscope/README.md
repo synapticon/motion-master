@@ -115,8 +115,8 @@ the ring in one step, and the view follows the newest row again. `resetX()`, `re
 | A zoom, a pan or a selection holds x | Follows the data again, with no pause. |
 
 `dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
-the drawn points, whether the chart follows the data, whether it is paused, and how many rows the
-pause collected.
+the drawn points, whether the chart follows the data, whether it is paused, how many rows the
+pause collected, the number of draws, and the CPU time of the last draw.
 
 `copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
 first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
@@ -299,6 +299,24 @@ then names the group of its limit, such as `Drive 2 · Software position limit 8
 one group. `'always'` names it in every lane, and `'never'` in none. A limit without a group is
 never named.
 
+## Draw statistics
+
+`showStats` shows a label in the top right corner of the plot, such as
+`60 draws/s · CPU 0.4 ms · GPU 3.1 ms`. It is off by default. `setShowStats` turns it on and off.
+
+- **draws/s** is the number of draws in the last second. The chart draws only after a change, such
+  as new rows or a move of the view. An idle chart shows 0, and a chart with live data shows the
+  rate of the screen, often 60. A lower rate with live data means that the chart or the page cannot
+  keep up.
+- **CPU** is the mean time of `draw` in the last second. It counts only the time to give the work
+  to WebGL, because the GPU runs it later.
+- **GPU** is the mean time the GPU took for a draw in the last second. It needs the WebGL extension
+  `EXT_disjoint_timer_query_webgl2`. Firefox and Safari often do not offer it, and the label then
+  shows `–`. A result comes back some frames after its draw, so the measurement adds no wait.
+
+WebGL runs one timer query at a time. A page that times `draw` with its own query keeps its
+measurement, and the chart then measures no GPU time for that draw.
+
 ## Themes, formats and locale
 
 `lightTheme` and `darkTheme` hold every colour that is not a trace, and the font. A page can copy
@@ -394,6 +412,7 @@ valid. The chart then keeps the value it had.
 | `limitGrain`         | 0.6                          | `setLimitGrain`                                              |
 | `limitFadeHeight`    | 48 CSS px                    | `setLimitFadeHeight`                                         |
 | `limitFadeAlpha`     | 0.15                         | `setLimitFadeAlpha`                                          |
+| `showStats`          | off                          | `setShowStats`                                               |
 
 The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `pause`,
 `resume`, `resetView`, `resetX`, `resetScale`, `fitY` and `clearCursors`.

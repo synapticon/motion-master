@@ -75,6 +75,7 @@ export const OPTION_SETTERS: { [K in SettableOption]-?: Setter<K> } = {
   limitGrain: (target, value) => target.setLimitGrain(value),
   limitFadeHeight: (target, value) => target.setLimitFadeHeight(value),
   limitFadeAlpha: (target, value) => target.setLimitFadeAlpha(value),
+  showStats: (target, value) => target.setShowStats(value),
 };
 
 /** The settable options, in the order of `OPTION_SETTERS`. */

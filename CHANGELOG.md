@@ -19,6 +19,13 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- glscope shows its draw statistics (#267). With `showStats` on, a label in the top right corner of
+  the plot shows the draws in the last second and the mean CPU and GPU time of a draw. The GPU time
+  needs `EXT_disjoint_timer_query_webgl2`. `dataInfo` reports the number of draws and the CPU time
+  of the last draw.
+
 ## [6.0.0-alpha.134] - 2026-12-07
 
 ### Added

@@ -14,6 +14,7 @@ import {
   type GlscopeLimitGroups,
 } from './limits.ts';
 import { ColumnRing, DEFAULT_RING_CAPACITY } from './ring.ts';
+import { DrawStats, formatStats, GpuTimer, STATS_WINDOW_MS } from './stats.ts';
 import {
   siTickFormat,
   formatX,
@@ -308,6 +309,13 @@ export interface GlscopeOptions {
    * `setLimitFadeAlpha` changes it.
    */
   limitFadeAlpha?: number;
+  /**
+   * Whether the chart shows its draw statistics in the top right corner of the plot: the draws in
+   * the last second, and the mean CPU and GPU time of a draw. The chart draws only after a change,
+   * so an idle chart shows 0 draws/s. The GPU time needs `EXT_disjoint_timer_query_webgl2`, and
+   * shows `–` without it. Off when not set. `setShowStats` changes it.
+   */
+  showStats?: boolean;
 }
 
 /**
@@ -615,6 +623,10 @@ export interface GlscopeDataInfo {
   paused: boolean;
   /** The number of rows collected during the pause, at most the capacity. 0 without a pause. */
   pendingRows: number;
+  /** The number of draws since the chart was made. */
+  draws: number;
+  /** The CPU time of the last draw, in ms. 0 before the first draw. */
+  drawMs: number;
 }
 
 /**
@@ -1713,6 +1725,21 @@ export class Glscope {
   private limitFadeHeight: number;
   /** The strength of the gradient of a limit at its line. */
   private limitFadeAlpha: number;
+  /** Whether the draw statistics are shown. */
+  private showStats: boolean;
+  /** The CPU and GPU times of the last second, counted while the statistics are shown. */
+  private readonly drawStats = new DrawStats();
+  /** The GPU timer of the context. A lost context gets a new one. */
+  private gpuTimer!: GpuTimer;
+  /** The number of draws since the chart was made. */
+  private draws = 0;
+  /** The CPU time of the last draw, in ms. */
+  private lastDrawMs = 0;
+  /**
+   * The timer that draws the overlay once more after a second without a draw, so the statistics
+   * fall to 0 on an idle chart. `null` when none is set.
+   */
+  private statsTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * The canvas the gradient of one limit is drawn on first, so the grain removes alpha from the
    * gradient only. On the axes canvas it would also cut holes into the grid behind it. It is
@@ -1990,6 +2017,7 @@ export class Glscope {
       options.limitFadeAlpha ?? DEFAULT_LIMIT_FADE_ALPHA,
       'limit fade alpha',
     );
+    this.showStats = options.showStats ?? false;
 
     // The root is positioned, so the canvases can lie on top of each other inside it. Each canvas
     // is a block, which removes the gap that an inline element leaves below itself. The canvases
@@ -2135,6 +2163,7 @@ export class Glscope {
    * @throws When a shader does not compile, or when the program does not link.
    */
   private buildGpu(gl: WebGL2RenderingContext): void {
+    this.gpuTimer = new GpuTimer(gl);
     this.program = linkProgram(gl, VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE);
     this.uMin = gl.getUniformLocation(this.program, 'u_min');
     this.uMax = gl.getUniformLocation(this.program, 'u_max');
@@ -2229,6 +2258,8 @@ export class Glscope {
     }
     event.preventDefault();
     this.contextLost = true;
+    // The queries of the lost context are invalid. The restore makes a new timer.
+    this.gpuTimer.destroy(this.gl);
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
       this.frame = null;
@@ -4186,9 +4217,70 @@ export class Glscope {
    * the trace is drawn as the min and max of each pixel column, so it can sit inside the band.
    */
   private drawOverlay(): void {
+    this.overlayContext.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    this.drawPointer();
+    // The statistics come last, so no label covers them.
+    if (this.showStats) {
+      this.drawStatsLabel();
+    }
+  }
+
+  /**
+   * Draws the draw statistics in the top right corner of the first lane, on the background of a
+   * label. The GPU times that came back since the last draw count first.
+   */
+  private drawStatsLabel(): void {
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    /** The first lane. */
+    const first = this.lastLanes[0];
+    if (gl === null || first === undefined) {
+      return;
+    }
+    this.collectGpuTimes(gl);
     /** The 2D context of the overlay. */
     const context = this.overlayContext;
-    context.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    /** The device pixels per CSS pixel. */
+    const ratio = this.pixelRatio;
+    /** The space beside the text, in device pixels. */
+    const padding = this.hoverLabelPadding * ratio;
+    /** The height of the label, in device pixels. */
+    const height = this.hoverLabelHeight * ratio;
+    /** The text. */
+    const text = formatStats(this.drawStats.summary(performance.now()), this.locale);
+    context.font = `${this.theme.fontSize * ratio}px ${this.theme.fontFamily}`;
+    context.textBaseline = 'middle';
+    context.textAlign = 'left';
+    /** The width of the label, in device pixels. */
+    const width = context.measureText(text).width + 2 * padding;
+    /** The left edge of the label. */
+    const left = first.rect.left + first.rect.width - width;
+    context.fillStyle = this.theme.labelBackground;
+    context.fillRect(left, first.rect.top, width, height);
+    context.fillStyle = this.theme.axisText;
+    context.fillText(text, left + padding, first.rect.top + height / 2);
+  }
+
+  /**
+   * Adds the GPU times that came back to the statistics.
+   *
+   * @param gl The context.
+   */
+  private collectGpuTimes(gl: WebGL2RenderingContext): void {
+    /** The time now. */
+    const now = performance.now();
+    for (const ms of this.gpuTimer.collect(gl)) {
+      this.drawStats.recordGpu(now, ms);
+    }
+  }
+
+  /**
+   * Draws the cursors, and the selection or the hover line with its points and labels. The overlay
+   * is clear when it starts.
+   */
+  private drawPointer(): void {
+    /** The 2D context of the overlay. */
+    const context = this.overlayContext;
     this.drawCursors();
     if (this.selection !== null) {
       // The hover line and its labels would hide the edges of the selection.
@@ -4769,6 +4861,8 @@ export class Glscope {
       following: this.xRange === null,
       paused: this.paused,
       pendingRows: this.pending?.length ?? 0,
+      draws: this.draws,
+      drawMs: this.lastDrawMs,
     };
   }
 
@@ -5545,6 +5639,22 @@ export class Glscope {
     this.showLimits = on;
     this.requestDraw();
   }
+  /**
+   * Shows or hides the draw statistics in the top right corner of the plot.
+   *
+   * @param on Whether the statistics are shown.
+   */
+  setShowStats(on: boolean): void {
+    if (on && !this.showStats) {
+      this.drawStats.clear();
+    }
+    this.showStats = on;
+    if (!on && this.statsTimer !== null) {
+      clearTimeout(this.statsTimer);
+      this.statsTimer = null;
+    }
+    this.requestOverlay();
+  }
 
   /**
    * Changes when a limit label names the group of its limit, and draws in the next frame.
@@ -5732,6 +5842,44 @@ export class Glscope {
    * context away, it draws nothing.
    */
   draw(): void {
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    if (gl === null || this.contextLost || gl.isContextLost()) {
+      return;
+    }
+    if (this.showStats) {
+      this.collectGpuTimes(gl);
+      this.gpuTimer.begin(gl);
+    }
+    /** The start of the draw. */
+    const start = performance.now();
+    this.drawChart();
+    /** The end of the WebGL calls on the CPU. The GPU runs them later. */
+    const end = performance.now();
+    this.draws++;
+    this.lastDrawMs = end - start;
+    if (this.showStats) {
+      this.gpuTimer.end(gl);
+      this.drawStats.recordDraw(end, this.lastDrawMs);
+      this.restartStatsTimer();
+    }
+  }
+
+  /** Draws the overlay once more a second after the last draw, so an idle chart shows 0 draws/s. */
+  private restartStatsTimer(): void {
+    if (this.statsTimer !== null) {
+      clearTimeout(this.statsTimer);
+    }
+    this.statsTimer = setTimeout(() => {
+      this.statsTimer = null;
+      this.requestOverlay();
+    }, STATS_WINDOW_MS);
+  }
+
+  /**
+   * Draws the chart for `draw`: clears the canvas, then draws the traces.
+   */
+  private drawChart(): void {
     /** The context, or `null` after `destroy`. */
     const gl = this.gl;
     // The browser sends the loss event after the context is already gone, so a draw in between
@@ -6433,6 +6581,10 @@ export class Glscope {
       clearTimeout(this.shrinkTimer);
       this.shrinkTimer = null;
     }
+    if (this.statsTimer !== null) {
+      clearTimeout(this.statsTimer);
+      this.statsTimer = null;
+    }
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
       this.frame = null;
@@ -6443,6 +6595,7 @@ export class Glscope {
     }
     this.prepareColumns(gl, 0);
     this.deleteGpuCopies();
+    this.gpuTimer.destroy(gl);
     this.gpuReduction.destroy(gl);
     gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);

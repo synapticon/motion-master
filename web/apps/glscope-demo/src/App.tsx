@@ -1451,6 +1451,7 @@ export default function App() {
   const [joins, setJoins] = useState<GlscopeJoins>('round');
   // Whether the edges of a wide trace are smoothed.
   const [antialias, setAntialias] = useState(true);
+  const [showStats, setShowStats] = useState(true);
   // The scales as typed, and the scales of the chart: one per quantity in use.
   const [scaleRows, setScaleRows] = useState(DEFAULT_SCALE_ROWS);
   const [scales, setScales] = useState(() => toScales(DEFAULT_SCALE_ROWS, 1));
@@ -1959,6 +1960,14 @@ export default function App() {
             />
             Antialias
           </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={showStats}
+              onChange={(event) => setShowStats(event.target.checked)}
+            />
+            Draw statistics
+          </label>
           <label className="flex flex-col gap-1 text-xs text-grey-600">
             Layout
             <select
@@ -2150,6 +2159,7 @@ export default function App() {
           reductionThreshold={reductionThreshold}
           joins={joins}
           antialias={antialias}
+          showStats={showStats}
           yTickFormat={Y_FORMATS[yFormatName]}
           xScale={Number(xScaleText)}
           xUnit={xUnit}

@@ -1,4 +1,63 @@
 /* The entire design system — Tailwind, design tokens, fonts, base layer — comes from
    the shared package. An app that needs to diverge can drop this import and define
    its own theme instead. */
-@import "@synapticon/ui/theme.css";
+@import '@synapticon/ui/theme.css';
+
+/* The shared package has no dark theme. The demo has one of its own: the class `dark` on the root
+   element, which `page-theme.ts` sets, turns on every `dark:` style. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* A short window, such as a phone held sideways, gets a smaller header, a bar that scrolls away and
+   a chart that fits the window, so the chart and its buttons fit on one screen. */
+@custom-variant short (@media (max-height: 500px));
+
+/* `color-scheme` gives the form controls of the browser, such as a select list and the arrows of
+   a number field, their dark form. */
+html.dark {
+  color-scheme: dark;
+  color: var(--color-grey-100);
+  background-color: var(--color-grey-900);
+}
+
+/* The line under the page header. */
+html.dark .border-grey-200 {
+  border-color: var(--color-grey-800);
+}
+
+/* A help popover opens below its "?" button, with its right edge at the right edge of the button,
+   and moves to the other side where the window has no room. A browser without anchor positioning
+   shows it in the middle of the window, where the browser puts a popover by default. */
+@supports (position-area: bottom) {
+  .help-popover {
+    inset: auto;
+    margin: 4px 0;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block, flip-inline;
+  }
+}
+
+/* Every colour change of the page fades, such as a hover and a tab that gets selected. The rule is
+   in the base layer, so a transition class on an element still wins. A switch of the theme does not
+   fade: see the rule after this one. The chart draws on a canvas, so its own colours change at
+   once. */
+@layer base {
+  @media (prefers-reduced-motion: no-preference) {
+    *,
+    ::before,
+    ::after {
+      transition-property:
+        color, background-color, border-color, outline-color, text-decoration-color, fill, stroke;
+      transition-duration: 150ms;
+      transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+  }
+}
+
+/* `applyPageTheme` sets this class for the frames of a theme switch, so the whole page changes at
+   once, also the elements whose own class sets a transition. */
+html.theme-switch,
+html.theme-switch *,
+html.theme-switch ::before,
+html.theme-switch ::after {
+  transition: none !important;
+}

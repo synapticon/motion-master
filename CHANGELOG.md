@@ -32,6 +32,17 @@ the HTTP/WebSocket API may break between any two alphas.
 - glscope takes the option `fitMargin`: the room that Fit y and an auto range leave on each side of
   the data, as a share of its range. It is 0.05 by default, the margin that was fixed before.
 
+### Changed
+
+- The glscope demo groups its controls in tabs under the chart and explains each one (#279). Each
+  tab starts with the terms it uses. Each control has one sentence under it and a help button with
+  more detail. The chart runs when the page opens. The Data tab sets how often live data goes to the
+  chart. "Scale per drive" on the Data tab gives each drive its own scale per quantity, so a y zoom
+  in the lane of one drive does not change the lanes of the other drives. A switch at the top
+  selects the light or the dark theme, starts from the theme of the operating system, and keeps the
+  choice for the next visit. The buttons under the chart show the key of their action, and the Keys
+  tab changes it.
+
 ### Fixed
 
 - glscope keeps the text of its axes inside the chart at a larger font size. The width of a y axis,

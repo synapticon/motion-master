@@ -25,6 +25,23 @@ the HTTP/WebSocket API may break between any two alphas.
   the plot shows the draws in the last second and the mean CPU and GPU time of a draw. The GPU time
   needs `EXT_disjoint_timer_query_webgl2`. `dataInfo` reports the number of draws and the CPU time
   of the last draw.
+- glscope zooms an axis with Shift and a drag, for a mouse without a wheel. On a y axis, a drag up
+  zooms that scale in and a drag down zooms it out. On the x axis, a drag to the right zooms in. The
+  zoom keeps the value where the drag began in its place. A drag over the whole plot zooms 4 times
+  by default, and the option `dragZoomFactor` changes it.
+- glscope takes the option `fitMargin`: the room that Fit y and an auto range leave on each side of
+  the data, as a share of its range. It is 0.05 by default, the margin that was fixed before.
+
+### Fixed
+
+- glscope keeps the text of its axes inside the chart at a larger font size. The width of a y axis,
+  the height of the x axis, the room for a unit, the room per tick label and the height of a limit
+  label were fixed for a font size of 11 px, so a theme with 18 px cut off the y labels and the
+  units. They now grow with the `fontSize` of the theme.
+- glscope shows a selection in every lane that it zooms. Every lane shares x, so a selection of x
+  zooms every lane, but it showed only in the lane where the drag began. A selection of y zooms the
+  scales of its lane, and a scale has one range in every lane that shows it, so the selection now
+  also shows in the other lanes with one of those scales.
 
 ## [6.0.0-alpha.134] - 2026-12-07
 

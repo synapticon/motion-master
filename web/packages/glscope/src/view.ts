@@ -1,5 +1,5 @@
-// Zoom and pan of a range, such as the visible x or the range of a scale, and the notches of a
-// turn of the mouse wheel. These are pure functions, so the rules are tested without a canvas.
+// Zoom and pan of a range, such as the visible x or the range of a scale, the notches of a turn
+// of the mouse wheel, and the zoom of a drag with Shift held. These are pure functions, so the rules are tested without a canvas.
 
 /**
  * Zooms a range around a point. The point keeps its place in the range: the value under the mouse
@@ -40,6 +40,21 @@ export function panRange(range: readonly [number, number], share: number): [numb
   /** The distance to move. */
   const distance = (max - min) * share;
   return [min + distance, max + distance];
+}
+
+/**
+ * The zoom of a drag with Shift held, for `zoomRange`. A drag toward larger values, up or to the
+ * right, zooms in. The zoom changes smoothly with the distance, so a drag back to its start gives 1
+ * and the range it began with.
+ *
+ * @param distance How far the drag moved toward larger values, in pixels. Negative zooms out.
+ * @param size The height or the width of the plot, in pixels.
+ * @param factor The new width after a drag over the whole plot toward larger values, as a share
+ *   of the old width. A drag over the whole plot the other way divides by it.
+ * @returns The new width as a share of the width when the drag began.
+ */
+export function dragZoom(distance: number, size: number, factor: number): number {
+  return factor ** (distance / size);
 }
 
 /** The delta of one notch of the mouse wheel, in pixels, as browsers report it. */

@@ -1,5 +1,9 @@
 # glscope
 
+<!-- An absolute URL, so the logo shows on the npm page as well as on GitHub. -->
+
+![glscope logo](https://raw.githubusercontent.com/synapticon/motion-master/main/web/packages/glscope/logo.svg)
+
 glscope is a time-series chart for the browser. It draws the lines with WebGL2 and everything else
 with the Canvas 2D API. It is made for many traces of live or recorded data, for example the
 position, the velocity and the torque of eight servo drives at 1 kHz.

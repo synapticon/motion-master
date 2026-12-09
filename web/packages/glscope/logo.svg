@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- The glscope logo. Each bar is the range from the minimum to the maximum of the rows in one
+       pixel column, which is how glscope draws dense data. -->
+  <rect width="64" height="64" rx="12" fill="#e0004d"/>
+  <rect x="8" y="16.6" width="4.5" height="18.4" rx="2.25" fill="#fff"/>
+  <rect x="14.2" y="9" width="4.5" height="17.9" rx="2.25" fill="#fff"/>
+  <rect x="20.4" y="9" width="4.5" height="17.9" rx="2.25" fill="#fff"/>
+  <rect x="26.6" y="16.6" width="4.5" height="18.4" rx="2.25" fill="#fff"/>
+  <rect x="32.9" y="29" width="4.5" height="18.4" rx="2.25" fill="#fff"/>
+  <rect x="39.1" y="37.1" width="4.5" height="17.9" rx="2.25" fill="#fff"/>
+  <rect x="45.3" y="37.1" width="4.5" height="17.9" rx="2.25" fill="#fff"/>
+  <rect x="51.5" y="29" width="4.5" height="18.4" rx="2.25" fill="#fff"/>
+</svg>

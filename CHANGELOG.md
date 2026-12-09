@@ -31,6 +31,9 @@ the HTTP/WebSocket API may break between any two alphas.
   by default, and the option `dragZoomFactor` changes it.
 - glscope takes the option `fitMargin`: the room that Fit y and an auto range leave on each side of
   the data, as a share of its range. It is 0.05 by default, the margin that was fixed before.
+- glscope has a logo, `logo.svg`: white bars on a red square, each bar the range from the minimum
+  to the maximum of one pixel column, as glscope draws dense data. The README shows it, and the
+  demo and the benchmark page use it as their icon.
 
 ### Changed
 

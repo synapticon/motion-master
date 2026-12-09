@@ -25,6 +25,44 @@ the HTTP/WebSocket API may break between any two alphas.
   the plot shows the draws in the last second and the mean CPU and GPU time of a draw. The GPU time
   needs `EXT_disjoint_timer_query_webgl2`. `dataInfo` reports the number of draws and the CPU time
   of the last draw.
+- glscope zooms an axis with Shift and a drag, for a mouse without a wheel. On a y axis, a drag up
+  zooms that scale in and a drag down zooms it out. On the x axis, a drag to the right zooms in. The
+  zoom keeps the value where the drag began in its place. A drag over the whole plot zooms 4 times
+  by default, and the option `dragZoomFactor` changes it.
+- glscope takes the option `fitMargin`: the room that Fit y and an auto range leave on each side of
+  the data, as a share of its range. It is 0.05 by default, the margin that was fixed before.
+
+### Changed
+
+- A reset of glscope no longer ends a pause. During a pause, `resetX()`, `resetView()`, the reset
+  keys and a double-click go back to the visible x at the pause, so a reset undoes a zoom into the
+  paused rows. `resume()`, `toggleLive()` and the Space key end a pause.
+- The glscope demo groups its controls in tabs under the chart and explains each one (#279). Each
+  tab starts with the terms it uses. Each control has one sentence under it and a help button with
+  more detail. The chart runs when the page opens. The Data tab sets how often live data goes to the
+  chart. "Scale per drive" on the Data tab gives each drive its own scale per quantity, so a y zoom
+  in the lane of one drive does not change the lanes of the other drives. A switch at the top
+  selects the light or the dark theme, starts from the theme of the operating system, and keeps the
+  choice for the next visit. The buttons under the chart show the key of their action, and the Keys
+  tab changes it. The demo uses the units of a drive, such as increments for position and permille
+  for torque.
+- The glscope benchmark page is now `benchmark.html`, and it looks like the demo, with the same
+  header, bar and theme switch (#279). Each column header explains its value. A frame median that
+  does not fit 16.7 ms shows in red. During a run, the page shows the number of the case that runs
+  and the number of cases. The Markdown copy holds the rows and the draws per case. A complete run
+  gets a score from the slowest frame median with reduction on: Smooth fits 60 Hz, Usable fits
+  30 Hz, and Slow fits neither.
+
+### Fixed
+
+- glscope keeps the text of its axes inside the chart at a larger font size. The width of a y axis,
+  the height of the x axis, the room for a unit, the room per tick label and the height of a limit
+  label were fixed for a font size of 11 px, so a theme with 18 px cut off the y labels and the
+  units. They now grow with the `fontSize` of the theme.
+- glscope shows a selection in every lane that it zooms. Every lane shares x, so a selection of x
+  zooms every lane, but it showed only in the lane where the drag began. A selection of y zooms the
+  scales of its lane, and a scale has one range in every lane that shows it, so the selection now
+  also shows in the other lanes with one of those scales.
 
 ## [6.0.0-alpha.134] - 2026-12-07
 

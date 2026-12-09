@@ -62,7 +62,7 @@ import {
   type Pyramid,
 } from './pyramid.ts';
 import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
-import { panRange, wheelNotches, zoomRange } from './view.ts';
+import { dragZoom, panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
 import { boostColor, checkTheme, lightTheme, type GlscopeTheme } from './theme.ts';
 import { columnsToRows, rowsToColumns, type GlscopeRow } from './rows.ts';
@@ -270,6 +270,17 @@ export interface GlscopeOptions {
    * width. A notch away divides by it. 0.9 when not set. `setWheelZoomFactor` changes it.
    */
   wheelZoomFactor?: number;
+  /**
+   * The new width after a drag with Shift held over the whole height or width of the plot, on an
+   * axis, as a share of the old width. A drag up or to the right zooms in by it, and the other way
+   * divides by it. 0.25 when not set. `setDragZoomFactor` changes it.
+   */
+  dragZoomFactor?: number;
+  /**
+   * The room that Fit y and an auto range leave on each side of the data, as a share of the range
+   * of the data, from 0 to 1. 0.05 when not set. `setFitMargin` changes it.
+   */
+  fitMargin?: number;
   /**
    * The keys of some actions, each a list of `KeyboardEvent.code` values, over the default keys.
    * A key written `Shift+` and a code needs Shift. An empty list turns an action off. The y actions
@@ -684,8 +695,11 @@ const DEFAULT_MIN_X_SPAN = 1;
 /** The share of the width that one notch of the mouse wheel keeps when the page sets none. */
 const DEFAULT_WHEEL_ZOOM_FACTOR = 0.9;
 
-/** The margin that a fit of y leaves on each side, as a share of the range of the data. */
-const FIT_MARGIN = 0.05;
+/** The share of the width that a drag with Shift held over the whole plot keeps, by default. */
+const DEFAULT_DRAG_ZOOM_FACTOR = 0.25;
+
+/** The room that a fit of y leaves on each side when the page sets none, as a share of the range. */
+const DEFAULT_FIT_MARGIN = 0.05;
 
 /** About how many round steps an auto range holds. It widens to the next step on each side. */
 const AUTO_DIVISIONS = 20;
@@ -711,7 +725,7 @@ const LIMIT_FADE_STEPS = 20;
 /** The side of the grain tile, in grains. One grain is one CSS pixel. */
 const GRAIN_TILE = 128;
 
-/** The height of a limit label, in CSS pixels: one line of text with a little room. */
+/** The height of a limit label, in CSS pixels at the base font size: one line of text with a little room. */
 const LIMIT_LABEL_HEIGHT = 13;
 
 /** The gap between a limit line and its label, in CSS pixels. */
@@ -992,13 +1006,20 @@ function checkWindow(window: number): number {
   return window;
 }
 
-/** The width of one y axis, in CSS pixels: its line, its ticks and its numbers. */
+/**
+ * The font size that the sizes of the room for text are set for, in CSS pixels: the default font
+ * size of the themes. A theme with another font size scales them by its size over this one, so its
+ * numbers and labels keep their room. `textRoom` does it.
+ */
+const BASE_FONT_SIZE = 11;
+
+/** The width of one y axis, in CSS pixels at the base font size: its line, its ticks and its numbers. */
 const AXIS_WIDTH = 64;
 /** The room on a side without an axis, and above the plot, in CSS pixels. */
 const EDGE = 10;
-/** The room above the plot when an axis shows its unit there, in CSS pixels. */
+/** The room above the plot when an axis shows its unit there, in CSS pixels at the base font size. */
 const UNIT_ROOM = 24;
-/** The room below the plot for the x axis, in CSS pixels. */
+/** The room below the plot for the x axis, in CSS pixels at the base font size. */
 const X_AXIS_HEIGHT = 26;
 /** The gap between two lanes, in CSS pixels, when the options set none. */
 const DEFAULT_LANE_GAP = 12;
@@ -1064,11 +1085,11 @@ interface PixelRect {
   height: number;
 }
 
-/** About how much room one x label needs, in CSS pixels. It sets how many x ticks fit. */
+/** About how much room one x label needs, in CSS pixels at the base font size. It sets how many x ticks fit. */
 const X_LABEL_ROOM = 90;
-/** The smallest gap between two x labels, in CSS pixels. */
+/** The smallest gap between two x labels, in CSS pixels at the base font size. */
 const X_LABEL_GAP = 12;
-/** About how much room one y label needs, in CSS pixels. It sets how many y ticks fit. */
+/** About how much room one y label needs, in CSS pixels at the base font size. It sets how many y ticks fit. */
 const Y_LABEL_ROOM = 40;
 /** The length of a tick mark on an axis, in CSS pixels. */
 const TICK_LENGTH = 4;
@@ -1138,6 +1159,11 @@ interface ViewDrag {
   scales: Map<string, [number, number]>;
   /** The auto flag of each scale the drag moves, when the drag began. */
   autoBefore: Map<string, boolean>;
+  /**
+   * Whether the drag zooms instead of moving: a drag of an axis with Shift held when it began. It
+   * zooms around the value where it began.
+   */
+  zoom: boolean;
 }
 
 /**
@@ -1625,6 +1651,10 @@ export class Glscope {
   private minXSpan: number;
   /** The share of the width that one notch of the mouse wheel keeps. */
   private wheelZoomFactor: number;
+  /** The share of the width that a drag with Shift held over the whole plot keeps. */
+  private dragZoomFactor: number;
+  /** The room that a fit of y and an auto range leave on each side, as a share of the range. */
+  private fitMargin: number;
   /** The drag that moves the visible ranges, or `null` while there is none. */
   private viewDrag: ViewDrag | null = null;
   /** The drag that selects a range to zoom to, or `null` while there is none. */
@@ -1827,6 +1857,11 @@ export class Glscope {
    */
   private paused = false;
   /**
+   * The visible x at the pause, which a reset of x goes back to while the pause lasts. `null`
+   * without a pause, or when the chart had no view at the pause.
+   */
+  private pausedXRange: [number, number] | null = null;
+  /**
    * The rows that arrived during the pause, built at the first of them. It holds as many rows as
    * the ring, so it keeps the newest rows of a long pause. `null` while it holds no rows.
    */
@@ -1955,6 +1990,11 @@ export class Glscope {
       options.wheelZoomFactor ?? DEFAULT_WHEEL_ZOOM_FACTOR,
       'wheel zoom factor',
     );
+    this.dragZoomFactor = checkShare(
+      options.dragZoomFactor ?? DEFAULT_DRAG_ZOOM_FACTOR,
+      'drag zoom factor',
+    );
+    this.fitMargin = checkUnit(options.fitMargin ?? DEFAULT_FIT_MARGIN, 'fit margin');
     this.hoverDeltaGap = checkSize(
       options.hoverDeltaGap ?? DEFAULT_HOVER_DELTA_GAP,
       'hover delta gap',
@@ -2489,7 +2529,7 @@ export class Glscope {
     const room = (side: 'left' | 'right') => {
       /** The most axes any lane has on the side. */
       const count = Math.max(...laneScales.map((names) => this.axesOn(names, side).length));
-      return count > 0 ? count * AXIS_WIDTH : EDGE;
+      return count > 0 ? count * this.textRoom(AXIS_WIDTH) : EDGE;
     };
     /** Whether a lane shows a unit above it, so the room above it must hold a line of text. */
     const showsUnit = (names: string[]) =>
@@ -2504,14 +2544,16 @@ export class Glscope {
     const above = laneScales.map((names, index) => {
       /** The room without a unit. */
       const plain = index === 0 ? EDGE : this.laneGap;
-      return Math.round((showsUnit(names) ? Math.max(UNIT_ROOM, plain) : plain) * ratio);
+      return Math.round(
+        (showsUnit(names) ? Math.max(this.textRoom(UNIT_ROOM), plain) : plain) * ratio,
+      );
     });
     /** The left edge, rounded to a whole device pixel so that the frame and the viewport agree. */
     const left = Math.round(room('left') * ratio);
     /** The width shared by every lane. */
     const width = Math.max(0, this.canvas.width - left - Math.round(room('right') * ratio));
     /** The bottom edge of the last lane. */
-    const bottom = this.canvas.height - Math.round(X_AXIS_HEIGHT * ratio);
+    const bottom = this.canvas.height - Math.round(this.textRoom(X_AXIS_HEIGHT) * ratio);
     /** The height of every lane but the last, which takes what is left after rounding. */
     const even = Math.max(
       0,
@@ -2610,7 +2652,7 @@ export class Glscope {
         right: rect.left + rect.width - LIMIT_LABEL_INSET * ratio,
       },
       {
-        height: LIMIT_LABEL_HEIGHT * ratio,
+        height: this.textRoom(LIMIT_LABEL_HEIGHT) * ratio,
         gap: LIMIT_LABEL_GAP * ratio,
         margin: LIMIT_LABEL_MARGIN * ratio,
       },
@@ -2622,7 +2664,7 @@ export class Glscope {
       context.fillText(
         entry.text,
         places[index].right,
-        places[index].top + (LIMIT_LABEL_HEIGHT * ratio) / 2,
+        places[index].top + (this.textRoom(LIMIT_LABEL_HEIGHT) * ratio) / 2,
       );
     });
     context.restore();
@@ -2720,7 +2762,7 @@ export class Glscope {
     /** The largest visible x, from the origin, in `xUnit`. */
     const xMax = (view.xMax - origin) * this.xScale;
     /** The ticks so far. */
-    let result = ticks(xMin, xMax, width / (X_LABEL_ROOM * this.pixelRatio));
+    let result = ticks(xMin, xMax, width / (this.textRoom(X_LABEL_ROOM) * this.pixelRatio));
     // Each round at least doubles the step, so the loop ends within a few rounds: at the latest
     // when one tick or none is left.
     while (result.values.length > 1) {
@@ -2735,7 +2777,7 @@ export class Glscope {
       );
       /** The distance between two ticks, in device pixels. */
       const distance = (result.step / this.xScale / (view.xMax - view.xMin)) * width;
-      if (widest + X_LABEL_GAP * this.pixelRatio <= distance) {
+      if (widest + this.textRoom(X_LABEL_GAP) * this.pixelRatio <= distance) {
         break;
       }
       result = ticksWithStep(xMin, xMax, nextStep(result.step));
@@ -2800,7 +2842,7 @@ export class Glscope {
       context.fillRect(rect.left, rect.top, rect.width, rect.height);
       if (view !== null && xTicks !== null && rect.width > 0 && rect.height > 0) {
         /** The number of y ticks that fit: about one per `Y_LABEL_ROOM` CSS pixels. */
-        const yTickCount = rect.height / (Y_LABEL_ROOM * ratio);
+        const yTickCount = rect.height / (this.textRoom(Y_LABEL_ROOM) * ratio);
         /** The scales of the lane whose horizontal grid lines are drawn. */
         const gridScales = lane.scales.filter((name) =>
           gridShown(lane.scales, name, this.scales.get(name)!.grid),
@@ -2915,7 +2957,7 @@ export class Glscope {
     /** The ticks of the scale. */
     const yTicks = ticks(...range, tickCount);
     /** The distance of this axis from the plot, in device pixels. */
-    const offset = Math.round(place * AXIS_WIDTH * ratio);
+    const offset = Math.round(place * this.textRoom(AXIS_WIDTH) * ratio);
     // The axis line lies one pixel outside the border, so the two do not overlap.
     /** The x of the axis line. */
     const axisX = crisp(
@@ -2982,7 +3024,7 @@ export class Glscope {
 
   /**
    * The grid toggles: one cell below each y axis of the last lane, in the band of the x axis,
-   * which is empty there. Axes stack outward, `AXIS_WIDTH` each, as `drawYAxis` places them.
+   * which is empty there. Axes stack outward, one axis width each, as `drawYAxis` places them.
    *
    * @param lanes The lanes.
    * @returns The toggles. None when the toggles are off, or when the last lane has one scale,
@@ -2999,7 +3041,7 @@ export class Glscope {
     /** The plot area of the last lane. */
     const plot = last.rect;
     /** The width of one axis in device pixels. */
-    const width = AXIS_WIDTH * ratio;
+    const width = this.textRoom(AXIS_WIDTH) * ratio;
     /** The top of the cells: the bottom edge of the last lane. */
     const top = plot.top + plot.height;
     return (['left', 'right'] as const).flatMap((side) =>
@@ -3200,6 +3242,17 @@ export class Glscope {
   }
 
   /**
+   * Scales a size of the room for text from the base font size to the font size of the theme, so a
+   * larger font gets wider axes, a higher x axis and more room per tick label.
+   *
+   * @param size The size at the base font size, in CSS pixels.
+   * @returns The size at the font size of the theme, in CSS pixels.
+   */
+  private textRoom(size: number): number {
+    return (size * this.theme.fontSize) / BASE_FONT_SIZE;
+  }
+
+  /**
    * The part of the chart at a point: the plot of a lane, the x axis, or the column of a y axis.
    *
    * @param point The point, in device pixels.
@@ -3212,7 +3265,7 @@ export class Glscope {
       return null;
     }
     /** The width of the column of one y axis, in device pixels. */
-    const width = AXIS_WIDTH * this.pixelRatio;
+    const width = this.textRoom(AXIS_WIDTH) * this.pixelRatio;
     for (const lane of lanes) {
       /** The plot area of the lane. */
       const rect = lane.rect;
@@ -3259,6 +3312,7 @@ export class Glscope {
    * @param plot The plot area whose size turns a pixel distance into a share of a range.
    * @param moveX Whether the drag moves x.
    * @param scales The scales the drag moves.
+   * @param zoom Whether the drag zooms instead of moving.
    */
   private startViewDrag(
     event: PointerEvent,
@@ -3266,6 +3320,7 @@ export class Glscope {
     plot: PixelRect,
     moveX: boolean,
     scales: readonly string[],
+    zoom = false,
   ): void {
     /** The visible x now. */
     const view = moveX ? this.view() : null;
@@ -3279,6 +3334,7 @@ export class Glscope {
       xRangeBefore: this.xRange,
       scales: new Map(scales.map((name) => [name, [...this.scales.get(name)!.range]])),
       autoBefore: new Map(scales.map((name) => [name, this.scales.get(name)!.auto])),
+      zoom,
     };
     this.root.setPointerCapture(event.pointerId);
     this.root.style.cursor = 'grabbing';
@@ -3397,6 +3453,11 @@ export class Glscope {
    * mouse sets in the colour of the hover line, so that a light fill still shows them. A selection
    * of x shows its left and right edges, and a selection of y its top and bottom edges. The other
    * two edges lie on the edges of the plot, so a line there would add nothing.
+   *
+   * The selection shows in every lane it zooms. Every lane shares x, so a selection of x shows in
+   * every lane. A selection of y zooms the scales of its lane, and a scale has one range in every
+   * lane that shows it, so it shows in every lane that shares a scale with its lane, at the same
+   * share of the height.
    */
   private drawSelection(): void {
     /** The rectangle of the selection. */
@@ -3406,25 +3467,45 @@ export class Glscope {
     }
     /** The 2D context of the overlay. */
     const context = this.overlayContext;
+    /** The lane of the selection. */
+    const from = this.selection.lane;
+    /** The rectangles to fill, one in each lane that the selection zooms. */
+    const rects =
+      this.selection.direction === 'x'
+        ? this.lastLanes.map((lane) => ({ ...rect, top: lane.rect.top, height: lane.rect.height }))
+        : this.lastLanes
+            .filter((lane) => lane.scales.some((name) => from.scales.includes(name)))
+            .map((lane) => ({
+              ...rect,
+              top:
+                lane.rect.top + ((rect.top - from.rect.top) / from.rect.height) * lane.rect.height,
+              height: (rect.height / from.rect.height) * lane.rect.height,
+            }));
     context.fillStyle = this.theme.selection;
-    context.fillRect(rect.left, rect.top, rect.width, rect.height);
+    for (const part of rects) {
+      context.fillRect(part.left, part.top, part.width, part.height);
+    }
     context.strokeStyle = this.theme.hoverLine;
     context.lineWidth = 1;
     context.beginPath();
     if (this.selection.direction === 'x') {
       /** The x of the left and the right edge, on the middle of a pixel, so each line is sharp. */
       const [left, right] = [crisp(rect.left), crisp(rect.left) + Math.round(rect.width)];
-      context.moveTo(left, rect.top);
-      context.lineTo(left, rect.top + rect.height);
-      context.moveTo(right, rect.top);
-      context.lineTo(right, rect.top + rect.height);
+      for (const part of rects) {
+        context.moveTo(left, part.top);
+        context.lineTo(left, part.top + part.height);
+        context.moveTo(right, part.top);
+        context.lineTo(right, part.top + part.height);
+      }
     } else {
-      /** The y of the top and the bottom edge, on the middle of a pixel, so each line is sharp. */
-      const [top, bottom] = [crisp(rect.top), crisp(rect.top) + Math.round(rect.height)];
-      context.moveTo(rect.left, top);
-      context.lineTo(rect.left + rect.width, top);
-      context.moveTo(rect.left, bottom);
-      context.lineTo(rect.left + rect.width, bottom);
+      for (const part of rects) {
+        /** The y of the top and the bottom edge, on the middle of a pixel, so each line is sharp. */
+        const [top, bottom] = [crisp(part.top), crisp(part.top) + Math.round(part.height)];
+        context.moveTo(part.left, top);
+        context.lineTo(part.left + part.width, top);
+        context.moveTo(part.left, bottom);
+        context.lineTo(part.left + part.width, bottom);
+      }
     }
     context.stroke();
   }
@@ -3439,6 +3520,10 @@ export class Glscope {
     if (drag === null || mouse === null) {
       return;
     }
+    if (drag.zoom) {
+      this.zoomViewDrag(drag, mouse);
+      return;
+    }
     if (drag.view !== null) {
       // The data moves right with the mouse, so the range moves left.
       this.xRange = panRange(
@@ -3449,6 +3534,40 @@ export class Glscope {
     for (const [name, range] of drag.scales) {
       // The data moves down with the mouse, so the range moves up.
       this.chooseScaleRange(name, panRange(range, (mouse.y - drag.from.y) / drag.plot.height));
+    }
+    this.requestDraw();
+  }
+
+  /**
+   * Zooms the ranges of a drag with Shift held, around the value where the drag began. Up and to
+   * the right zoom in. Each move zooms the range the drag began with, so a drag back to its start
+   * gives that range again.
+   *
+   * @param drag The drag.
+   * @param mouse The mouse now, in device pixels.
+   */
+  private zoomViewDrag(drag: ViewDrag, mouse: { x: number; y: number }): void {
+    if (drag.view !== null) {
+      /** The visible x when the drag began. */
+      const view = drag.view;
+      this.xRange = zoomRange(
+        [view.xMin, view.xMax],
+        dragZoom(mouse.x - drag.from.x, drag.plot.width, this.dragZoomFactor),
+        pixelToX(drag.from.x, view, drag.plot),
+        this.minXSpan,
+      );
+    }
+    for (const [name, range] of drag.scales) {
+      // y counts down from the top, so a move up is a negative difference.
+      this.chooseScaleRange(
+        name,
+        zoomRange(
+          range,
+          dragZoom(drag.from.y - mouse.y, drag.plot.height, this.dragZoomFactor),
+          pixelToY(drag.from.y, range, drag.plot),
+          0,
+        ),
+      );
     }
     this.requestDraw();
   }
@@ -3603,9 +3722,9 @@ export class Glscope {
       if (region?.kind === 'plot') {
         this.startViewDrag(event, point, region.lane.rect, true, region.lane.scales);
       } else if (region?.kind === 'x-axis') {
-        this.startViewDrag(event, point, this.lastLanes[0].rect, true, []);
+        this.startViewDrag(event, point, this.lastLanes[0].rect, true, [], event.shiftKey);
       } else if (region?.kind === 'y-axis') {
-        this.startViewDrag(event, point, region.lane.rect, false, [region.scale]);
+        this.startViewDrag(event, point, region.lane.rect, false, [region.scale], event.shiftKey);
       }
       return;
     }
@@ -3628,12 +3747,13 @@ export class Glscope {
       }
       /** The part of the chart under the mouse. */
       const region = this.regionAt(point);
+      // With Shift held, a drag of an axis zooms it, for a mouse without a wheel.
       if (region?.kind === 'x-axis') {
-        this.startViewDrag(event, point, this.lastLanes[0].rect, true, []);
+        this.startViewDrag(event, point, this.lastLanes[0].rect, true, [], event.shiftKey);
         return;
       }
       if (region?.kind === 'y-axis') {
-        this.startViewDrag(event, point, region.lane.rect, false, [region.scale]);
+        this.startViewDrag(event, point, region.lane.rect, false, [region.scale], event.shiftKey);
         return;
       }
       // Perhaps the start of a click that places a cursor. The release decides.
@@ -4924,6 +5044,7 @@ export class Glscope {
     if (view !== null) {
       this.xRange = [view.xMin, view.xMax];
     }
+    this.pausedXRange = this.xRange === null ? null : [this.xRange[0], this.xRange[1]];
     this.paused = true;
     this.requestDraw();
   }
@@ -5146,6 +5267,7 @@ export class Glscope {
   /** Ends a pause and drops the collected rows, for a change that replaces the data. */
   private endPause(): void {
     this.paused = false;
+    this.pausedXRange = null;
     this.pending = null;
   }
 
@@ -5222,6 +5344,30 @@ export class Glscope {
    */
   setWheelZoomFactor(factor: number): void {
     this.wheelZoomFactor = checkShare(factor, 'wheel zoom factor');
+  }
+
+  /**
+   * Changes the zoom of a drag with Shift held on an axis.
+   *
+   * @param factor The new width after a drag over the whole plot up or to the right, as a share of
+   *   the old width.
+   * @throws When it is not larger than 0 and smaller than 1. It then stays as it was.
+   */
+  setDragZoomFactor(factor: number): void {
+    this.dragZoomFactor = checkShare(factor, 'drag zoom factor');
+  }
+
+  /**
+   * Changes the room that Fit y and an auto range leave on each side of the data, and draws in the
+   * next frame, so an auto range takes it at once. A fitted range keeps its margin until the next
+   * fit.
+   *
+   * @param margin The room on each side, as a share of the range of the data, from 0 to 1.
+   * @throws When it is not from 0 to 1. It then stays as it was.
+   */
+  setFitMargin(margin: number): void {
+    this.fitMargin = checkUnit(margin, 'fit margin');
+    this.requestDraw();
   }
 
   /**
@@ -5447,8 +5593,9 @@ export class Glscope {
   }
 
   /**
-   * Resets the view: x follows the data again, and every scale goes back to its home state, the
-   * last the page set: its auto range, or its home range. Each change is reported through
+   * Resets the view: x follows the data again, or goes back to the visible x at the pause during a
+   * pause, and every scale goes back to its home state, the last the page set: its auto range, or
+   * its home range. Each change is reported through
    * `onScaleAuto` and `onScaleRange`.
    */
   resetView(): void {
@@ -5460,7 +5607,7 @@ export class Glscope {
 
   /**
    * Fits every scale to the data in the visible x: from the smallest to the largest value of its
-   * traces, with a margin of 5 % on each side. A scale with no value in the visible x stays. Each
+   * traces, with `fitMargin` on each side. A scale with no value in the visible x stays. Each
    * new range is reported through `onScaleRange`. A fitted scale no longer follows the data, so an
    * auto range turns off and is reported through `onScaleAuto`. The home states stay, so a reset
    * goes back to them.
@@ -5496,7 +5643,7 @@ export class Glscope {
         }
       }
       if (min <= max) {
-        this.chooseScaleRange(name, fitRange(min, max, FIT_MARGIN));
+        this.chooseScaleRange(name, fitRange(min, max, this.fitMargin));
       }
     }
   }
@@ -5549,10 +5696,16 @@ export class Glscope {
     this.requestDraw();
   }
 
-  /** Makes x follow the data again, after a zoom, a pan, a hold or a pause. */
+  /**
+   * Makes x follow the data again, after a zoom, a pan or a hold. During a pause, it goes back to
+   * the visible x at the pause instead, and the pause stays, so a reset undoes a zoom into the
+   * paused rows without bringing in the rows collected since.
+   */
   resetX(): void {
     if (this.paused) {
-      this.resume();
+      this.xRange =
+        this.pausedXRange === null ? null : [this.pausedXRange[0], this.pausedXRange[1]];
+      this.requestDraw();
       return;
     }
     this.xRange = null;
@@ -6185,7 +6338,7 @@ export class Glscope {
         continue;
       }
       /** The range the data needs now. */
-      const wanted = snappedRange(min, max, FIT_MARGIN, AUTO_DIVISIONS);
+      const wanted = snappedRange(min, max, this.fitMargin, AUTO_DIVISIONS);
       /** The next range, and since when the data fits a smaller one. */
       const next = this.autoJump.delete(name)
         ? { range: wanted, shrinkSince: null }

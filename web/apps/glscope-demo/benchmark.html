@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>glscope benchmark</title>
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  </head>
+  <body class="min-h-screen">
+    <!-- The header and the bar look like those of the demo. The page uses no React, so the times
+         hold only the chart, and benchmark.ts gives the buttons the classes of the demo's buttons. -->
+    <div class="border-b border-grey-200 px-8 py-7">
+      <p class="eyebrow mb-2">glscope</p>
+      <h1 class="font-display text-4xl font-light">Benchmark</h1>
+      <p class="mt-2 text-sm text-grey-600">
+        How long one draw of the chart takes on this computer, by trace count, visible span, line
+        width and reduction.
+        <br />
+        Set the cases, run them, and copy the results into an issue or a PR, or go
+        <a class="text-syn-red hover:underline" href="./">back to the demo</a>.
+      </p>
+    </div>
+    <div
+      class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-grey-300 bg-white px-8 py-3 dark:border-grey-800 dark:bg-grey-900"
+    >
+      <!-- A fixed width, so the button after it does not move while Run is disabled. -->
+      <button id="run" form="form" class="w-[72px]">Run</button>
+      <button id="copy" type="button">Copy as Markdown</button>
+      <div role="group" aria-label="Theme" class="ml-auto flex">
+        <button id="theme-light" type="button" class="-ml-px w-[72px]">Light</button>
+        <button id="theme-dark" type="button" class="-ml-px w-[72px]">Dark</button>
+      </div>
+    </div>
+    <main class="flex flex-col gap-4 px-8 py-6 text-sm">
+      <div class="flex max-w-[900px] flex-col gap-2 text-grey-600">
+        <p>
+          Each case draws the same data a number of times. Keep this tab in front while it runs, and
+          close other heavy tabs.
+        </p>
+        <ul class="flex list-disc flex-col gap-1 pl-5">
+          <li>
+            <span class="font-semibold">Span:</span> "all" shows every row as fixed data. A span in
+            ms shows live data, with the view at the newest row.
+          </li>
+          <li>
+            <span class="font-semibold">Draw:</span> the time of <code>draw()</code> on the CPU,
+            with the CPU part of the reduction, the auto ranges, the axes and the WebGL calls.
+          </li>
+          <li>
+            <span class="font-semibold">Frame:</span> the draw plus the wait until the GPU has drawn
+            the frame. One frame at 60 Hz has 16.7 ms.
+          </li>
+          <li>
+            <span class="font-semibold">GPU:</span> the time that the GPU took for one draw. "n/a"
+            when the browser has no GPU timer, or when the GPU clock jumped.
+          </li>
+          <li>
+            <span class="font-semibold">Score:</span> the slowest frame median with reduction on.
+            Smooth fits 60 Hz, Usable fits 30 Hz, Slow fits neither.
+          </li>
+        </ul>
+      </div>
+      <!-- Each input is as wide as its label, so the gaps between the fields are equal. size="1"
+           keeps the width that a browser gives an input, 20 characters, from widening the label. -->
+      <form id="form" class="flex flex-wrap items-end gap-4">
+        <label class="flex min-w-[120px] flex-col gap-1 text-xs text-grey-600">
+          Rows
+          <input id="rows" size="1" value="120000" />
+        </label>
+        <label class="flex min-w-[240px] flex-col gap-1 text-xs text-grey-600">
+          Traces (a list)
+          <input id="traces" size="1" value="8, 64" />
+        </label>
+        <label class="flex min-w-[240px] flex-col gap-1 text-xs text-grey-600">
+          Visible spans in ms (a list, all for every row)
+          <input id="spans" size="1" value="all, 5000" />
+        </label>
+        <label class="flex min-w-[120px] flex-col gap-1 text-xs text-grey-600">
+          Widths in CSS px (a list)
+          <input id="widths" size="1" value="1, 3" />
+        </label>
+        <label class="flex min-w-[120px] flex-col gap-1 text-xs text-grey-600">
+          Draws per case
+          <input id="draws" size="1" value="20" />
+        </label>
+      </form>
+      <!-- What runs, and the messages of a run and of a copy. -->
+      <p id="status" class="text-grey-600 empty:hidden"></p>
+      <!-- Shown only during a run, so the page shows no empty box. It sits above the table, so the
+           rows that the run adds do not move it. Its box scrolls, because the chart is 2000 device
+           pixels wide, which can be wider than the window. -->
+      <div id="chart-frame" class="hidden max-w-full overflow-x-auto">
+        <div id="chart" class="border border-grey-700"></div>
+      </div>
+      <!-- The GPU, the browser and the settings of the last run, which the Markdown copy holds too. -->
+      <!-- The score of a complete run. -->
+      <p id="score" class="empty:hidden"></p>
+      <p id="environment" class="text-grey-600 empty:hidden"></p>
+      <table id="results" class="text-left tabular-nums"></table>
+    </main>
+    <script type="module" src="/src/benchmark.ts"></script>
+  </body>
+</html>

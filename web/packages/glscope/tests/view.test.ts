@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { panRange, wheelNotches, zoomRange } from '../src/view.ts';
+import { dragZoom, panRange, wheelNotches, zoomRange } from '../src/view.ts';
 
 describe('zoomRange', () => {
   it('zooms in around the middle', () => {
@@ -55,5 +55,27 @@ describe('wheelNotches', () => {
 
   it('gives a fraction of a notch for a touchpad', () => {
     expect(wheelNotches(4, 0)).toBeCloseTo(0.04);
+  });
+});
+
+describe('dragZoom', () => {
+  it('gives 1 for no move', () => {
+    expect(dragZoom(0, 400, 0.25)).toBe(1);
+  });
+
+  it('gives the factor over the whole plot toward larger values', () => {
+    expect(dragZoom(400, 400, 0.25)).toBeCloseTo(0.25);
+  });
+
+  it('divides by the factor over the whole plot toward smaller values', () => {
+    expect(dragZoom(-400, 400, 0.25)).toBeCloseTo(4);
+  });
+
+  it('undoes a zoom with a drag of the same distance back', () => {
+    expect(dragZoom(150, 400, 0.25) * dragZoom(-150, 400, 0.25)).toBeCloseTo(1);
+  });
+
+  it('scales with the plot, so the same share of the plot gives the same zoom', () => {
+    expect(dragZoom(100, 400, 0.5)).toBeCloseTo(dragZoom(200, 800, 0.5));
   });
 });

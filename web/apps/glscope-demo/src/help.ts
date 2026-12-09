@@ -111,7 +111,7 @@ export const BAR_HELP = {
   fixed: {
     label: 'Fixed data',
     short: 'Stops the live data and replaces all rows with one generated set.',
-    long: 'The set is "Fixed duration" long at the sample rate, both set in the Data tab: 300 s at 1000 Hz is 300,000 rows. It does not go into the ring that live data uses, so the capacity does not limit it. The view shows all of it, and the cursors are removed.',
+    long: 'The set is "Fixed duration" long at the sample rate, both set in the Data tab: 300 s at 1000 Hz is 300,000 rows. It is not held in a ring, so the capacity does not limit it. It replaces the live data. The view shows all of it, and the cursors are removed.',
   },
   clear: {
     label: 'Clear',

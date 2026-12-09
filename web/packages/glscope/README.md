@@ -103,7 +103,8 @@ The sections after this one use these terms. Each section gives the details.
 - **Selection**: a drag in the plot that zooms to a span of x or of y.
 - **Fit y**: an action that sets every scale to the data in the visible x.
 - **Reset**: an action that goes back to the home state of x and of every scale. The home state of
-  a scale is its home range, or its auto range when the page sets one.
+  x is to follow the data, or the visible x at the pause during a pause. The home state of a scale
+  is its home range, or its auto range when the page sets one.
 
 ### Values and drawing
 
@@ -157,8 +158,9 @@ rows on screen.
 A pause keeps the rows on screen. `pause()` holds the view and the rows the chart has. New rows
 from `append` are collected beside them, up to `capacity` rows, so a long pause keeps the newest
 rows. Hover, the cursors and a zoom work on the paused rows. `resume()` adds the collected rows to
-the ring in one step, and the view follows the newest row again. `resetX()`, `resetView()`,
-`clear()` and `setData()` also end a pause.
+the ring in one step, and the view follows the newest row again. `clear()` and `setData()` also
+end a pause. A reset does not end it: `resetX()` and `resetView()` go back to the visible x at the
+pause, so a reset undoes a zoom into the paused rows.
 
 `toggleLive()` and the Space key do what fits the state:
 

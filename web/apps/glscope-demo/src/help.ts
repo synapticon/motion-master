@@ -162,7 +162,7 @@ export const VIEW_BUTTON_HELP = {
   resetView: {
     label: 'Reset view',
     short: 'Makes x follow the data again, and resets every scale to its home state.',
-    long: 'The home state of a scale is its range in the Axes tab, or its auto range when it is on there. A double-click on the plot does the same. A double-click on the x axis resets only x, and on a y axis only that scale.',
+    long: 'During a pause, x goes back to the view at the pause, and the pause stays. The home state of a scale is its range in the Axes tab, or its auto range when it is on there. A double-click on the plot does the same. A double-click on the x axis resets only x, and on a y axis only that scale.',
   },
   fitY: {
     label: 'Fit y',

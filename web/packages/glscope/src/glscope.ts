@@ -1857,6 +1857,11 @@ export class Glscope {
    */
   private paused = false;
   /**
+   * The visible x at the pause, which a reset of x goes back to while the pause lasts. `null`
+   * without a pause, or when the chart had no view at the pause.
+   */
+  private pausedXRange: [number, number] | null = null;
+  /**
    * The rows that arrived during the pause, built at the first of them. It holds as many rows as
    * the ring, so it keeps the newest rows of a long pause. `null` while it holds no rows.
    */
@@ -5039,6 +5044,7 @@ export class Glscope {
     if (view !== null) {
       this.xRange = [view.xMin, view.xMax];
     }
+    this.pausedXRange = this.xRange === null ? null : [this.xRange[0], this.xRange[1]];
     this.paused = true;
     this.requestDraw();
   }
@@ -5261,6 +5267,7 @@ export class Glscope {
   /** Ends a pause and drops the collected rows, for a change that replaces the data. */
   private endPause(): void {
     this.paused = false;
+    this.pausedXRange = null;
     this.pending = null;
   }
 
@@ -5586,8 +5593,9 @@ export class Glscope {
   }
 
   /**
-   * Resets the view: x follows the data again, and every scale goes back to its home state, the
-   * last the page set: its auto range, or its home range. Each change is reported through
+   * Resets the view: x follows the data again, or goes back to the visible x at the pause during a
+   * pause, and every scale goes back to its home state, the last the page set: its auto range, or
+   * its home range. Each change is reported through
    * `onScaleAuto` and `onScaleRange`.
    */
   resetView(): void {
@@ -5688,10 +5696,16 @@ export class Glscope {
     this.requestDraw();
   }
 
-  /** Makes x follow the data again, after a zoom, a pan, a hold or a pause. */
+  /**
+   * Makes x follow the data again, after a zoom, a pan or a hold. During a pause, it goes back to
+   * the visible x at the pause instead, and the pause stays, so a reset undoes a zoom into the
+   * paused rows without bringing in the rows collected since.
+   */
   resetX(): void {
     if (this.paused) {
-      this.resume();
+      this.xRange =
+        this.pausedXRange === null ? null : [this.pausedXRange[0], this.pausedXRange[1]];
+      this.requestDraw();
       return;
     }
     this.xRange = null;

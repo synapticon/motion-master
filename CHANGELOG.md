@@ -34,6 +34,9 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ### Changed
 
+- A reset of glscope no longer ends a pause. During a pause, `resetX()`, `resetView()`, the reset
+  keys and a double-click go back to the visible x at the pause, so a reset undoes a zoom into the
+  paused rows. `resume()`, `toggleLive()` and the Space key end a pause.
 - The glscope demo groups its controls in tabs under the chart and explains each one (#279). Each
   tab starts with the terms it uses. Each control has one sentence under it and a help button with
   more detail. The chart runs when the page opens. The Data tab sets how often live data goes to the

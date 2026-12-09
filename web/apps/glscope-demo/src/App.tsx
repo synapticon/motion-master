@@ -952,7 +952,7 @@ export default function App() {
               {/* BASE_URL is the base of the demo, so the link works where the demo is deployed. */}
               <a
                 className="text-syn-red hover:underline"
-                href={`${import.meta.env.BASE_URL}bench.html`}
+                href={`${import.meta.env.BASE_URL}benchmark.html`}
                 title="How long one draw takes, by trace count, visible span, line width and reduction."
               >
                 benchmark how it performs on your computer

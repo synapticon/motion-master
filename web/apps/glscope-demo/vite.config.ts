@@ -9,12 +9,12 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   // Vite requires a trailing slash on the base.
   base: (process.env.VITE_BASE ?? '/').replace(/\/?$/, '/'),
-  // Two pages: the demo, and the benchmark in bench.html.
+  // Two pages: the demo, and the benchmark in benchmark.html.
   build: {
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
-        bench: fileURLToPath(new URL('./bench.html', import.meta.url)),
+        benchmark: fileURLToPath(new URL('./benchmark.html', import.meta.url)),
       },
     },
   },

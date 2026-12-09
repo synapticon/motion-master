@@ -44,7 +44,12 @@ the HTTP/WebSocket API may break between any two alphas.
   in the lane of one drive does not change the lanes of the other drives. A switch at the top
   selects the light or the dark theme, starts from the theme of the operating system, and keeps the
   choice for the next visit. The buttons under the chart show the key of their action, and the Keys
-  tab changes it.
+  tab changes it. The demo uses the units of a drive, such as increments for position and permille
+  for torque.
+- The glscope benchmark page is now `benchmark.html`, and it looks like the demo, with the same
+  header, bar and theme switch (#279). Each column header explains its value. A frame median that
+  does not fit 16.7 ms shows in red. During a run, the page shows the number of the case that runs
+  and the number of cases. The Markdown copy holds the rows and the draws per case.
 
 ### Fixed
 

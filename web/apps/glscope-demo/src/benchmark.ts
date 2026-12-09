@@ -2,8 +2,11 @@
 // visible span, the line width and the reduction, and measures each draw. It uses no React, so the times hold
 // only the chart. The numbers depend on the computer and the browser, so a result names both.
 
-import { Glscope, type GlscopeTrace } from 'glscope';
+import { darkTheme, Glscope, lightTheme, type GlscopeTrace } from 'glscope';
+import { btnOutline } from '@synapticon/ui';
 import './index.css';
+import { applyPageTheme, initialPageTheme, storePageTheme, type PageTheme } from './page-theme.ts';
+import { CONTROL, INPUT } from './styles.ts';
 
 /** The width of the plot that the issue names: about 2000 device pixels. */
 const DEVICE_WIDTH = 2000;
@@ -42,9 +45,9 @@ interface BenchResult extends BenchCase {
   drawMedian: number;
   /** The longest time of `draw()`, in ms. */
   drawMax: number;
-  /** The median time of a whole frame, `draw()` and the wait for the GPU, in ms. */
+  /** The median time until the GPU has drawn the frame, `draw()` and the wait for the GPU, in ms. */
   frameMedian: number;
-  /** The longest time of a whole frame, in ms. */
+  /** The longest time until the GPU has drawn the frame, in ms. */
   frameMax: number;
   /** The median time that the GPU took for one draw, in ms, or `null` without a GPU timer. */
   gpuMedian: number | null;
@@ -134,7 +137,7 @@ function makeData(rows: number, traces: number): Float64Array[] {
 }
 
 /**
- * The traces of a case, all on one auto scale, as the Console shows a monitoring.
+ * The traces of a case, all on one auto scale.
  *
  * @param count The number of traces.
  * @param width The line width, in CSS pixels.
@@ -270,25 +273,91 @@ function ms(time: number): string {
   return time.toFixed(2);
 }
 
-/** The column titles of the result table, in order. */
-const HEADERS = [
-  'Traces',
-  'Span',
-  'Visible rows',
-  'Width',
-  'Reduction',
-  'Points',
-  'Draw median',
-  'Draw max',
-  'Frame median',
-  'Frame max',
-  'GPU median',
-  'GPU max',
-  'Fits 16.7 ms',
+/** The classes of a header title with a tooltip: the dotted underline of the demo. */
+const HELP_UNDERLINE =
+  'cursor-help underline decoration-grey-300 decoration-dotted underline-offset-2 dark:decoration-grey-700';
+
+/** One column of the result table. */
+interface Column {
+  /** The title in the header. */
+  title: string;
+  /**
+   * The least width of the column, in characters. It holds the widest value of a usual run, such
+   * as 64,000,000 points or 10000 ms, so the column does not grow while the rows come in. A wider
+   * value still widens the column.
+   */
+  width: number;
+  /** What the column shows, as the tooltip of its header. */
+  help: string;
+}
+
+/** The columns of the result table, in order. */
+const COLUMNS: Column[] = [
+  { title: 'Traces', width: 3, help: 'The number of traces that the case draws.' },
+  {
+    title: 'Span',
+    width: 8,
+    help: 'The visible span of x. "all" shows every row as fixed data. A span in ms shows live data, with the view at the newest row.',
+  },
+  { title: 'Visible rows', width: 9, help: 'The rows inside the visible x, per trace.' },
+  { title: 'Width', width: 3, help: 'The line width of every trace, in CSS pixels.' },
+  {
+    title: 'Reduction',
+    width: 3,
+    help: 'Whether the chart reduces dense rows to the minimum and the maximum of each pixel column. Each case runs once with reduction on and once with it off.',
+  },
+  {
+    title: 'Points',
+    width: 10,
+    help: 'The points that the GPU drew in one draw, for all traces together.',
+  },
+  { title: 'Draw median', width: 6, help: 'The median time of draw() on the CPU, in ms.' },
+  { title: 'Draw max', width: 6, help: 'The longest time of draw() on the CPU, in ms.' },
+  {
+    title: 'Frame median',
+    width: 6,
+    help: 'The median time until the GPU has drawn the frame, in ms. That is draw() plus the wait for the GPU.',
+  },
+  {
+    title: 'Frame max',
+    width: 6,
+    help: 'The longest time until the GPU has drawn the frame, in ms. That is draw() plus the wait for the GPU.',
+  },
+  {
+    title: 'GPU median',
+    width: 6,
+    help: 'The median time that the GPU took for one draw, in ms. "n/a" when the browser has no GPU timer, or when the GPU clock jumped.',
+  },
+  {
+    title: 'GPU max',
+    width: 6,
+    help: 'The longest time that the GPU took for one draw, in ms. "n/a" when the browser has no GPU timer, or when the GPU clock jumped.',
+  },
+  {
+    title: 'Fits 16.7 ms',
+    width: 3,
+    help: '"yes" when the frame median is 16.7 ms or less, the length of one frame at 60 Hz.',
+  },
 ];
 
+/** The columns that turn red when the frame median does not fit one frame at 60 Hz. */
+const FIT_COLUMNS = new Set(['Frame median', 'Fits 16.7 ms']);
+
+/** The column titles, in order. */
+const HEADERS = COLUMNS.map((column) => column.title);
+
 /**
- * The cells of one result, in the order of `HEADERS`.
+ * Whether the median frame of a case fits one frame at 60 Hz, 16.7 ms.
+ *
+ * @param result The result.
+ * @returns `true` when the frame median is 16.7 ms or less.
+ */
+function fits(result: BenchResult): boolean {
+  return result.frameMedian <= 1000 / 60;
+}
+
+/**
+ * The cells of one result, in the order of `COLUMNS`.
  *
  * @param result The result.
  * @returns The texts of the cells.
@@ -307,7 +376,7 @@ function cells(result: BenchResult): string[] {
     ms(result.frameMax),
     result.gpuMedian === null ? 'n/a' : ms(result.gpuMedian),
     result.gpuMax === null ? 'n/a' : ms(result.gpuMax),
-    result.frameMedian <= 1000 / 60 ? 'yes' : 'no',
+    fits(result) ? 'yes' : 'no',
   ];
 }
 
@@ -328,11 +397,33 @@ function environment(gl: WebGL2RenderingContext): string {
   return `GPU: ${renderer} · device pixel ratio ${window.devicePixelRatio} · ${navigator.userAgent}`;
 }
 
+/** The theme of the page and of the chart. */
+let pageTheme: PageTheme = initialPageTheme();
+
+/** The chart of the run that goes on, or `null` between runs. */
+let runningScope: Glscope | null = null;
+
 /** The results of the last run. */
 let results: BenchResult[] = [];
 
 /** The environment line of the last run. */
 let environmentLine = '';
+
+/** The settings of the last run that the table does not show: the rows and the draws per case. */
+let settingsLine = '';
+
+/**
+ * Puts the content of a cell in a box with the least width of its column. A table cell takes no
+ * min-width, so the least width is on a box inside the cell. The box is in the monospace font, so
+ * a width in characters fits the values.
+ *
+ * @param column The index of the column.
+ * @param content The HTML of the cell.
+ * @returns The HTML of the box.
+ */
+function leastWidth(column: number, content: string): string {
+  return `<span class="inline-block font-mono" style="min-width: ${COLUMNS[column].width}ch">${content}</span>`;
+}
 
 /**
  * Shows the results in the table.
@@ -340,18 +431,36 @@ let environmentLine = '';
 function showResults(): void {
   /** The table. */
   const table = element<HTMLTableElement>('results');
-  /** The header cells. */
-  const head = HEADERS.map((header) => `<th class="p-1 pr-4 font-normal">${header}</th>`).join('');
+  /** The header cells. The box keeps the least width in the monospace font of the values. */
+  const head = COLUMNS.map(
+    ({ title, help }, index) =>
+      `<th class="p-1 pr-4 font-normal whitespace-nowrap text-grey-600">` +
+      leastWidth(
+        index,
+        // The dotted underline says that the title has a tooltip, as on the info line of the demo.
+        `<span class="font-body ${HELP_UNDERLINE}" title="${help.replaceAll('"', '&quot;')}">` +
+          `${title}</span>`,
+      ) +
+      `</th>`,
+  ).join('');
   /** The rows. */
   const body = results
     .map(
       (result) =>
         `<tr>${cells(result)
-          .map((cell) => `<td class="p-1 pr-4">${cell}</td>`)
+          .map(
+            (cell, column) =>
+              // Red text marks the frame median that does not fit one frame at 60 Hz, and its "no".
+              `<td class="p-1 pr-4 font-mono whitespace-nowrap` +
+              `${!fits(result) && FIT_COLUMNS.has(COLUMNS[column].title) ? ' text-syn-red' : ''}">` +
+              `${leastWidth(column, cell)}</td>`,
+          )
           .join('')}</tr>`,
     )
     .join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+  // Nothing to copy before the first case is done.
+  element<HTMLButtonElement>('copy').disabled = results.length === 0;
 }
 
 /**
@@ -362,7 +471,10 @@ function showResults(): void {
 function markdown(): string {
   /** The rows of the table. */
   const rows = [HEADERS, HEADERS.map(() => '---'), ...results.map(cells)];
-  return `${environmentLine}\n\n${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}\n`;
+  return (
+    `${environmentLine}\n\n${settingsLine}\n\n` +
+    `${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}\n`
+  );
 }
 
 /**
@@ -389,15 +501,22 @@ async function run(): Promise<void> {
     const widths = readList(element<HTMLInputElement>('widths').value);
     /** The measured draws per case. */
     const draws = Math.round(readList(element<HTMLInputElement>('draws').value)[0]);
+    /** The number of cases: each count of traces, span and width, with reduction on and off. */
+    const total = traceCounts.length * spans.length * widths.length * 2;
+    /** The number of the case that runs, from 1. */
+    let caseNumber = 0;
     // The plot is about DEVICE_WIDTH device pixels wide. The axis takes a little of the box.
     box.style.width = `${DEVICE_WIDTH / window.devicePixelRatio}px`;
     box.style.height = `${CSS_HEIGHT}px`;
     box.replaceChildren();
+    box.classList.remove('hidden');
     scope = new Glscope(box, {
+      theme: pageTheme === 'dark' ? darkTheme : lightTheme,
       // The ring holds every row, so live data has as many rows as fixed data.
       capacity: rows,
       scales: { y: { side: 'left', range: [-1.5, 1.5], auto: true } },
     });
+    runningScope = scope;
     // The chart's own context: getContext gives the context that the canvas already has.
     /** The WebGL2 context of the trace canvas, the second of the three canvases. */
     const gl = box.querySelectorAll('canvas')[1].getContext('webgl2');
@@ -407,6 +526,9 @@ async function run(): Promise<void> {
     /** The GPU timer, or `null` when the browser does not offer it. */
     const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerQueryExtension | null;
     environmentLine = environment(gl);
+    settingsLine = `${rows.toLocaleString('en-US')} rows, ${draws} draws per case`;
+    element<HTMLParagraphElement>('environment').textContent =
+      `${environmentLine} · ${settingsLine}`;
     results = [];
     showResults();
     for (const traces of traceCounts) {
@@ -418,16 +540,17 @@ async function run(): Promise<void> {
         if (span === null) {
           scope.setData(data);
         } else {
-          // Live data, as the Console shows a monitoring: the view follows the newest row and
-          // shows the window.
+          // Live data: the view follows the newest row and shows the window.
           scope.clear();
           scope.setWindow(span);
           scope.append(data);
         }
         for (const width of widths) {
           for (const reduction of [true, false]) {
+            caseNumber++;
             status.textContent =
-              `${traces} traces, span ${span ?? 'all'}, width ${width}, ` +
+              `Case ${caseNumber} of ${total}: ${traces} traces, span ${span ?? 'all'}, ` +
+              `width ${width}, ` +
               `reduction ${reduction ? 'on' : 'off'} …`;
             scope.setTraces(makeTraces(traces, width));
             scope.setReduction(reduction);
@@ -455,13 +578,56 @@ async function run(): Promise<void> {
         }
       }
     }
-    status.textContent = environmentLine;
+    status.textContent = `The run is complete: ${total} cases.`;
   } catch (error) {
     status.textContent = `The run stopped: ${(error as Error).message}`;
   } finally {
     scope?.destroy();
+    runningScope = null;
+    box.classList.add('hidden');
     button.disabled = false;
   }
+}
+
+/**
+ * Gives the page and the chart a theme, and marks the button of the theme as pressed.
+ *
+ * @param theme The theme.
+ */
+function selectPageTheme(theme: PageTheme): void {
+  pageTheme = theme;
+  applyPageTheme(theme);
+  runningScope?.setTheme(theme === 'dark' ? darkTheme : lightTheme);
+  for (const [name, id] of THEME_BUTTONS) {
+    /** The button of the theme. */
+    const button = element<HTMLButtonElement>(id);
+    button.setAttribute('aria-pressed', String(name === theme));
+    button.classList.toggle('bg-syn-red', name === theme);
+    button.classList.toggle('text-white', name === theme);
+  }
+}
+
+/** The theme buttons of the bar, by theme. */
+const THEME_BUTTONS: [PageTheme, string][] = [
+  ['light', 'theme-light'],
+  ['dark', 'theme-dark'],
+];
+
+// The buttons and the inputs take the classes of the demo, so the two pages look alike.
+for (const id of ['run', 'copy', ...THEME_BUTTONS.map(([, id]) => id)]) {
+  element<HTMLButtonElement>(id).classList.add(...`${btnOutline} ${CONTROL}`.split(' '));
+}
+for (const input of document.querySelectorAll<HTMLInputElement>('#form input')) {
+  input.classList.add(...INPUT.split(' '));
+}
+selectPageTheme(pageTheme);
+// Nothing to copy before the first run.
+element<HTMLButtonElement>('copy').disabled = true;
+for (const [name, id] of THEME_BUTTONS) {
+  element<HTMLButtonElement>(id).addEventListener('click', () => {
+    selectPageTheme(name);
+    storePageTheme(name);
+  });
 }
 
 element<HTMLFormElement>('form').addEventListener('submit', (event) => {

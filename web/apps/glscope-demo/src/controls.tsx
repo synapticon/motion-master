@@ -4,10 +4,10 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@synapticon/ui';
 import type { Help } from './help.ts';
+import { CONTROL, INPUT } from './styles.ts';
 
-// Every control on a row has this height, so a button and an input line up.
-export const CONTROL = 'h-[38px] inline-flex items-center justify-center';
-const INPUT = 'h-[38px] w-full border border-grey-700 bg-transparent px-3 text-sm';
+export { CONTROL };
+
 // The hex field beside a colour picker: in a fixed-width font.
 const HEX_INPUT =
   'h-[38px] w-[104px] min-w-0 border border-grey-700 bg-transparent px-2 font-mono text-sm';

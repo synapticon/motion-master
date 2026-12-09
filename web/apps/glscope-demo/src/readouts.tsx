@@ -2,6 +2,8 @@
 // below it. Each shows what the chart reports, in the language of the chart.
 
 import type { GlscopeCursors, GlscopeDataInfo, GlscopeHover, GlscopeTrace } from 'glscope';
+import type { ReactNode } from 'react';
+import { INFO_HELP, type Help } from './help.ts';
 
 /**
  * How often the info line reads the chart, in ms. Often enough to follow, rare enough for React.
@@ -40,6 +42,18 @@ export interface Info extends GlscopeDataInfo {
   sent: number;
 }
 
+/** One part of the info line, with its help as a tooltip. A dotted line under it shows that. */
+function Part({ help, children }: { help: Help; children: ReactNode }) {
+  return (
+    <span
+      title={help.long === undefined ? help.short : `${help.short} ${help.long}`}
+      className="cursor-help underline decoration-grey-300 decoration-dotted underline-offset-2 dark:decoration-grey-700"
+    >
+      {children}
+    </span>
+  );
+}
+
 /**
  * The info line under the controls. It changes several times a second, so its digits are tabular:
  * each digit has the same width, and the line moves only when a number gets another digit.
@@ -52,28 +66,37 @@ export function InfoLine({ info, locale }: { info: Info | null; locale: string |
     return <p className="text-sm text-grey-600">Empty</p>;
   }
   const range = (
-    <>
+    <Part help={INFO_HELP.range}>
       x from {seconds(info.firstX, locale)} to {seconds(info.lastX, locale)}
-    </>
+    </Part>
   );
   // Whether the view follows the newest data, stays where a zoom or a pan left it, or is paused.
   // It is last on the line, because its length changes.
-  const view = info.paused
-    ? `paused, ${count(info.pendingRows, locale)} rows collected`
-    : info.following
-      ? 'following'
-      : 'stopped';
+  const view = (
+    <Part help={INFO_HELP.view}>
+      {info.paused
+        ? `paused, ${count(info.pendingRows, locale)} rows collected`
+        : info.following
+          ? 'following'
+          : 'stopped'}
+    </Part>
+  );
   // What the last draw did: how many rows were visible, and how many points the GPU drew.
   const drawn = (
     <>
-      {count(info.visibleRows, locale)} visible rows · {count(info.drawnPoints, locale)} points
-      drawn, {info.reduced ? 'min and max per pixel column' : 'every row'}
+      <Part help={INFO_HELP.visible}>{count(info.visibleRows, locale)} visible rows</Part> ·{' '}
+      <Part help={INFO_HELP.drawn}>
+        {count(info.drawnPoints, locale)} points drawn,{' '}
+        {info.reduced ? 'min and max per pixel column' : 'every row'}
+      </Part>
     </>
   );
   if (!info.live) {
     return (
       <p className="text-sm text-grey-600 tabular-nums">
-        Fixed · {count(info.rows, locale)} rows · {range} · {drawn} · {view}
+        <Part help={INFO_HELP.kind}>Fixed</Part> ·{' '}
+        <Part help={INFO_HELP.rows}>{count(info.rows, locale)} rows</Part> · {range} · {drawn} ·{' '}
+        {view}
       </p>
     );
   }
@@ -83,8 +106,15 @@ export function InfoLine({ info, locale }: { info: Info | null; locale: string |
   const dropped = info.sent - info.rows - info.pendingRows;
   return (
     <p className="text-sm text-grey-600 tabular-nums">
-      Live · {count(info.rows, locale)} of {capacity} rows ({share} %) · {range} ·{' '}
-      {count(info.sent, locale)} rows sent, {count(dropped, locale)} dropped · {drawn} · {view}
+      <Part help={INFO_HELP.kind}>Live</Part> ·{' '}
+      <Part help={INFO_HELP.rows}>
+        {count(info.rows, locale)} of {capacity} rows ({share} %)
+      </Part>{' '}
+      · {range} ·{' '}
+      <Part help={INFO_HELP.sent}>
+        {count(info.sent, locale)} rows sent, {count(dropped, locale)} dropped
+      </Part>{' '}
+      · {drawn} · {view}
     </p>
   );
 }

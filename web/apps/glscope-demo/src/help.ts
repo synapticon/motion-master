@@ -22,6 +22,7 @@ export const TABS = [
   'hover',
   'view',
   'keys',
+  'mouse',
   'limits',
   'traces',
   'theme',
@@ -76,6 +77,12 @@ export const TAB_HELP: Record<Tab, { title: string; intro: string[] }> = {
       'The chart takes keys only while it has the focus. Click the plot or press Tab to give the chart the focus. A click also places cursor A. The border of the chart is red while it has the focus.',
       'Each field holds the keys of one action, separated by commas. A key is a KeyboardEvent.code value, such as KeyF or ArrowLeft, so a key keeps its place on every keyboard layout. Shift+ before a code needs Shift. An empty field turns the action off.',
       'The buttons under the chart show the first key of their action. Their tooltip shows every key of it.',
+    ],
+  },
+  mouse: {
+    title: 'Mouse',
+    intro: [
+      'The mouse actions of the chart are fixed, so this tab only lists them. The View tab sets how far each zoom and pan goes. "Click distance" in the Hover and cursors tab sets how far the mouse can move during a click. A longer move is a drag.',
     ],
   },
   limits: {
@@ -318,6 +325,101 @@ export const STATS_HELP = {
     label: 'GPU',
     short: 'How long the GPU works on one draw, as a mean over the last second.',
     long: 'It counts the work the CPU gave the GPU in the draw: mostly the drawing of the traces, and with reduction on, finding the min and max of each pixel column. The axes and the labels are not in it, because the CPU draws them. The browser must offer a GPU timer, which Firefox and Safari often do not. Without one, GPU shows a dash (–) in place of a time.',
+  },
+} satisfies Record<string, Help>;
+
+/** One mouse action of the chart: where it happens, what the user does, and what it does. */
+export interface MouseAction {
+  where: string;
+  action: string;
+  result: string;
+}
+
+/** The mouse actions of the chart, as the glscope README lists them. */
+export const MOUSE_HELP: MouseAction[] = [
+  {
+    where: 'Plot',
+    action: 'Click',
+    result: 'Places cursor A, then cursor B. A third click starts again with A.',
+  },
+  { where: 'Plot', action: 'Drag near a cursor', result: 'Moves the cursor.' },
+  {
+    where: 'Plot',
+    action: 'Drag with the left button',
+    result:
+      'Selects a span and zooms to it. A drag mostly across selects x. A drag mostly up or down selects y for every scale of the lane.',
+  },
+  {
+    where: 'Plot',
+    action: 'Drag with the middle button',
+    result: 'Pans x and the scales of the lane.',
+  },
+  {
+    where: 'Plot',
+    action: 'Wheel',
+    result: 'Zooms x. The value under the mouse stays under the mouse.',
+  },
+  { where: 'Plot', action: 'Shift and wheel', result: 'Zooms every scale of the lane.' },
+  {
+    where: 'Plot',
+    action: 'Double-click',
+    result: 'Resets the whole view. It places no cursor.',
+  },
+  { where: 'x axis', action: 'Drag', result: 'Pans x.' },
+  {
+    where: 'x axis',
+    action: 'Shift and drag',
+    result:
+      'Zooms x around the value where the drag began. A drag to the right zooms in, and a drag to the left zooms out. For a mouse without a wheel.',
+  },
+  { where: 'x axis', action: 'Wheel', result: 'Zooms x.' },
+  { where: 'x axis', action: 'Double-click', result: 'Resets x.' },
+  { where: 'y axis', action: 'Drag', result: 'Pans the scale of the axis.' },
+  {
+    where: 'y axis',
+    action: 'Shift and drag',
+    result:
+      'Zooms the scale of the axis around the value where the drag began. A drag up zooms in, and a drag down zooms out.',
+  },
+  { where: 'y axis', action: 'Wheel', result: 'Zooms the scale of the axis.' },
+  { where: 'y axis', action: 'Double-click', result: 'Resets the scale of the axis.' },
+];
+
+/** The parts of the info line above the chart. */
+export const INFO_HELP = {
+  kind: {
+    label: 'Live or Fixed',
+    short: 'The kind of data that the chart holds.',
+    long: 'Live data goes into a ring of "Capacity" rows, and a new row replaces the oldest row when the ring is full. Fixed data is one set of any length, which "Fixed data" gives.',
+  },
+  rows: {
+    label: 'Rows',
+    short:
+      'The number of rows that the chart holds. For live data, it also shows the capacity of the ring and how full the ring is, in percent.',
+  },
+  range: {
+    label: 'x from … to …',
+    short: 'The x of the oldest row and of the newest row that the chart holds.',
+  },
+  sent: {
+    label: 'Sent, dropped',
+    short:
+      'The rows that the demo sent since live data started, and the rows that the chart no longer holds.',
+    long: 'A row is dropped when a newer row replaces it in the full ring, or when a pause collects more rows than the capacity.',
+  },
+  visible: {
+    label: 'Visible rows',
+    short: 'The rows inside the visible x, as the last draw counted them.',
+  },
+  drawn: {
+    label: 'Points drawn',
+    short: 'The points that the GPU drew in the last draw, for all traces together.',
+    long: '"every row" draws each visible row. "min and max per pixel column" draws only the smallest and the largest value of each pixel column, because many rows fall on one column. "Reduction" and "Reduce from" in the Rendering tab set when that happens.',
+  },
+  view: {
+    label: 'View',
+    short: 'What the visible x does.',
+    long: '"following" keeps the newest row at the right edge. "stopped" holds the x that a zoom, a pan or a selection left. "paused" holds the rows on screen and collects the new rows beside them.',
   },
 } satisfies Record<string, Help>;
 

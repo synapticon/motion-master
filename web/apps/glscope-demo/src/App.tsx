@@ -67,6 +67,7 @@ import { RenderingPanel } from './panels/RenderingPanel.tsx';
 import { ThemePanel } from './panels/ThemePanel.tsx';
 import { TracesPanel } from './panels/TracesPanel.tsx';
 import { KeysPanel } from './panels/KeysPanel.tsx';
+import { MousePanel } from './panels/MousePanel.tsx';
 import { ViewPanel } from './panels/ViewPanel.tsx';
 import { CursorTable, HoverTable, INFO_MS, InfoLine, validLocale, type Info } from './readouts.tsx';
 
@@ -787,6 +788,7 @@ export default function App() {
     hover: hoverError !== null || cursorError !== null,
     view: viewError !== null,
     keys: keyError !== null,
+    mouse: false,
     limits: limitError !== null,
     traces: traceError !== null,
     theme: themeError !== null,
@@ -899,6 +901,7 @@ export default function App() {
       <ViewPanel viewTexts={viewTexts} onViewChange={changeViewField} viewError={viewError} />
     ),
     keys: () => <KeysPanel keyTexts={keyFields} onKeyChange={changeKeys} keyError={keyError} />,
+    mouse: () => <MousePanel />,
     limits: () => (
       <LimitsPanel
         rows={limitRows}

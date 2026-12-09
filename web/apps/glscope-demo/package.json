@@ -1,6 +1,6 @@
 {
   "name": "glscope-demo",
-  "version": "6.0.0-alpha.134",
+  "version": "6.0.0-alpha.135",
   "private": true,
   "type": "module",
   "scripts": {

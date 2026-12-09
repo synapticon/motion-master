@@ -19,6 +19,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.135] - 2026-12-09
+
 ### Added
 
 - glscope shows its draw statistics (#267). With `showStats` on, a label in the top right corner of
@@ -1562,7 +1564,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.134...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.135...HEAD
+[6.0.0-alpha.135]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.134...v6.0.0-alpha.135
 [6.0.0-alpha.134]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.133...v6.0.0-alpha.134
 [6.0.0-alpha.133]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.132...v6.0.0-alpha.133
 [6.0.0-alpha.132]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.131...v6.0.0-alpha.132

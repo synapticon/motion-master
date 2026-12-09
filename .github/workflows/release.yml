@@ -390,12 +390,9 @@ jobs:
             echo "glscope@${version} is already on npm; nothing to publish"
             exit 0
           fi
-          # A pre-release version goes to the `next` dist-tag, so it never becomes `latest`.
-          tag="latest"
-          case "$GITHUB_REF_NAME" in
-            *-*) tag="next" ;;
-          esac
-          pnpm --filter glscope publish --no-git-checks --tag "$tag"
+          # Every version goes to `latest`, a pre-release too. glscope has no older line that
+          # `latest` must keep, so a plain `npm install glscope` gets the newest version.
+          pnpm --filter glscope publish --no-git-checks --tag latest
 
   # ── Publish the Python client motion-master-client to PyPI ─────────────────
   # The same version as the server, like the npm package. Authentication is PyPI trusted

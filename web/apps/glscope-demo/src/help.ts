@@ -123,7 +123,7 @@ export const BAR_HELP = {
   clear: {
     label: 'Clear',
     short: 'Removes all rows and the cursors. Live data starts again at x = 0.',
-    long: 'The settings, the traces and the ranges stay. Live data keeps running, or stays stopped.',
+    long: 'Clear keeps the trace list of the Traces tab, every setting, and the range of each scale. x follows the data again, and a pause ends. Clear does not change Run or Stop: running live data starts again from x = 0, and stopped live data stays empty until Run.',
   },
   theme: {
     label: 'Theme',
@@ -414,7 +414,7 @@ export const INFO_HELP = {
   drawn: {
     label: 'Points drawn',
     short: 'The points that the GPU drew in the last draw, for all traces together.',
-    long: '"every row" draws each visible row. "min and max per pixel column" draws only the smallest and the largest value of each pixel column, because many rows fall on one column. "Reduction" and "Reduce from" in the Rendering tab set when that happens.',
+    long: 'The words after the number say how the last draw worked. "every row" means that the chart drew a point for each visible row of each trace. "min and max per pixel column" means that many rows fell on one pixel column, so the chart drew only the smallest and the largest value of each column. "Reduction" and "Reduce from" in the Rendering tab set when the chart does that.',
   },
   view: {
     label: 'View',

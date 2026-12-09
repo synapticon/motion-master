@@ -7,12 +7,18 @@
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
-  <body class="min-h-screen">
+  <body class="flex min-h-screen flex-col">
     <!-- The header and the bar look like those of the demo. The page uses no React, so the times
          hold only the chart, and benchmark.ts gives the buttons the classes of the demo's buttons. -->
     <div class="border-b border-grey-200 px-8 py-7">
-      <p class="eyebrow mb-2">glscope</p>
-      <h1 class="font-display text-4xl font-light">Benchmark</h1>
+      <!-- The logo spans from the top of the eyebrow letters to the baseline of the title. -->
+      <div class="flex items-baseline-last gap-4">
+        <img src="/favicon.svg" alt="" class="h-[54px] w-[54px]" />
+        <div>
+          <p class="eyebrow mb-2">glscope</p>
+          <h1 class="font-display text-4xl font-light">Benchmark</h1>
+        </div>
+      </div>
       <p class="mt-2 text-sm text-grey-600">
         How long one draw of the chart takes on this computer, by trace count, visible span, line
         width and reduction.
@@ -99,6 +105,13 @@
       <p id="environment" class="text-grey-600 empty:hidden"></p>
       <table id="results" class="text-left tabular-nums"></table>
     </main>
+    <!-- The footer of the demo and of motion-master.synapticon.com. On a page shorter than the
+         window, it sits at the bottom of the window. -->
+    <footer
+      class="mt-auto border-t border-grey-200 px-8 py-[24px] text-[13px] text-grey-800 dark:text-grey-500"
+    >
+      &copy; 2026 Synapticon GmbH
+    </footer>
     <script type="module" src="/src/benchmark.ts"></script>
   </body>
 </html>

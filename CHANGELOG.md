@@ -33,7 +33,8 @@ the HTTP/WebSocket API may break between any two alphas.
   the data, as a share of its range. It is 0.05 by default, the margin that was fixed before.
 - glscope has a logo, `logo.svg`: white bars on a red square, each bar the range from the minimum
   to the maximum of one pixel column, as glscope draws dense data. The README shows it, and the
-  demo and the benchmark page use it as their icon.
+  demo and the benchmark page show it in their header and use it as their icon. Both pages have
+  the footer of motion-master.synapticon.com. `PageHeader` takes an optional `icon`.
 
 ### Changed
 

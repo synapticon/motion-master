@@ -938,12 +938,21 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       {/* PageHeader takes no class, so the wrapper makes it smaller on a short window. */}
       <div className="short:[&_h1]:text-2xl short:[&>div]:py-3">
         <PageHeader
           eyebrow="glscope"
           title="Demo"
+          icon={
+            // BASE_URL is the base of the demo, so the logo loads where the demo is deployed.
+            // The logo spans from the top of the eyebrow letters to the baseline of the title.
+            <img
+              src={`${import.meta.env.BASE_URL}favicon.svg`}
+              alt=""
+              className="h-[54px] w-[54px] short:h-[46px] short:w-[46px]"
+            />
+          }
           description={
             <>
               High-performance WebGL2 time-series charting library.
@@ -1154,6 +1163,12 @@ export default function App() {
           {panels[tab]()}
         </div>
       </section>
+      {/* The footer of motion-master.synapticon.com, with a line like the one under the header. Its
+          grey is lighter in the dark theme, where the grey of the landing page cannot be read. On
+          a page shorter than the window, it sits at the bottom of the window. */}
+      <footer className="mt-auto border-t border-grey-200 px-8 py-[24px] text-[13px] text-grey-800 dark:text-grey-500">
+        &copy; 2026 Synapticon GmbH
+      </footer>
     </div>
   );
 }

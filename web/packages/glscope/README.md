@@ -61,6 +61,60 @@ scope.destroy();
 The chart fills its container, so the container needs a size, for example from CSS. The chart
 follows a change of the container size.
 
+## Terms
+
+The sections after this one use these terms. Each section gives the details.
+
+### Data
+
+- **Row**: one sample of every column at one moment.
+- **Column**: one value for each row. Column 0 is x, which is a time in ms by default. Columns 1
+  and up hold the signals.
+- **Gap**: a row with `NaN` or `null` as its x. The chart draws no point for it, and the hover line
+  and the cursors skip it.
+- **Fixed data**: data that `setData` gives. It replaces all rows, and the chart shows every row.
+- **Live data**: data that `append` adds to the ring.
+- **Ring**: the store of live data. It keeps `capacity` rows. When it is full, a new row replaces
+  the oldest row.
+- **Window**: the span of x that live data shows.
+
+### What the chart draws
+
+- **Trace**: one column, drawn as one line. A trace has a label, a colour, a unit and a scale, and
+  it can have a group and a lane.
+- **Scale**: a named y range, with the side of its axis, an auto range and a grid. Every trace on a
+  scale uses the same range, in every lane that shows the scale.
+- **Home range**: the range that the page sets for a scale. A reset goes back to it.
+- **Auto range**: a range that follows the data in the visible x, with `fitMargin` on each side.
+- **Lane**: one plot area. Lanes stack from top to bottom, and every lane shares x. The `layout`
+  puts the traces into lanes: one lane for all traces, one lane for each group, one lane for each
+  scale, or one lane for each `lane` name of the traces.
+- **Group**: a name that traces share, such as `Drive 1`. The `group` layout gives each group a
+  lane, and a limit can apply to one group only.
+- **Limit**: a line at a value of a scale that the data must not pass. The side outside the limit
+  has a gradient.
+
+### The view
+
+- **Follow**: the state in which the newest row of live data stays at the right edge. A zoom, a pan
+  or a selection of x stops it.
+- **Pause**: the state in which the chart holds the rows on screen. New rows are collected beside
+  them until the chart resumes.
+- **Selection**: a drag in the plot that zooms to a span of x or of y.
+- **Fit y**: an action that sets every scale to the data in the visible x.
+- **Reset**: an action that goes back to the home state of x and of every scale. The home state of
+  a scale is its home range, or its auto range when the page sets one.
+
+### Values and drawing
+
+- **Hover line**: a vertical line that follows the mouse and snaps to the nearest row. Each trace
+  gets a label with its value.
+- **Cursors A and B**: two rows that the user marks. Each hover label then also shows the
+  difference B−A.
+- **Reduction**: when many rows fall on one pixel column, the chart draws only the smallest and the
+  largest value of that column. It starts at `reductionThreshold` rows per pixel column.
+- **Draw statistics**: the draws in the last second, and the mean CPU time and GPU time of a draw.
+
 ## Data
 
 The data is a set of columns of equal length. Each row holds one sample of every column.

@@ -157,7 +157,7 @@ export const VIEW_BUTTON_HELP = {
   live: {
     label: 'Pause / Resume / Follow',
     short: 'Holds the view, or makes it follow the data again.',
-    long: 'Pause holds the view while live data runs. New rows are collected beside the chart, up to the capacity. Resume adds them and follows the newest rows again. Follow appears after a zoom or a pan, and shows the newest rows again, or all rows of fixed data. The button is off for fixed data that the view already shows in full.',
+    long: 'One toggle with three labels. Pause shows while the view follows the data. It holds the view, and new rows are collected beside the chart, up to the capacity. Resume shows during a pause. It adds the collected rows and follows the newest rows again. Follow shows after a zoom or a pan, when no rows were held back. It follows the newest rows again, or shows all rows of fixed data. The button is off for fixed data that the view already shows in full.',
   },
   resetView: {
     label: 'Reset view',
@@ -599,7 +599,7 @@ export const KEY_ACTION_HELP: Record<GlscopeAction, string> = {
   zoomOutX: 'Zooms x out.',
   zoomInY: 'Zooms the scales of the lane under the mouse in.',
   zoomOutY: 'Zooms the scales of the lane under the mouse out.',
-  toggleLive: 'Pauses, resumes, or follows the data after a zoom.',
+  toggleLive: 'Holds the view, or makes it follow the data again.',
   resetView: 'Resets x and every scale.',
   fitY: 'Fits every scale to the data in the visible x.',
   clearCursors: 'Removes both cursors.',

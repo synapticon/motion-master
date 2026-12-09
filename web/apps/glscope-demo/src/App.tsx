@@ -1074,8 +1074,10 @@ export default function App() {
           <ActionButton action="panRight" keys={keys} onClick={() => scopeRef.current?.panRight()}>
             Pan right
           </ActionButton>
-          {/* What Space does now. Fixed data that the view follows has nothing to pause. A fixed
-              width, so the buttons after it do not move when the label changes. */}
+          {/* What Space does now: hold the view, or follow the data again. Resume and Follow both
+              follow, but only Resume brings in the rows collected during a pause, so each has its
+              own label. Fixed data that the view follows has nothing to pause. A fixed width, so
+              the buttons after it do not move when the label changes. */}
           <ActionButton
             action="toggleLive"
             keys={keys}

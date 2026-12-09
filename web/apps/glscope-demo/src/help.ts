@@ -181,7 +181,7 @@ export const DATA_HELP = {
   drives: {
     label: 'Drives (1 to 8)',
     short: 'The number of simulated drives.',
-    long: 'Each drive sends every quantity, so the chart has drives × quantities traces. Each drive draws its quantities in lighter shades of the same colours. A new number replaces the trace list, clears the chart and starts live data again from time 0.',
+    long: 'Each drive sends every quantity, so the chart has drives × quantities traces. Drive 1 uses the colour of each quantity. Each later drive uses a lighter shade of the same colour, and the last drive is the lightest. A new number replaces the trace list, clears the chart and starts live data again from time 0.',
   },
   quantities: {
     label: 'Quantities (1 to 8)',

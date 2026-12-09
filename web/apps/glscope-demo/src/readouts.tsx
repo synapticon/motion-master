@@ -261,7 +261,6 @@ export function CursorTable({
           ))}
         </tbody>
       </table>
-      <p className="p-1 text-xs text-grey-600">Click the plot to place A, then B.</p>
     </div>
   );
 }

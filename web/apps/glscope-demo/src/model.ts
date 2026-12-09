@@ -54,31 +54,33 @@ export function wave(change: Partial<GeneratorSettings>): GeneratorSettings {
  * The quantities the demo offers, in this order. The first colours are ocean and red of the
  * Synapticon theme, then colours far from them and from each other. Position is a sine and
  * velocity a sine of the same period, 90° ahead, so velocity follows the slope of position.
+ * Torque is a sine of the same period, 180° ahead, so it peaks where position turns around.
+ * Current follows torque. Both have noise on top as ripple.
  */
 export const QUANTITIES: Quantity[] = [
   {
     name: 'Position',
     unit: 'inc',
     color: '#00849b',
-    settings: wave({ min: -100_000, max: 100_000, periodMs: 2000 }),
+    settings: wave({ min: -1_000_000, max: 1_000_000, periodMs: 2000 }),
   },
   {
     name: 'Velocity',
     unit: 'rpm',
     color: '#e0004d',
-    settings: wave({ min: -3000, max: 3000, periodMs: 2000, phaseDeg: 90 }),
+    settings: wave({ min: -5000, max: 5000, periodMs: 2000, phaseDeg: 90 }),
   },
   {
     name: 'Torque',
     unit: '‰',
     color: '#2e7d32',
-    settings: wave({ min: -500, max: 500, periodMs: 500, noise: 0.1 }),
+    settings: wave({ min: -3000, max: 3000, periodMs: 2000, phaseDeg: 180, noise: 0.1 }),
   },
   {
     name: 'Current',
-    unit: 'A',
+    unit: 'mA',
     color: '#f97316',
-    settings: wave({ min: -10, max: 10, periodMs: 500, noise: 0.1 }),
+    settings: wave({ min: -10_000, max: 10_000, periodMs: 2000, phaseDeg: 180, noise: 0.1 }),
   },
   {
     name: 'DC link voltage',
@@ -88,9 +90,14 @@ export const QUANTITIES: Quantity[] = [
   },
   {
     name: 'Temperature',
-    unit: '°C',
+    unit: 'm°C',
     color: '#166fc0',
-    settings: wave({ waveform: 'step response', min: 30, max: 60, periodMs: 10_000 }),
+    settings: wave({
+      waveform: 'step response',
+      min: 30_000,
+      max: 60_000,
+      periodMs: 10_000,
+    }),
   },
   {
     name: 'Following error',
@@ -151,7 +158,7 @@ export function scaleEntries(shape: TraceShape, perDrive: boolean): ScaleEntry[]
   ).flat();
 }
 
-/** How far toward white the last of 8 drives moves the colour of its quantity. */
+/** How far toward white the last drive shown moves the colour of its quantity. */
 export const LAST_DRIVE_LIGHTEN = 0.6;
 
 /**
@@ -206,10 +213,12 @@ export function demoTraces(shape: TraceShape, perDrive: boolean): GlscopeTrace[]
     const quantity = QUANTITIES[index % shape.quantities];
     /** The name of the trace, such as "Drive 2 Velocity". */
     const label = `Drive ${drive + 1} ${quantity.name}`;
+    /** The share of the full lightening for this drive: 0 for drive 1, 1 for the last drive. */
+    const share = drive / Math.max(1, shape.drives - 1);
     return {
       column: index + 1,
       label,
-      color: lighten(quantity.color, (LAST_DRIVE_LIGHTEN * drive) / (MAX_DRIVES - 1)),
+      color: lighten(quantity.color, LAST_DRIVE_LIGHTEN * share),
       unit: quantity.unit,
       scale: scaleName(index % shape.quantities, perDrive ? drive : null),
       group: `Drive ${drive + 1}`,
@@ -483,8 +492,8 @@ export interface LimitRow {
  * the lanes show that. A drive that the demo does not show draws no limit.
  */
 export const DEFAULT_LIMIT_ROWS: LimitRow[] = Array.from({ length: MAX_DRIVES }, (_, drive) => [
-  { side: 'upper' as const, valueText: String(90000 - drive * 5000) },
-  { side: 'lower' as const, valueText: String(-95000 + drive * 5000) },
+  { side: 'upper' as const, valueText: String(900_000 - drive * 50_000) },
+  { side: 'lower' as const, valueText: String(-950_000 + drive * 50_000) },
 ]).flatMap((pair, drive) =>
   pair.map(({ side, valueText }) => ({
     scale: 'Position',

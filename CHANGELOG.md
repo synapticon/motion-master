@@ -49,7 +49,9 @@ the HTTP/WebSocket API may break between any two alphas.
 - The glscope benchmark page is now `benchmark.html`, and it looks like the demo, with the same
   header, bar and theme switch (#279). Each column header explains its value. A frame median that
   does not fit 16.7 ms shows in red. During a run, the page shows the number of the case that runs
-  and the number of cases. The Markdown copy holds the rows and the draws per case.
+  and the number of cases. The Markdown copy holds the rows and the draws per case. A complete run
+  gets a score from the slowest frame median with reduction on: Smooth fits 60 Hz, Usable fits
+  30 Hz, and Slow fits neither.
 
 ### Fixed
 

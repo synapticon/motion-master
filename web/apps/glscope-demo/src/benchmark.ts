@@ -356,6 +356,83 @@ function fits(result: BenchResult): boolean {
   return result.frameMedian <= 1000 / 60;
 }
 
+/** A level of the score, with the longest frame median it allows, in ms, and its badge classes. */
+interface ScoreLevel {
+  /** The name of the level. */
+  name: string;
+  /** The longest frame median of the level, in ms. */
+  limit: number;
+  /** The classes of the badge that shows the level. */
+  badge: string;
+}
+
+/**
+ * The levels of the score, from the best. A level holds when the slowest case with reduction on
+ * fits its frame: one frame at 60 Hz, one at 30 Hz, or neither.
+ */
+const SCORE_LEVELS: ScoreLevel[] = [
+  { name: 'Smooth', limit: 1000 / 60, badge: 'bg-status-good text-white' },
+  { name: 'Usable', limit: 1000 / 30, badge: 'bg-status-warn text-black' },
+  { name: 'Slow', limit: Infinity, badge: 'bg-syn-red text-white' },
+];
+
+/**
+ * The score of a run: the level of the slowest case with reduction on. Reduction is on by default,
+ * so those cases show what the chart gives a user. The cases with reduction off are stress tests.
+ *
+ * @param all The results of the run.
+ * @returns The level and the slowest case, or `null` when no case had reduction on.
+ */
+function score(all: BenchResult[]): { level: ScoreLevel; slowest: BenchResult } | null {
+  /** The cases with reduction on. */
+  const reduced = all.filter((result) => result.reduction);
+  if (reduced.length === 0) {
+    return null;
+  }
+  /** The case with the longest frame median. */
+  const slowest = reduced.reduce((a, b) => (b.frameMedian > a.frameMedian ? b : a));
+  return {
+    level: SCORE_LEVELS.find((level) => slowest.frameMedian <= level.limit)!,
+    slowest,
+  };
+}
+
+/**
+ * The sentence after the level of a score: the slowest case and its frame median.
+ *
+ * @param slowest The slowest case with reduction on.
+ * @returns The text.
+ */
+function scoreReason(slowest: BenchResult): string {
+  return (
+    `The slowest case with reduction on takes ${ms(slowest.frameMedian)} ms: ` +
+    `${slowest.traces} traces, span ${slowest.span === null ? 'all' : `${slowest.span} ms`}, ` +
+    `width ${slowest.width}.`
+  );
+}
+
+/**
+ * Shows the score of the results, or nothing before a run is complete.
+ *
+ * @param complete Whether the run is complete. A partial run gets no score.
+ */
+function showScore(complete: boolean): void {
+  /** The line of the score. */
+  const line = element<HTMLParagraphElement>('score');
+  /** The score, or `null`. */
+  const found = complete ? score(results) : null;
+  scoreLine = found === null ? '' : `Score: ${found.level.name}. ${scoreReason(found.slowest)}`;
+  line.replaceChildren();
+  if (found === null) {
+    return;
+  }
+  /** The badge of the level. */
+  const badge = document.createElement('span');
+  badge.className = `px-2 py-0.5 font-semibold ${found.level.badge}`;
+  badge.textContent = found.level.name;
+  line.append('Score: ', badge, ` ${scoreReason(found.slowest)}`);
+}
+
 /**
  * The cells of one result, in the order of `COLUMNS`.
  *
@@ -411,6 +488,9 @@ let environmentLine = '';
 
 /** The settings of the last run that the table does not show: the rows and the draws per case. */
 let settingsLine = '';
+
+/** The score of the last run as one line, or empty when it has none. */
+let scoreLine = '';
 
 /**
  * Puts the content of a cell in a box with the least width of its column. A table cell takes no
@@ -473,6 +553,7 @@ function markdown(): string {
   const rows = [HEADERS, HEADERS.map(() => '---'), ...results.map(cells)];
   return (
     `${environmentLine}\n\n${settingsLine}\n\n` +
+    (scoreLine === '' ? '' : `${scoreLine}\n\n`) +
     `${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}\n`
   );
 }
@@ -509,7 +590,7 @@ async function run(): Promise<void> {
     box.style.width = `${DEVICE_WIDTH / window.devicePixelRatio}px`;
     box.style.height = `${CSS_HEIGHT}px`;
     box.replaceChildren();
-    box.classList.remove('hidden');
+    element<HTMLDivElement>('chart-frame').classList.remove('hidden');
     scope = new Glscope(box, {
       theme: pageTheme === 'dark' ? darkTheme : lightTheme,
       // The ring holds every row, so live data has as many rows as fixed data.
@@ -530,6 +611,7 @@ async function run(): Promise<void> {
     element<HTMLParagraphElement>('environment').textContent =
       `${environmentLine} · ${settingsLine}`;
     results = [];
+    showScore(false);
     showResults();
     for (const traces of traceCounts) {
       status.textContent = `Making ${rows.toLocaleString('en-US')} rows of ${traces} traces …`;
@@ -579,12 +661,13 @@ async function run(): Promise<void> {
       }
     }
     status.textContent = `The run is complete: ${total} cases.`;
+    showScore(true);
   } catch (error) {
     status.textContent = `The run stopped: ${(error as Error).message}`;
   } finally {
     scope?.destroy();
     runningScope = null;
-    box.classList.add('hidden');
+    element<HTMLDivElement>('chart-frame').classList.add('hidden');
     button.disabled = false;
   }
 }

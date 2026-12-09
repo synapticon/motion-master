@@ -19,6 +19,13 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Changed
+
+- Motion Master has a flat logo: the M of triangles in three turquoise tones on a slate tile, in
+  place of the photo of stone tiles. It stays sharp at every size, down to the 16 px favicon. The
+  Console, the Example app and the landing page show it, and the Console no longer requests a
+  favicon that does not exist.
+
 ## [6.0.0-alpha.135] - 2026-12-09
 
 ### Added

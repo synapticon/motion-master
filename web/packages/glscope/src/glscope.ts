@@ -382,8 +382,9 @@ export interface GlscopeTrace {
   color: string;
   /**
    * The width of the line, in CSS pixels, larger than 0. 1 when not set. A width of 1 draws as a
-   * plain line, the fastest way. Any other width draws as triangles, because WebGL draws a line
-   * only 1 pixel wide.
+   * plain line, the fastest way. A plain line is 1 device pixel wide, so at a pixel ratio of 2 it
+   * is half a CSS pixel wide. Any other width draws as triangles, because WebGL draws a line only
+   * 1 pixel wide.
    */
   width?: number;
   /**

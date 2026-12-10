@@ -33,6 +33,8 @@ the HTTP/WebSocket API may break between any two alphas.
 - glscope holds its cover images only while a trace is wide, and frees them when none is. A chart
   of plain lines saves 16 bytes per pixel of the canvas, about 10.7 MB for 2000 × 333 device pixels.
   `estimateMemory` takes the new field `wideTraces` for this.
+- glscope shows an outline inside the chart while it has the focus from the keyboard, such as from
+  the Tab key, in the theme colour `axisText`. A click shows none.
 
 ### Fixed
 

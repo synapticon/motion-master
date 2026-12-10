@@ -2137,7 +2137,8 @@ export class Glscope {
     // let the mouse through, so the root takes every mouse event, whichever canvas is in front.
     this.root = document.createElement('div');
     // tabIndex makes the chart take the keyboard focus on a click, for Escape and the keys. The
-    // outline of the focus is not shown, because the whole chart would get a frame.
+    // browser's outline is off, because the whole chart would get a frame on every click.
+    // `showFocus` draws one for a focus from the keyboard.
     this.root.style.cssText = 'position: relative; width: 100%; height: 100%; outline: none;';
     this.root.tabIndex = 0;
     this.axesCanvas = document.createElement('canvas');
@@ -2176,6 +2177,8 @@ export class Glscope {
     this.root.addEventListener('pointerdown', (event) => this.pointerDown(event));
     this.root.addEventListener('pointerup', (event) => this.pointerUp(event));
     this.root.addEventListener('keydown', (event) => this.keyDown(event));
+    this.root.addEventListener('focus', () => this.showFocus());
+    this.root.addEventListener('blur', () => this.showFocus());
     // Not passive, so that a wheel the chart takes does not also scroll the page.
     this.root.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
     // A mouse event's `detail` counts the clicks of a series: 1 for a first click, 2 for the second
@@ -6112,6 +6115,7 @@ export class Glscope {
    */
   setTheme(theme: GlscopeTheme): void {
     this.theme = checkTheme(theme);
+    this.showFocus();
     this.requestDraw();
   }
 
@@ -6521,6 +6525,18 @@ export class Glscope {
         Math.max(0, wait) + 1,
       );
     }
+  }
+
+  /**
+   * Shows an outline inside the chart while it has the focus from the keyboard, such as from the
+   * Tab key, so a keyboard user sees where the keys go. A click gives the focus without one,
+   * because the whole chart would get a frame for every click.
+   */
+  private showFocus(): void {
+    /** Whether the browser marks the focus as one to show. */
+    const shown = this.root.matches(':focus-visible');
+    this.root.style.outline = shown ? `2px solid ${this.theme.axisText}` : 'none';
+    this.root.style.outlineOffset = shown ? '-2px' : '';
   }
 
   /**

@@ -417,7 +417,8 @@ methods](#options-and-methods) gives every default.
 ## Keys
 
 The chart takes keys only while it has the focus. A click on the chart or the Tab key gives it the
-focus.
+focus. A focus from the keyboard shows an outline inside the chart, in the theme colour `axisText`.
+A click shows none, because the whole chart would get a frame on every click.
 
 | Action                | Default keys                                          | Result                                                           |
 | --------------------- | ----------------------------------------------------- | ---------------------------------------------------------------- |

@@ -264,10 +264,10 @@ min/max pass and the buffer of the reduced points. The next draw that reduces bu
 The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. Any width
 larger than 0 is allowed, such as 1.5.
 
-WebGL draws a line only 1 device pixel wide. So only a width of exactly 1 draws as a plain line, the
-fastest way. A plain line is 1 device pixel wide whatever the [pixel ratio](#pixel-ratio): at a
-pixel ratio of 2 it is half a CSS pixel wide, as thin as a width of 0.5. Any other width, also one
-below 1, draws each segment as a rectangle of two triangles.
+WebGL draws a line only 1 pixel of the canvas wide. So only a width of exactly 1 draws as a plain
+line, the fastest way. At the ratio that the chart draws at, see [Pixel ratio](#pixel-ratio), a
+plain line is 1 / ratio CSS pixels wide: at a ratio of 2 it is half a CSS pixel wide, as thin as a
+width of 0.5. Any other width, also one below 1, draws each segment as a rectangle of two triangles.
 
 One draw call draws every segment of a run of rows. Live data that wraps around the end of the ring
 is two runs, so it takes two draw calls. At every width, a segment with a gap at one end is not
@@ -298,18 +298,21 @@ desktop screens, 2 on many laptops, and 3 or more on many phones. The chart draw
 and the GPU fills every pixel. At a ratio of 3.5, a chart has about 12 times the pixels of the same
 chart at a ratio of 1.
 
-The option `maxPixelRatio` caps the ratio that the chart draws at. Above the cap, the canvases get
-fewer pixels, and the browser scales them up to their size on the page. Lines and text keep their
-size in CSS pixels, but turn a little softer. The mouse and touch positions still hit the right row
-and the right cursor.
+The option `maxPixelRatio` caps the ratio that the chart draws at. It is any number larger than 0,
+and there is no cap by default. On a screen whose ratio is above the cap, the canvases get fewer
+pixels, and the browser scales them up to their size on the page. Lines and text keep their size in
+CSS pixels, but turn a little softer. The mouse and touch positions still hit the right row and the
+right cursor. When the [draw statistics](#draw-statistics) show a high GPU time on a screen with a
+high ratio, a cap is the first thing to try.
 
 ```ts
 const scope = new Glscope(container, { maxPixelRatio: 2 });
 scope.setMaxPixelRatio(Infinity); // no cap
 ```
 
-The cover images of wide traces follow the canvas, so a cap also saves GPU memory. `dataInfo`
-reports the ratio that the chart draws at as `pixelRatio`.
+`setMaxPixelRatio` changes the cap, and `Infinity` removes it. The cover images of wide traces
+follow the canvas, so a cap also saves GPU memory. `dataInfo` reports the ratio that the chart draws
+at as `pixelRatio`.
 
 ## Lanes
 

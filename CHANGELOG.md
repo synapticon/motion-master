@@ -19,6 +19,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.137] - 2026-12-10
+
 ### Added
 
 - glscope reports the memory that it holds. `dataInfo.memory` gives the bytes on the CPU and on the
@@ -1588,7 +1590,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.136...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.137...HEAD
+[6.0.0-alpha.137]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.136...v6.0.0-alpha.137
 [6.0.0-alpha.136]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.135...v6.0.0-alpha.136
 [6.0.0-alpha.135]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.134...v6.0.0-alpha.135
 [6.0.0-alpha.134]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.133...v6.0.0-alpha.134

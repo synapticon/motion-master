@@ -1,6 +1,6 @@
 {
   "name": "glscope",
-  "version": "6.0.0-alpha.136",
+  "version": "6.0.0-alpha.137",
   "description": "High-performance WebGL2 time-series charting library.",
   "license": "MIT",
   "repository": {

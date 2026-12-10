@@ -190,10 +190,11 @@ export interface TraceShape {
 }
 
 /**
- * The shape when the page opens: 2 drives with position and velocity, 4 traces. Two drives show
- * the phase step and the lighter shade of the second drive, and two quantities show two scales.
+ * The shape when the page opens: 2 drives with position, velocity and torque, 6 traces. Two drives
+ * show the phase step and the lighter shade of the second drive. Three quantities put two scales on
+ * the left side and one on the right.
  */
-export const DEFAULT_SHAPE: TraceShape = { drives: 2, quantities: 2 };
+export const DEFAULT_SHAPE: TraceShape = { drives: 2, quantities: 3 };
 
 /** The number of traces of a shape: one per drive and quantity. */
 export function traceCount(shape: TraceShape): number {

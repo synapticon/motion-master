@@ -338,6 +338,9 @@ lane whose axis shows a unit above it gets at least the room for that line of te
 A scale maps values to the height of a lane. A trace names its scale in `scale`. When a trace names
 none, it takes the first scale.
 
+The order of `scales` is the order in which the axes stack outward. A trace that names a scale that
+does not exist draws nothing. A scale that traces in several lanes use has one range in all of them.
+
 ```ts
 scales: {
   position: { side: 'left', range: [-100_000, 100_000], axis: true, grid: true, auto: false },
@@ -346,23 +349,31 @@ scales: {
 
 | Field   | Meaning                                                                                                                                          |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `side`  | The side of the plot for its axis: `left` or `right`. Axes on one side stack outward.                                                            |
-| `range` | The value at the bottom and the value at the top of the plot.                                                                                    |
+| `side`  | The side of the plot for its axis: `'left'` or `'right'`. Axes on one side stack outward.                                                        |
+| `range` | The value at the bottom and the value at the top of the plot. With `auto` on, the range before there is data.                                    |
 | `axis`  | Whether its axis is drawn. Drawn by default.                                                                                                     |
 | `grid`  | Whether its horizontal grid is drawn in a lane with more than one scale. When it is not set, only the first scale of such a lane draws its grid. |
 | `auto`  | Whether the range follows the data in the visible x. Off by default.                                                                             |
 
 An auto range takes the smallest and the largest value in the visible x, adds `fitMargin` on each
-side, 5 % by default, and rounds the ends to a step of about 1/20 of the range. It grows at once. It
-shrinks only after the data fits a smaller range for `autoShrinkDelay` ms, 1000 by default.
+side, 5 % by default, and widens each end to the next multiple of a round step: 1, 2 or 5 times a
+power of ten, about 1/20 of the range. It grows at once. It shrinks only after the data fits a
+smaller range for `autoShrinkDelay` ms, 1000 by default.
 
-The range that the page sets is the home range of the scale. A range that the user chooses with the
-mouse or the keyboard turns the auto range off. A reset goes back to the home state: the home range,
+The range that the page sets is the home range of the scale. A wheel, a drag, a selection, a y key,
+Fit y and `setScaleRange` turn the auto range off. `setScaleAuto` turns it on or off, and an auto
+range then fits the data from the next frame. A reset goes back to the home state: the home range,
 or the auto range when the page set one.
+
+`setScales` replaces every scale, and each new range is also the new home range. `onScaleRange`
+tells the page when the user changed a range, `onScaleAuto` when the chart turned an auto range on
+or off, and `onGridChange` when a grid toggle showed or hid a grid. A page that keeps its own copy
+of the scales updates it there, so a later `setScales` keeps what the user chose.
 
 With `axisUnits` on, each axis shows the unit of its traces above it, when they all have the same
 unit. It is off by default. With `gridToggles` on, the default, a small icon below each y axis of
-the last lane shows or hides the grid of its scale.
+the last lane shows or hides the grid of its scale. `setScaleGrid`, `setFitMargin`,
+`setAutoShrinkDelay`, `setAxisUnits` and `setGridToggles` change these later.
 
 ## Mouse
 

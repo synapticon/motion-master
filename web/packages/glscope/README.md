@@ -634,18 +634,18 @@ had. The callbacks are in [Callbacks](#callbacks), and the data methods in [Data
 | `laneGap`            | 0 or more                                 | 12 CSS px                    | `setLaneGap`                                                 |
 | `capacity`           | a whole number, 1 or more                 | 120 000 rows                 | none                                                         |
 | `window`             | above 0                                   | 5000 ms                      | `setWindow`                                                  |
-| `reduction`          | on, off                                   | on                           | `setReduction`                                               |
+| `reduction`          | `true`, `false`                           | `true`                       | `setReduction`                                               |
 | `reductionThreshold` | 1 or more                                 | 4 rows per pixel column      | `setReductionThreshold`                                      |
 | `joins`              | `'round'`, `'none'`                       | `'round'`                    | `setJoins`                                                   |
-| `antialias`          | on, off                                   | on                           | `setAntialias`                                               |
+| `antialias`          | `true`, `false`                           | `true`                       | `setAntialias`                                               |
 | `maxPixelRatio`      | above 0, or `Infinity`                    | no cap                       | `setMaxPixelRatio`                                           |
 | `yTickFormat`        | a `TickFormat`                            | `siTickFormat`               | `setYTickFormat`                                             |
 | `xScale`             | above 0                                   | 0.001                        | `setXScale`                                                  |
 | `xUnit`              | any text                                  | `'s'`                        | `setXUnit`                                                   |
 | `xOrigin`            | a number, or `'first'`                    | 0                            | `setXOrigin`                                                 |
 | `locale`             | a language tag, such as `de-DE`           | the browser's                | `setLocale`                                                  |
-| `axisUnits`          | on, off                                   | off                          | `setAxisUnits`                                               |
-| `gridToggles`        | on, off                                   | on                           | `setGridToggles`                                             |
+| `axisUnits`          | `true`, `false`                           | `false`                      | `setAxisUnits`                                               |
+| `gridToggles`        | `true`, `false`                           | `true`                       | `setGridToggles`                                             |
 | `autoShrinkDelay`    | 0 or more                                 | 1000 ms                      | `setAutoShrinkDelay`                                         |
 | `zoomStep`           | above 0 and below 1                       | 0.8                          | `setZoomStep`                                                |
 | `panStep`            | above 0 and below 1                       | 0.1                          | `setPanStep`                                                 |
@@ -657,23 +657,23 @@ had. The callbacks are in [Callbacks](#callbacks), and the data methods in [Data
 | `hoverLineWidth`     | 0 or more                                 | 1 CSS px                     | `setHoverLineWidth`                                          |
 | `hoverLineDash`      | lengths of 0 or more                      | `[4, 3]`                     | `setHoverLineDash`                                           |
 | `hoverPointRadius`   | 0 or more                                 | 3.5 CSS px                   | `setHoverPointRadius`                                        |
-| `hoverLabels`        | on, off                                   | on                           | `setHoverLabels`                                             |
+| `hoverLabels`        | `true`, `false`                           | `true`                       | `setHoverLabels`                                             |
 | `hoverLabelPadding`  | 0 or more                                 | 4 CSS px                     | `setHoverLabelPadding`                                       |
 | `hoverLabelHeight`   | 1 or more                                 | 16 CSS px                    | `setHoverLabelHeight`                                        |
 | `hoverLabelGap`      | 0 or more                                 | 8 CSS px                     | `setHoverLabelGap`                                           |
 | `hoverDeltaGap`      | 0 or more                                 | 12 CSS px                    | `setHoverDeltaGap`                                           |
 | `hoverValueFormat`   | a `ValueFormat`                           | 1 decimal                    | `setHoverValueFormat`                                        |
 | `cursorLineWidth`    | 0 or more                                 | 1 CSS px                     | `setCursorLineWidth`                                         |
-| `cursorShade`        | on, off                                   | on                           | `setCursorShade`                                             |
+| `cursorShade`        | `true`, `false`                           | `true`                       | `setCursorShade`                                             |
 | `clickDistance`      | 0 or more                                 | 4 CSS px                     | `setClickDistance`                                           |
 | `cursorGrabDistance` | 0 or more                                 | 5 CSS px                     | `setCursorGrabDistance`                                      |
 | `limits`             | a list of `GlscopeLimit`                  | none                         | `setLimits`                                                  |
-| `showLimits`         | on, off                                   | on                           | `setShowLimits`                                              |
+| `showLimits`         | `true`, `false`                           | `true`                       | `setShowLimits`                                              |
 | `limitGroups`        | `'auto'`, `'always'`, `'never'`           | `'auto'`                     | `setLimitGroups`                                             |
 | `limitGrain`         | 0 to 1                                    | 0.6                          | `setLimitGrain`                                              |
 | `limitFadeHeight`    | 0 or more                                 | 48 CSS px                    | `setLimitFadeHeight`                                         |
 | `limitFadeAlpha`     | 0 to 1                                    | 0.15                         | `setLimitFadeAlpha`                                          |
-| `showStats`          | on, off                                   | off                          | `setShowStats`                                               |
+| `showStats`          | `true`, `false`                           | `false`                      | `setShowStats`                                               |
 
 The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `pause`,
 `resume`, `resetView`, `resetX`, `resetScale`, `fitY` and `clearCursors`.

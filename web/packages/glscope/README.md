@@ -91,7 +91,7 @@ for this.
 
 ## Terms
 
-The sections after this one use these terms. Each section gives the details.
+glscope uses these terms. The sections below give the details.
 
 - **Chart**: an instance of `Glscope`, made with `new Glscope(container, options)`. It draws into
   its container and holds the data, the view and the options.

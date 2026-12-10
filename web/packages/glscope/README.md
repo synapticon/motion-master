@@ -239,12 +239,12 @@ const memory = estimateMemory({
 It assumes one data column per trace and no gaps in the data, and it takes the canvas width as the
 plot width.
 
-`copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
-first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
-page uses it to export the data or to compute statistics over it. It copies every row it returns,
-so a page calls it when needed, not for every frame. `copyRows()` gives the same rows as rows, with
-`null` for a gap, the form that `appendRows` takes. It builds one array per row, so `copyColumns` is
-faster for many rows.
+`copyColumns()` copies the data that the chart holds as one array per column, x first. Each array
+starts with the oldest row. `copyColumns('visible')` copies only the rows inside the visible x,
+after a zoom or a pan. A page uses it to export the data or to compute statistics over it. It copies
+every row it returns, so a page calls it when needed, not for every frame. `copyRows()` copies the
+same data as one array per row, with `null` for a gap, the form that `appendRows` takes. It builds
+one array per row, so `copyColumns` is faster for many rows.
 
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
 that pixel column. The picture stays the same, and the GPU draws far fewer points. Only a gap

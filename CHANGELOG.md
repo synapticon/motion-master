@@ -19,6 +19,15 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- glscope takes the option `maxPixelRatio`, the largest pixel ratio that the chart draws at (#276).
+  On a screen with a higher ratio, such as a phone, the chart draws fewer pixels, and the browser
+  scales the canvas up. Lines, text and the mouse keep their size in CSS pixels. `setMaxPixelRatio`
+  changes it at run time, and `dataInfo.pixelRatio` reports the ratio that the chart draws at. The
+  demo has a "Max pixel ratio" field in the Rendering tab, and the benchmark has one to compare a
+  run with and without the cap.
+
 ## [6.0.0-alpha.137] - 2026-12-10
 
 ### Added

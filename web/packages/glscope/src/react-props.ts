@@ -47,6 +47,7 @@ export const OPTION_SETTERS: { [K in SettableOption]-?: Setter<K> } = {
   reductionThreshold: (target, value) => target.setReductionThreshold(value),
   joins: (target, value) => target.setJoins(value),
   antialias: (target, value) => target.setAntialias(value),
+  maxPixelRatio: (target, value) => target.setMaxPixelRatio(value),
   gridToggles: (target, value) => target.setGridToggles(value),
   axisUnits: (target, value) => target.setAxisUnits(value),
   hoverLineWidth: (target, value) => target.setHoverLineWidth(value),

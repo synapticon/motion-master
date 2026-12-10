@@ -9,7 +9,7 @@ const JOIN_OPTIONS: [GlscopeJoins, string][] = [
   ['none', 'None'],
 ];
 
-/** The Rendering tab: the lanes, the reduction and the look of a wide line. */
+/** The Rendering tab: the lanes, the reduction, the look of a wide line and the pixel ratio. */
 export function RenderingPanel(props: {
   layout: GlscopeLayout;
   onLayoutChange: (layout: GlscopeLayout) => void;
@@ -23,6 +23,8 @@ export function RenderingPanel(props: {
   onJoinsChange: (joins: GlscopeJoins) => void;
   antialias: boolean;
   onAntialiasChange: (on: boolean) => void;
+  maxPixelRatioText: string;
+  onMaxPixelRatioChange: (text: string) => void;
   showStats: boolean;
   onShowStatsChange: (on: boolean) => void;
 }) {
@@ -62,6 +64,12 @@ export function RenderingPanel(props: {
           help={RENDERING_HELP.antialias}
           checked={props.antialias}
           onChange={props.onAntialiasChange}
+        />
+        <NumberField
+          help={RENDERING_HELP.maxPixelRatio}
+          value={props.maxPixelRatioText}
+          min={0}
+          onChange={props.onMaxPixelRatioChange}
         />
         <CheckField
           help={RENDERING_HELP.stats}

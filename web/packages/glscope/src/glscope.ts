@@ -63,6 +63,7 @@ import {
   type DirtyRun,
   type Pyramid,
 } from './pyramid.ts';
+import { canvasSize, checkMaxPixelRatio } from './pixel-ratio.ts';
 import { nearestRow, rowsToDraw, slotRuns, writeSearchX } from './search.ts';
 import { dragZoom, panRange, wheelNotches, zoomRange } from './view.ts';
 import { nextStep, ticks, ticksWithStep, type Ticks } from './ticks.ts';
@@ -149,6 +150,14 @@ export interface GlscopeOptions {
    * the canvas. On when not set. `setAntialias` changes it later.
    */
   antialias?: boolean;
+  /**
+   * The largest pixel ratio that the chart draws at: device pixels per CSS pixel. A screen with a
+   * higher ratio, such as a phone, gets a canvas of fewer pixels, which the browser scales up to its
+   * size on the page. The GPU then fills fewer pixels, and lines and text turn a little softer.
+   * Every size in CSS pixels stays the same. No cap when not set. `setMaxPixelRatio` changes it
+   * later, and `Infinity` removes the cap.
+   */
+  maxPixelRatio?: number;
   /**
    * Whether the chart shows a grid toggle below each y axis of the last lane, when that lane has
    * more than one scale. A click on a toggle shows or hides the grid of its scale. On when not set.
@@ -666,10 +675,15 @@ export interface GlscopeDataInfo {
   draws: number;
   /** The CPU time of the last draw, in ms. 0 before the first draw. */
   drawMs: number;
-  /** The width of the canvas that WebGL draws on, in device pixels. */
+  /** The width of the canvas that WebGL draws on, in pixels of its drawing buffer. */
   canvasWidth: number;
-  /** The height of the canvas that WebGL draws on, in device pixels. */
+  /** The height of the canvas that WebGL draws on, in pixels of its drawing buffer. */
   canvasHeight: number;
+  /**
+   * The pixels of the drawing buffer per CSS pixel: the device pixel ratio, or `maxPixelRatio` when
+   * that is smaller.
+   */
+  pixelRatio: number;
   /**
    * The memory that the chart holds. The reduction builds its part at the first draw that
    * reduces, and frees it when `setReduction` turns the reduction off or the data is replaced.
@@ -1967,6 +1981,14 @@ export class Glscope {
   private readonly overlayContext: CanvasRenderingContext2D;
   /** The number of device pixels per CSS pixel, as the last resize measured it. */
   private pixelRatio = 1;
+  /** The largest pixel ratio that the chart draws at, or `Infinity` for no cap. */
+  private maxPixelRatio: number;
+  /**
+   * The size of the WebGL canvas on the page as the resize observer reported it last: in device
+   * pixels and in CSS pixels. A change of the cap sizes the canvas again from it. `null` before the
+   * first report.
+   */
+  private observedSize: { device: [number, number]; css: [number, number] } | null = null;
   /**
    * Watches the size of the WebGL canvas on the page. When the size changes, the chart sizes the
    * drawing buffers of both canvases to match and draws again.
@@ -2078,6 +2100,7 @@ export class Glscope {
     );
     this.joins = checkJoins(options.joins ?? 'round');
     this.antialias = options.antialias ?? true;
+    this.maxPixelRatio = checkMaxPixelRatio(options.maxPixelRatio ?? Infinity);
     this.gridToggles = options.gridToggles ?? true;
     this.axisUnits = options.axisUnits ?? false;
     this.onGridChange = options.onGridChange;
@@ -2190,17 +2213,37 @@ export class Glscope {
       width = Math.round(entry.contentBoxSize[0].inlineSize * window.devicePixelRatio);
       height = Math.round(entry.contentBoxSize[0].blockSize * window.devicePixelRatio);
     }
-    /** The width of the canvas in CSS pixels. */
-    const cssWidth = entry.contentBoxSize[0].inlineSize;
-    this.pixelRatio = cssWidth > 0 ? width / cssWidth : window.devicePixelRatio;
-    if (width === this.canvas.width && height === this.canvas.height) {
+    this.observedSize = {
+      device: [width, height],
+      css: [entry.contentBoxSize[0].inlineSize, entry.contentBoxSize[0].blockSize],
+    };
+    this.applySize();
+  }
+
+  /**
+   * Sizes every canvas from the last observed size and the cap of the pixel ratio, and draws again
+   * when the size changed.
+   */
+  private applySize(): void {
+    if (this.observedSize === null) {
+      return;
+    }
+    /** The size of the drawing buffer, and the ratio it gives. */
+    const size = canvasSize(
+      this.observedSize.device,
+      this.observedSize.css,
+      this.maxPixelRatio,
+      Math.min(window.devicePixelRatio, this.maxPixelRatio),
+    );
+    this.pixelRatio = size.ratio;
+    if (size.width === this.canvas.width && size.height === this.canvas.height) {
       return;
     }
     // Setting the size clears the drawing buffer, so the chart must draw again. Every canvas gets
-    // the same size, so one device pixel is at the same place on all of them.
+    // the same size, so one pixel is at the same place on all of them.
     for (const layer of this.layers()) {
-      layer.width = width;
-      layer.height = height;
+      layer.width = size.width;
+      layer.height = size.height;
     }
     this.draw();
   }
@@ -5030,6 +5073,7 @@ export class Glscope {
       drawMs: this.lastDrawMs,
       canvasWidth: this.canvas.width,
       canvasHeight: this.canvas.height,
+      pixelRatio: this.pixelRatio,
       memory: this.memory(),
     };
   }
@@ -6065,6 +6109,18 @@ export class Glscope {
    */
   setAntialias(on: boolean): void {
     this.antialias = on;
+    this.requestDraw();
+  }
+
+  /**
+   * Changes the largest pixel ratio that the chart draws at, sizes the canvases again and draws.
+   *
+   * @param ratio The ratio, larger than 0, or `Infinity` for no cap.
+   * @throws When the ratio is not larger than 0. It then stays as it was.
+   */
+  setMaxPixelRatio(ratio: number): void {
+    this.maxPixelRatio = checkMaxPixelRatio(ratio);
+    this.applySize();
     this.requestDraw();
   }
 

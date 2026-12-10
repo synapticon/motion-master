@@ -274,6 +274,9 @@ export default function App() {
   const [themeError, setThemeError] = useState<string | null>(null);
   const [reduction, setReduction] = useState(true);
   // The reduction threshold as typed, and the last valid threshold.
+  // The cap of the pixel ratio as typed, and the last valid cap. Empty is no cap.
+  const [maxPixelRatioText, setMaxPixelRatioText] = useState('');
+  const [maxPixelRatio, setMaxPixelRatio] = useState(Infinity);
   const [reductionThresholdText, setReductionThresholdText] = useState('4');
   const [reductionThreshold, setReductionThreshold] = useState(4);
   // How the segments of a wide trace meet.
@@ -575,6 +578,19 @@ export default function App() {
     setHoverValueFormat(name);
   }
 
+  /** Takes a typed cap of the pixel ratio when it is larger than 0. Empty removes the cap. */
+  function changeMaxPixelRatio(text: string) {
+    setMaxPixelRatioText(text);
+    if (text.trim() === '') {
+      setMaxPixelRatio(Infinity);
+      return;
+    }
+    const value = nonNegativeNumber(text);
+    if (value !== undefined && value > 0) {
+      setMaxPixelRatio(value);
+    }
+  }
+
   /** Takes a typed reduction threshold when it is a number of 1 or more. */
   function changeReductionThreshold(text: string) {
     setReductionThresholdText(text);
@@ -862,6 +878,8 @@ export default function App() {
         onReductionChange={setReduction}
         reductionThresholdText={reductionThresholdText}
         onReductionThresholdChange={changeReductionThreshold}
+        maxPixelRatioText={maxPixelRatioText}
+        onMaxPixelRatioChange={changeMaxPixelRatio}
         joins={joins}
         onJoinsChange={setJoins}
         antialias={antialias}
@@ -1048,6 +1066,7 @@ export default function App() {
           window={chartWindow}
           reduction={reduction}
           reductionThreshold={reductionThreshold}
+          maxPixelRatio={maxPixelRatio}
           joins={joins}
           antialias={antialias}
           showStats={showStats}

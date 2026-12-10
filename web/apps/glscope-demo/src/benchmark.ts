@@ -611,6 +611,10 @@ async function run(): Promise<void> {
     const widths = readList(element<HTMLInputElement>('widths').value);
     /** The measured draws per case. */
     const draws = Math.round(readList(element<HTMLInputElement>('draws').value)[0]);
+    /** The text of the cap of the pixel ratio. Empty is no cap. */
+    const capText = element<HTMLInputElement>('max-pixel-ratio').value.trim();
+    /** The cap of the pixel ratio, or `Infinity` for none. */
+    const maxPixelRatio = capText === '' ? Infinity : readList(capText)[0];
     /** The number of cases: each count of traces, span and width, with reduction on and off. */
     const total = traceCounts.length * spans.length * widths.length * 2;
     /** The number of the case that runs, from 1. */
@@ -625,6 +629,9 @@ async function run(): Promise<void> {
       // The ring holds every row, so live data has as many rows as fixed data.
       capacity: rows,
       scales: { y: { side: 'left', range: [-1.5, 1.5], auto: true } },
+      // A cap draws the same box with fewer pixels, so a run with it and a run without it compare
+      // the cost of the pixels on a screen with a high pixel ratio.
+      maxPixelRatio,
     });
     runningScope = scope;
     // The chart's own context: getContext gives the context that the canvas already has.
@@ -636,7 +643,9 @@ async function run(): Promise<void> {
     /** The GPU timer, or `null` when the browser does not offer it. */
     const timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerQueryExtension | null;
     environmentLine = environment(gl);
-    settingsLine = `${rows.toLocaleString('en-US')} rows, ${draws} draws per case`;
+    settingsLine =
+      `${rows.toLocaleString('en-US')} rows, ${draws} draws per case, ` +
+      `max pixel ratio ${maxPixelRatio === Infinity ? 'none' : maxPixelRatio}`;
     element<HTMLParagraphElement>('environment').textContent =
       `${environmentLine} · ${settingsLine}`;
     results = [];

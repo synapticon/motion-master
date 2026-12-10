@@ -86,8 +86,8 @@ export function InfoLine({ info, locale }: { info: Info | null; locale: string |
           : 'stopped'}
     </Part>
   );
-  // What the last draw did: how many rows were visible, how many points the GPU drew, and the
-  // memory that the chart holds after it.
+  // What the last draw did: how many rows were visible, how many points the GPU drew, the memory
+  // that the chart holds after it, and the pixel ratio it drew at.
   const drawn = (
     <>
       <Part help={INFO_HELP.visible}>{count(info.visibleRows, locale)} visible rows</Part> ·{' '}
@@ -98,6 +98,10 @@ export function InfoLine({ info, locale }: { info: Info | null; locale: string |
       ·{' '}
       <Part help={INFO_HELP.memory}>
         {megabytes(info.memory.cpu, locale)} CPU, {megabytes(info.memory.gpu, locale)} GPU
+      </Part>{' '}
+      ·{' '}
+      <Part help={INFO_HELP.pixelRatio}>
+        pixel ratio {info.pixelRatio.toLocaleString(locale, { maximumFractionDigits: 2 })}
       </Part>
     </>
   );

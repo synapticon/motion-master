@@ -126,14 +126,16 @@ export interface GlscopeOptions {
   window?: number;
   /**
    * Whether to draw the min and max of each pixel column instead of every row, when more rows than
-   * `reductionThreshold` fall on one pixel column. The picture stays the same and the GPU draws far
-   * fewer points. On when not set. `setReduction` changes it later.
+   * `reductionThreshold` fall on one pixel column. The picture stays the same, except that a gap
+   * inside one pixel column does not show, and the GPU draws far fewer points. On when not set.
+   * `setReduction` changes it later.
    */
   reduction?: boolean;
   /**
    * How many visible rows per pixel column the chart needs before it reduces, a number of 1 or
-   * more. The reduction reads every visible row on the CPU, and saves the GPU every point past 2 per
-   * pixel column. So with few rows per column it costs more than it saves. Where the two meet
+   * more. The reduction does some work for each pixel column of each trace, and saves the GPU every
+   * point past 2 per pixel column. So with few rows per pixel column it costs more than it saves.
+   * Where the two meet
    * depends on the computer and on the line width. 4 when not set. `setReductionThreshold` changes
    * it later.
    */

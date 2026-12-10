@@ -96,7 +96,7 @@ glscope uses these terms. The sections below give the details.
 - **Chart**: an instance of `Glscope`, made with `new Glscope(container, options)`. It draws into
   its container and holds the data, the view and the options.
 
-### Data
+### Data terms
 
 - **Row**: one sample of every column at one moment.
 - **Column**: one value for each row. Column 0 is x, which is a time in ms by default. Columns 1
@@ -159,7 +159,7 @@ The data is a set of columns of equal length. Each row holds one sample of every
 - **Column 0 is x.** x can be in any unit. By default the chart reads x as a time in ms and
   writes it in seconds, such as `15.4 s`. `xScale` and `xUnit` set another unit. x must not
   decrease from one row to the next.
-- **A trace draws one column** from 1 on, on one scale.
+- **Each trace draws one column**, from column 1 on, on one scale.
 - **A row with `NaN` as its x is a gap.** It has no point, and the hover line and the cursors
   skip it.
 - **A `NaN` value is a gap in its trace.** The trace draws no point for that row. The other traces
@@ -181,7 +181,7 @@ so it sorts each value into its column on the way in.
 scope.appendRows([
   [0, 39, 1200],
   [1, 39, 1201],
-  [2, null, null], // a gap
+  [2, null, null], // a gap in both traces
 ]);
 ```
 
@@ -247,8 +247,10 @@ so a page calls it when needed, not for every frame. `copyRows()` gives the same
 faster for many rows.
 
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
-that column. The picture stays the same, and the GPU draws far fewer points. The reduction reads
-every visible row on the CPU in each draw, so with few rows per column it costs more than it saves.
+that pixel column. The picture stays the same, and the GPU draws far fewer points. Only a gap
+inside one pixel column does not show (see [Gap](#data-terms)). The reduction does some work for
+each pixel column of each trace in each draw, so with few rows per pixel column it costs more than
+it saves.
 The option `reductionThreshold` sets how many visible rows per pixel column the chart needs before
 it reduces, 4 by default. The option `reduction` turns the reduction off.
 

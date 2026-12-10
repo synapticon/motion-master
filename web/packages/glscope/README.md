@@ -43,8 +43,8 @@ npm install glscope
 The package is an ES module with TypeScript types. It has no dependencies. React is an optional
 peer dependency: only `glscope/react` needs it, from React 18 on.
 
-The browser must support WebGL2. glscope is tested in Chrome only. It is not tested in Firefox or
-Safari.
+The browser must support WebGL2. Without it, `new Glscope` throws an error. glscope is tested in the
+major desktop browsers.
 
 ## Quick start
 

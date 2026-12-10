@@ -24,6 +24,9 @@ the HTTP/WebSocket API may break between any two alphas.
 - The glscope demo has the fields "Chart width" and "Chart height" in the Rendering tab. They set
   the size of the chart in CSS pixels, and they show the new size after a drag of the handle at the
   bottom right corner. An empty field gives the chart its size from the page.
+- The glscope demo has the waveform "slider". Its value comes from a slider between min and max in
+  the Data tab, and live data steps to each new value. A move of the slider leaves the range of the
+  scale as it is, so it shows how an auto range grows and shrinks.
 
 ### Fixed
 

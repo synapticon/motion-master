@@ -103,6 +103,43 @@ export function Field({ help, children }: { help: Help; children: (id: string) =
   );
 }
 
+/** A slider from a lowest to a highest number, with the value as text beside it. */
+export function RangeField({
+  help,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  help: Help;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <Field help={help}>
+      {(id) => (
+        <div className="flex h-[38px] items-center gap-2">
+          <input
+            id={id}
+            type="range"
+            min={min}
+            max={max}
+            step={(max - min) / 1000}
+            className="min-w-0 flex-1 accent-syn-red"
+            value={value}
+            onChange={(event) => onChange(Number(event.target.value))}
+          />
+          <span className="w-[64px] text-right font-mono text-sm tabular-nums">
+            {Number(value.toPrecision(4))}
+          </span>
+        </div>
+      )}
+    </Field>
+  );
+}
+
 /** A number input. */
 export function NumberField({
   help,

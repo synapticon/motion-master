@@ -46,6 +46,7 @@ export function wave(change: Partial<GeneratorSettings>): GeneratorSettings {
     phaseDeg: 0,
     noise: 0,
     spikeEverySeconds: 0,
+    value: 0,
     ...change,
   };
 }
@@ -419,6 +420,7 @@ export const GENERATOR_FIELDS = [
   'phaseDeg',
   'noise',
   'spikeEverySeconds',
+  'value',
 ] as const;
 
 /** The number fields of the generator settings. */

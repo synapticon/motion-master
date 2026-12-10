@@ -7,6 +7,7 @@ import {
   FieldGrid,
   Intro,
   NumberField,
+  RangeField,
   SelectField,
   SubHeading,
   TextField,
@@ -173,14 +174,38 @@ export function DataPanel(props: {
           onChange={(waveform) => props.onChange({ ...texts, waveform })}
         />
         {GENERATOR_FIELDS.filter((field) => USED_SETTINGS[texts.waveform].includes(field)).map(
-          (field) => (
-            <TextField
-              key={field}
-              help={GENERATOR_HELP[field]}
-              value={texts[field]}
-              onChange={(value) => props.onChange({ ...texts, [field]: value })}
-            />
-          ),
+          (field) => {
+            /** The ends of the slider, as min and max read now. */
+            const [low, high] = [Number(texts.min), Number(texts.max)];
+            // The slider needs good ends. Until min and max are good, the value is a text field.
+            if (
+              field === 'value' &&
+              texts.min.trim() !== '' &&
+              texts.max.trim() !== '' &&
+              high > low
+            ) {
+              /** The value, held between the ends as the generator holds it. */
+              const value = Math.min(high, Math.max(low, Number(texts.value) || 0));
+              return (
+                <RangeField
+                  key={field}
+                  help={GENERATOR_HELP[field]}
+                  value={value}
+                  min={low}
+                  max={high}
+                  onChange={(next) => props.onChange({ ...texts, value: String(next) })}
+                />
+              );
+            }
+            return (
+              <TextField
+                key={field}
+                help={GENERATOR_HELP[field]}
+                value={texts[field]}
+                onChange={(value) => props.onChange({ ...texts, [field]: value })}
+              />
+            );
+          },
         )}
       </FieldGrid>
       {/* A bad value keeps the settings of the quantity as they were. The message says why. */}

@@ -3,7 +3,14 @@
 // the traces share one x column. Live data and fixed data use the same generator.
 
 /** The shapes the generator makes. */
-export const WAVEFORMS = ['sine', 'square', 'triangle', 'noise', 'step response'] as const;
+export const WAVEFORMS = [
+  'sine',
+  'square',
+  'triangle',
+  'noise',
+  'step response',
+  'slider',
+] as const;
 
 /** One of the shapes the generator makes. */
 export type Waveform = (typeof WAVEFORMS)[number];
@@ -24,6 +31,11 @@ export interface GeneratorSettings {
   noise: number;
   /** One row far above the range every so many seconds. 0 means no spikes. */
   spikeEverySeconds: number;
+  /**
+   * The value of the waveform `slider`, before noise. It is held between min and max, so a change
+   * of min or max that leaves it outside moves it to the nearer end.
+   */
+  value: number;
 }
 
 /** What every trace shares: the rows per second, and the length of the fixed data. */
@@ -44,6 +56,7 @@ export const USED_SETTINGS: Record<Waveform, readonly (keyof GeneratorSettings)[
   triangle: ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
   noise: ['min', 'max', 'spikeEverySeconds'],
   'step response': ['min', 'max', 'periodMs', 'phaseDeg', 'noise', 'spikeEverySeconds'],
+  slider: ['min', 'max', 'value', 'noise', 'spikeEverySeconds'],
 };
 
 /** The timing at start: 1 kHz, and 5 minutes of fixed data. */
@@ -58,8 +71,8 @@ export const MAX_FIXED_ROWS = 5_000_000;
  * @returns A message that says what is wrong, or `null` when the settings are good.
  */
 export function checkSettings(settings: GeneratorSettings): string | null {
-  const { min, max, periodMs, phaseDeg, noise, spikeEverySeconds } = settings;
-  if (![min, max, periodMs, phaseDeg, noise, spikeEverySeconds].every(Number.isFinite)) {
+  const { min, max, periodMs, phaseDeg, noise, spikeEverySeconds, value } = settings;
+  if (![min, max, periodMs, phaseDeg, noise, spikeEverySeconds, value].every(Number.isFinite)) {
     return 'Every field needs a number';
   }
   if (!(max > min)) {
@@ -141,8 +154,9 @@ function stepResponse(periods: number): number {
  * @param waveform The shape.
  * @param phase The point of the period, from 0 to 1.
  * @param random A random number from 0 to 1, for the noise waveform.
+ * @param level The value of the slider, from -1 to 1, for the slider waveform.
  */
-function shape(waveform: Waveform, phase: number, random: number): number {
+function shape(waveform: Waveform, phase: number, random: number, level: number): number {
   switch (waveform) {
     case 'sine':
       return Math.sin(2 * Math.PI * phase);
@@ -155,6 +169,8 @@ function shape(waveform: Waveform, phase: number, random: number): number {
     case 'step response':
       // Up in the first half of the period, down in the second.
       return phase < 0.5 ? -1 + 2 * stepResponse(phase) : 1 - 2 * stepResponse(phase - 0.5);
+    case 'slider':
+      return level;
   }
 }
 
@@ -198,6 +214,11 @@ export class Generator {
     const middle = (settings.min + settings.max) / 2;
     /** Half the range. */
     const half = (settings.max - settings.min) / 2;
+    /** The value of the slider, held between min and max, from -1 to 1 of the range. */
+    const level =
+      half > 0
+        ? (Math.min(settings.max, Math.max(settings.min, settings.value)) - middle) / half
+        : 0;
     /** The noise on top, or 0 when the waveform does not use it. */
     const noise = USED_SETTINGS[settings.waveform].includes('noise') ? settings.noise : 0;
     for (let i = 0; i < count; i++) {
@@ -208,7 +229,7 @@ export class Generator {
       x[i] = time;
       y[i] =
         middle +
-        half * shape(settings.waveform, phase, this.random()) +
+        half * shape(settings.waveform, phase, this.random(), level) +
         noise * 2 * half * (this.random() - 0.5);
       if (settings.spikeEverySeconds > 0) {
         /** The number of the spike interval this row is in. */

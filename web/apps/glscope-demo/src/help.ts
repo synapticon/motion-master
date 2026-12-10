@@ -236,7 +236,7 @@ export const DATA_HELP = {
   waveform: {
     label: 'Waveform',
     short: 'The shape of the signal.',
-    long: 'A step response rises in the first half of each period and falls in the second, with an overshoot and a ringing, as a spring and a damper do. Noise is random values between min and max, so it uses no period, phase or added noise.',
+    long: 'A step response rises in the first half of each period and falls in the second, with an overshoot and a ringing, as a spring and a damper do. Noise is random values between min and max, so it uses no period, phase or added noise. Slider holds the value that the slider sets, so live data steps to each new value. It shows how an auto range grows and shrinks.',
   },
 } satisfies Record<string, Help>;
 
@@ -266,6 +266,12 @@ export const GENERATOR_HELP = {
     label: 'Spike interval (s)',
     short: 'One row far above the range every so many seconds. 0 makes no spikes.',
     long: 'A spike is three ranges above the max. It shows what an auto range and the reduction do with a single outlier.',
+  },
+  value: {
+    label: 'Value',
+    short:
+      'The value of the slider waveform, from min to max. Live data takes it from the next row.',
+    long: 'A move of the slider does not change the range of the scale, so an auto range follows the value. Set min and max wider than the range of the scale, and move the slider past the range to see the auto range grow, and back to see it shrink after the shrink delay. Fixed data holds the value it had when it was made.',
   },
 } satisfies Record<string, Help>;
 

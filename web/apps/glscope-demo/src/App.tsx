@@ -28,6 +28,7 @@ import {
   demoTraces,
   fittedRange,
   fromTexts,
+  GENERATOR_FIELDS,
   moveLimitScales,
   generateColumns,
   HOVER_VALUE_FORMATS,
@@ -726,9 +727,15 @@ export default function App() {
 
   /**
    * Takes the typed settings of the quantity the panel edits when they are good. Live data uses
-   * them from the next row, and the scale of the quantity fits the new range.
+   * them from the next row, and the scale of the quantity fits the new range. A move of the slider
+   * leaves the scale as it is, so an auto range can follow the value.
    */
   function changeGenerator(texts: GeneratorTexts) {
+    /** Whether only the value of the slider changed. */
+    const onlyValue =
+      GENERATOR_FIELDS.every(
+        (field) => field === 'value' || texts[field] === generatorTexts[editedQuantity][field],
+      ) && texts.waveform === generatorTexts[editedQuantity].waveform;
     setGeneratorTexts(
       generatorTexts.map((item, index) => (index === editedQuantity ? texts : item)),
     );
@@ -744,6 +751,9 @@ export default function App() {
         index === editedQuantity ? settings : item,
       ),
     };
+    if (onlyValue) {
+      return;
+    }
     applyScales(
       withRanges(
         scaleRows,

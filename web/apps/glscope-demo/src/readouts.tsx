@@ -29,6 +29,11 @@ function count(value: number, locale: string | undefined): string {
   return value.toLocaleString(locale);
 }
 
+/** Writes a number of bytes in MB, with one decimal, in the format of a locale. */
+function megabytes(bytes: number, locale: string | undefined): string {
+  return `${(bytes / 1e6).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
+}
+
 /** The decimals of x in seconds: 3, as the chart writes x. */
 const X_DIGITS = { minimumFractionDigits: 3, maximumFractionDigits: 3 };
 
@@ -81,13 +86,18 @@ export function InfoLine({ info, locale }: { info: Info | null; locale: string |
           : 'stopped'}
     </Part>
   );
-  // What the last draw did: how many rows were visible, and how many points the GPU drew.
+  // What the last draw did: how many rows were visible, how many points the GPU drew, and the
+  // memory that the chart holds after it.
   const drawn = (
     <>
       <Part help={INFO_HELP.visible}>{count(info.visibleRows, locale)} visible rows</Part> ·{' '}
       <Part help={INFO_HELP.drawn}>
         {count(info.drawnPoints, locale)} points drawn,{' '}
         {info.reduced ? 'min and max per pixel column' : 'every row'}
+      </Part>{' '}
+      ·{' '}
+      <Part help={INFO_HELP.memory}>
+        {megabytes(info.memory.cpu, locale)} CPU, {megabytes(info.memory.gpu, locale)} GPU
       </Part>
     </>
   );

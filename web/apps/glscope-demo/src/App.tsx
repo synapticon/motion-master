@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import {
   darkTheme,
   DEFAULT_KEYS,
+  estimateMemory,
   Glscope,
   lightTheme,
   type GlscopeAction,
@@ -36,7 +37,6 @@ import {
   newGenerators,
   nonNegativeNumber,
   positiveInteger,
-  estimateMemory,
   QUANTITIES,
   scaleEntries,
   toLimits,
@@ -398,16 +398,28 @@ export default function App() {
 
   /**
    * The memory of live data at the typed capacity, before it applies, and of fixed data at the
-   * last valid duration and sample rate.
+   * last valid duration and sample rate, on the canvas that the chart has now.
    */
   function memoryEstimates() {
-    /** The number of traces. */
-    const traces = traceCount(shapeRef.current);
+    /** The settings that live and fixed data share. */
+    const shared = {
+      traces: traceCount(shapeRef.current),
+      reduction,
+      canvasWidth: info?.canvasWidth ?? 0,
+      canvasHeight: info?.canvasHeight ?? 0,
+    };
     /** The rows of fixed data. */
     const { sampleRateHz, fixedSeconds } = dataRef.current.timing;
+    /** The rows of live data: the typed capacity, or the capacity in use while it is not valid. */
+    const liveRows = positiveInteger(capacityText) ?? capacity;
+    /** The rows of fixed data. */
+    const fixedRows = Math.round(fixedSeconds * sampleRateHz);
     return {
-      live: estimateMemory(positiveInteger(capacityText) ?? capacity, traces, reduction),
-      fixed: estimateMemory(Math.round(fixedSeconds * sampleRateHz), traces, reduction),
+      live: { rows: liveRows, bytes: estimateMemory({ ...shared, rows: liveRows, live: true }) },
+      fixed: {
+        rows: fixedRows,
+        bytes: estimateMemory({ ...shared, rows: fixedRows, live: false }),
+      },
     };
   }
 

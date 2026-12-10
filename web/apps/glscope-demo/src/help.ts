@@ -416,6 +416,11 @@ export const INFO_HELP = {
     short: 'The points that the GPU drew in the last draw, for all traces together.',
     long: 'The words after the number say how the last draw worked. "every row" means that the chart drew a point for each visible row of each trace. "min and max per pixel column" means that many rows fell on one pixel column, so the chart drew only the smallest and the largest value of each column. "Reduction" and "Reduce from" in the Rendering tab set when the chart does that.',
   },
+  memory: {
+    label: 'Memory',
+    short: 'The memory that the chart holds on the CPU and on the GPU.',
+    long: 'It counts the columns, the buffers and the textures of the chart, and with reduction on the pyramids and the copies of the columns. Fixed data is the arrays of the demo, which the chart keeps and does not copy. Turning "Reduction" off frees the part of the reduction. The browser and the driver add their own overhead, which the page cannot see. The estimate in the Data tab is for a capacity or a duration before it applies.',
+  },
   view: {
     label: 'View',
     short: 'What the visible x does.',

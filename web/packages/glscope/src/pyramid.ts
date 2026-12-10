@@ -422,3 +422,40 @@ function fillFromBlocks(
   level.maxSlot[block] = maxSlot;
   level.nan[block] = nan;
 }
+
+/**
+ * The bytes that the levels of a pyramid hold.
+ *
+ * @param pyramid The pyramid.
+ * @returns The bytes.
+ */
+export function pyramidBytes(pyramid: Pyramid): number {
+  return pyramid.levels.reduce(
+    (sum, level) =>
+      sum + level.minSlot.byteLength + level.maxSlot.byteLength + level.nan.byteLength,
+    0,
+  );
+}
+
+/**
+ * The number of blocks of each level of the pyramid that `buildPyramid` builds for a number of
+ * slots, the finest first.
+ *
+ * @param slots The number of slots.
+ * @returns The blocks of each level, or an empty array for no slots.
+ */
+export function pyramidLevelBlocks(slots: number): number[] {
+  /** The blocks of each level so far. */
+  const blocks: number[] = [];
+  if (slots < 1) {
+    return blocks;
+  }
+  /** The blocks of the current level. */
+  let count = Math.ceil(slots / PYRAMID_BLOCK);
+  blocks.push(count);
+  while (count > 1) {
+    count = Math.ceil(count / PYRAMID_BLOCK);
+    blocks.push(count);
+  }
+  return blocks;
+}

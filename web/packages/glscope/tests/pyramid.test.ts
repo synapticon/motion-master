@@ -4,6 +4,8 @@ import {
   extendDirty,
   firstNaN,
   PYRAMID_BLOCK,
+  pyramidBytes,
+  pyramidLevelBlocks,
   queryMinMax,
   repairPyramid,
   updatePyramid,
@@ -290,5 +292,32 @@ describe('firstNaN', () => {
         }
       }
     }
+  });
+});
+
+describe('pyramidBytes', () => {
+  it('adds the two slot arrays and the gap flags of every level', () => {
+    // 20 slots make 3 blocks on the first level and 1 on the last. A block holds two 4-byte slots
+    // and one byte of gap flag, 9 bytes in all.
+    const pyramid = buildPyramid(new Float64Array(20), 20);
+    expect(pyramid.levels.map((level) => level.minSlot.length)).toEqual([3, 1]);
+    expect(pyramidBytes(pyramid)).toBe(4 * 9);
+  });
+
+  it('is 0 for a pyramid of no slots', () => {
+    expect(pyramidBytes(buildPyramid(new Float64Array(0), 0))).toBe(0);
+  });
+});
+
+describe('pyramidLevelBlocks', () => {
+  it('gives the blocks of each level that buildPyramid builds', () => {
+    for (const slots of [1, 8, 9, 64, 65, 1000, 120_000]) {
+      const levels = buildPyramid(new Float64Array(slots), slots).levels;
+      expect(pyramidLevelBlocks(slots)).toEqual(levels.map((level) => level.minSlot.length));
+    }
+  });
+
+  it('is empty for no slots', () => {
+    expect(pyramidLevelBlocks(0)).toEqual([]);
   });
 });

@@ -176,7 +176,34 @@ pause, so a reset undoes a zoom into the paused rows.
 
 `dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
 the drawn points, whether the chart follows the data, whether it is paused, how many rows the
-pause collected, the number of draws, and the CPU time of the last draw.
+pause collected, the number of draws, the CPU time of the last draw, the size of the canvas in
+device pixels, and the memory.
+
+`dataInfo.memory` gives the bytes that the chart holds: `cpu` and `gpu`, and the parts of the
+reduction in them, `reductionCpu` and `reductionGpu`. It counts every array, buffer and texture
+whose size follows the rows or the canvas. `setData` keeps the arrays of the page and does not copy
+them, so the columns of fixed data are in `cpu`, but they are the memory of the page. A browser does not report the memory of the GPU, so the
+GPU bytes are the sizes that the chart asked for. The overhead of the browser and the driver is not
+in either number.
+
+`estimateMemory` gives the same numbers before the chart holds the data, for example to show what a
+capacity costs before a page applies it:
+
+```ts
+import { estimateMemory } from 'glscope';
+
+const memory = estimateMemory({
+  rows: 120_000,
+  traces: 64,
+  live: false,
+  reduction: true,
+  canvasWidth: 2000,
+  canvasHeight: 333,
+});
+```
+
+It assumes one data column per trace and no gaps in the data, and it takes the canvas width as the
+plot width.
 
 `copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
 first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
@@ -189,6 +216,11 @@ that column. The picture stays the same, and the GPU draws far fewer points. The
 every visible row on the CPU in each draw, so with few rows per column it costs more than it saves.
 The option `reductionThreshold` sets how many visible rows per pixel column the chart needs before
 it reduces, 4 by default. The option `reduction` turns the reduction off.
+
+The reduction keeps its own data: a pyramid of each column, which holds the minimum and the maximum
+of blocks of rows, and a copy of each column and of the pyramids on the GPU. It builds them at the
+first draw that reduces. `setReduction(false)` frees them, together with the textures of the
+min/max pass and the buffer of the reduced points. The next draw that reduces builds them again.
 
 ## Line width
 

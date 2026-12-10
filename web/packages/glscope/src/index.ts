@@ -10,11 +10,14 @@ export type {
   GlscopeJoins,
   GlscopeLayout,
   GlscopeLimit,
+  GlscopeMemory,
   GlscopeOptions,
   GlscopeScale,
   GlscopeTrace,
 } from './glscope.ts';
 export type { GlscopeLimitGroups } from './limits.ts';
+export { estimateMemory } from './memory.ts';
+export type { GlscopeMemorySettings } from './memory.ts';
 export type { GlscopeRow } from './rows.ts';
 export { DEFAULT_KEYS } from './keys.ts';
 export type { GlscopeAction, GlscopeKeys } from './keys.ts';

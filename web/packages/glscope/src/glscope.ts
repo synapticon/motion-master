@@ -34,6 +34,7 @@ import {
 import {
   changedBlocks,
   createDataTexture,
+  dataTextureBytes,
   levelUploads,
   packLevel,
   sharedPyramidLayout,
@@ -57,6 +58,7 @@ import {
 import {
   buildPyramid,
   extendDirty,
+  pyramidBytes,
   repairPyramid,
   type DirtyRun,
   type Pyramid,
@@ -604,6 +606,32 @@ export interface GlscopeHover {
   }[];
 }
 
+/**
+ * The memory that the chart holds, in bytes, as `GlscopeDataInfo.memory` reports it. It counts
+ * every array, buffer and texture whose size follows the rows or the canvas. The columns of fixed
+ * data are the arrays that the page gave to `setData`. The chart keeps them and does not copy them,
+ * so `cpu` includes memory that the page owns. It leaves out the
+ * canvases themselves, the overhead of the browser and the driver, and the padding that a driver
+ * adds to a buffer or a texture. A browser does not report the memory of the GPU, so the GPU bytes
+ * are the sizes that the chart asked for.
+ */
+export interface GlscopeMemory {
+  /**
+   * The bytes on the CPU: the columns, the search copy of x, the rows that a pause collected, and
+   * `reductionCpu`.
+   */
+  cpu: number;
+  /** The bytes on the GPU: the buffers of the columns, the cover images, and `reductionGpu`. */
+  gpu: number;
+  /** The part of `cpu` that the reduction holds: the pyramids and the reduced points. */
+  reductionCpu: number;
+  /**
+   * The part of `gpu` that the reduction holds: the copies of the columns, the copy of the
+   * pyramids, the textures of the min/max pass, and the buffer of the reduced points.
+   */
+  reductionGpu: number;
+}
+
 /** What the chart holds, as `Glscope.dataInfo` reports it. */
 export interface GlscopeDataInfo {
   /** Whether the chart shows live data from `append`, or fixed data from `setData`. */
@@ -638,6 +666,15 @@ export interface GlscopeDataInfo {
   draws: number;
   /** The CPU time of the last draw, in ms. 0 before the first draw. */
   drawMs: number;
+  /** The width of the canvas that WebGL draws on, in device pixels. */
+  canvasWidth: number;
+  /** The height of the canvas that WebGL draws on, in device pixels. */
+  canvasHeight: number;
+  /**
+   * The memory that the chart holds. The reduction builds its part at the first draw that
+   * reduces, and frees it when `setReduction` turns the reduction off or the data is replaced.
+   */
+  memory: GlscopeMemory;
 }
 
 /**
@@ -1705,6 +1742,8 @@ export class Glscope {
    * slot by slot, with one extra slot at the end that holds a copy of slot 0. See `draw` for why.
    */
   private columnBuffers: WebGLBuffer[] = [];
+  /** The bytes of `columnBuffers` together. WebGL does not report the size of a buffer. */
+  private columnBufferBytes = 0;
   /**
    * One vertex array per data column, from column 1 on: the recorded setup of where the attributes
    * read their values. `a_x` reads buffer 0 and `a_y` reads the buffer of the column. Binding it
@@ -2225,6 +2264,7 @@ export class Glscope {
     this.gpuValues = [];
     this.sharedPyramids = null;
     this.columnBuffers = [];
+    this.columnBufferBytes = 0;
     this.columnVertexArrays = [];
     this.reducedBuffer = gl.createBuffer();
     this.reducedRoom = 0;
@@ -2345,6 +2385,10 @@ export class Glscope {
    */
   private uploadFixed(gl: WebGL2RenderingContext): void {
     this.prepareColumns(gl, this.fixedColumns.length);
+    this.columnBufferBytes = this.fixedColumns.reduce(
+      (sum, column) => sum + column.length * BYTES_PER_VALUE,
+      0,
+    );
     this.fixedColumns.forEach((column, index) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[index]);
       // bufferData allocates the buffer anew at the size of the data, and fills it. STATIC_DRAW
@@ -2372,6 +2416,7 @@ export class Glscope {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(gl.ARRAY_BUFFER, (this.capacity + 1) * BYTES_PER_VALUE, gl.DYNAMIC_DRAW);
     }
+    this.columnBufferBytes = this.columnBuffers.length * (this.capacity + 1) * BYTES_PER_VALUE;
   }
 
   /**
@@ -4983,6 +5028,52 @@ export class Glscope {
       pendingRows: this.pending?.length ?? 0,
       draws: this.draws,
       drawMs: this.lastDrawMs,
+      canvasWidth: this.canvas.width,
+      canvasHeight: this.canvas.height,
+      memory: this.memory(),
+    };
+  }
+
+  /**
+   * Adds up the memory that the chart holds, from the sizes of what it holds now.
+   *
+   * @returns The bytes.
+   */
+  private memory(): GlscopeMemory {
+    /** The bytes of the columns on the CPU, live or fixed. */
+    const columns =
+      (this.ring?.bytes ?? 0) +
+      this.fixedColumns.reduce((sum, column) => sum + column.byteLength, 0);
+    /** The bytes of the rows that a pause collected. */
+    const pending = this.pending?.bytes ?? 0;
+    /** The bytes that the reduction holds on the CPU. */
+    const reductionCpu =
+      this.pyramids.reduce((sum, pyramid) => sum + (pyramid ? pyramidBytes(pyramid) : 0), 0) +
+      this.reductions.reduce((sum, reduction) => sum + reduction.points.byteLength, 0);
+    /** The texture rows of a copy of one column. The copies are dropped with the data they copy. */
+    const valueRows = textureRows(this.rowSpan().capacity);
+    /** The bytes of the copies of the columns: x as `RG32F`, 8 bytes a texel, the rest as `R32F`. */
+    const values = this.gpuValues.reduce<number>(
+      (sum, texture, column) =>
+        sum + (texture ? dataTextureBytes(valueRows, column === 0 ? 8 : 4) : 0),
+      0,
+    );
+    /** The bytes of the copy of the pyramids, as `RGBA32I`, 16 bytes a texel. */
+    const sharedPyramids =
+      this.sharedPyramids === null ? 0 : dataTextureBytes(this.sharedPyramids.layout.rows, 16);
+    /** Whether the GPU holds anything. A lost context or `destroy` frees every GPU resource. */
+    const gpuHolds = this.gl !== null && !this.contextLost;
+    /** The bytes that the reduction holds on the GPU. */
+    const reductionGpu = gpuHolds
+      ? values + sharedPyramids + this.gpuReduction.bytes + this.reducedRoom * BYTES_PER_POINT
+      : 0;
+    /** The bytes of the cover images, as `RGBA8`, 4 bytes a pixel. */
+    const cover = this.coverSize[0] * this.coverSize[1] * 4 * this.coverTextures.length;
+    return {
+      cpu: columns + this.searchX.byteLength + pending + reductionCpu,
+      gpu: gpuHolds ? this.columnBufferBytes + cover + reductionGpu : 0,
+      reductionCpu,
+      reductionGpu,
     };
   }
 
@@ -5076,6 +5167,25 @@ export class Glscope {
     this.pyramids = [];
     this.dirty = { start: 0, count: 0 };
     this.deleteGpuCopies();
+  }
+
+  /**
+   * Frees the textures of the min/max pass and the buffer of the reduced points. Both only grow
+   * while the reduction runs, so they keep the size of the largest draw until this frees them.
+   */
+  private releaseReductionBuffers(): void {
+    /** The context, or `null` after `destroy`. */
+    const gl = this.gl;
+    if (gl === null || this.contextLost) {
+      return;
+    }
+    this.gpuReduction.releaseTextures(gl);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
+    // bufferData with a size of 0 frees the storage and keeps the buffer, which the vertex array of
+    // the reduced points names.
+    gl.bufferData(gl.ARRAY_BUFFER, 0, gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.reducedRoom = 0;
   }
 
   /** Deletes the GPU copies of the columns and of their pyramids. */
@@ -5915,6 +6025,13 @@ export class Glscope {
    */
   setReduction(on: boolean): void {
     this.reduction = on;
+    if (!on) {
+      // A chart with the reduction off never reads these, so it does not keep their memory. The next
+      // draw that reduces builds them again.
+      this.dropPyramids();
+      this.reductions = [];
+      this.releaseReductionBuffers();
+    }
     this.requestDraw();
   }
 

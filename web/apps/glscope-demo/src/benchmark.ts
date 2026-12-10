@@ -2,7 +2,7 @@
 // visible span, the line width and the reduction, and measures each draw. It uses no React, so the times hold
 // only the chart. The numbers depend on the computer and the browser, so a result names both.
 
-import { darkTheme, Glscope, lightTheme, type GlscopeTrace } from 'glscope';
+import { darkTheme, Glscope, lightTheme, type GlscopeMemory, type GlscopeTrace } from 'glscope';
 import { btnOutline } from '@synapticon/ui';
 import './index.css';
 import { applyPageTheme, initialPageTheme, storePageTheme, type PageTheme } from './page-theme.ts';
@@ -53,6 +53,10 @@ interface BenchResult extends BenchCase {
   gpuMedian: number | null;
   /** The longest time that the GPU took for one draw, in ms, or `null` without a GPU timer. */
   gpuMax: number | null;
+  /** The bytes that the chart holds on the CPU after the draws of the case. */
+  cpuBytes: number;
+  /** The bytes that the chart holds on the GPU after the draws of the case. */
+  gpuBytes: number;
 }
 
 /** The constants of `EXT_disjoint_timer_query_webgl2` that the bench uses. */
@@ -182,8 +186,9 @@ function median(values: number[]): number {
  * @param gl The WebGL2 context of the chart, for the read that waits for the GPU.
  * @param timer The GPU timer extension, or `null` when the browser does not offer it.
  * @param draws The number of measured draws.
- * @returns The draw times, the frame times and the GPU times, in ms, and the visible rows and the
- *   points of the last draw. The GPU times are empty without a timer.
+ * @returns The draw times, the frame times and the GPU times, in ms, the visible rows and the
+ *   points of the last draw, and the memory of the chart after it. The GPU times are empty without
+ *   a timer.
  */
 async function measure(
   scope: Glscope,
@@ -196,6 +201,7 @@ async function measure(
   gpuTimes: number[];
   drawnPoints: number;
   visibleRows: number;
+  memory: GlscopeMemory;
 }> {
   /** The pixel that the read writes. */
   const pixel = new Uint8Array(4);
@@ -260,6 +266,7 @@ async function measure(
     gpuTimes: disjoint ? [] : gpuTimes,
     drawnPoints: scope.dataInfo.drawnPoints,
     visibleRows: scope.dataInfo.visibleRows,
+    memory: scope.dataInfo.memory,
   };
 }
 
@@ -271,6 +278,16 @@ async function measure(
  */
 function ms(time: number): string {
   return time.toFixed(2);
+}
+
+/**
+ * Writes a number of bytes in MB, with one decimal.
+ *
+ * @param bytes The bytes.
+ * @returns The text.
+ */
+function mb(bytes: number): string {
+  return (bytes / 1e6).toFixed(1);
 }
 
 /** The classes of a header title with a tooltip: the dotted underline of the demo. */
@@ -332,6 +349,16 @@ const COLUMNS: Column[] = [
     title: 'GPU max',
     width: 6,
     help: 'The longest time that the GPU took for one draw, in ms. "n/a" when the browser has no GPU timer, or when the GPU clock jumped.',
+  },
+  {
+    title: 'CPU MB',
+    width: 6,
+    help: 'The memory that the chart holds on the CPU, in MB, after the draws of the case: the columns, the search copy of x and, with reduction on, the pyramids. With span "all", the columns are the arrays of the benchmark, which the chart keeps and does not copy. The browser adds its own overhead.',
+  },
+  {
+    title: 'GPU MB',
+    width: 6,
+    help: 'The memory that the chart asked for on the GPU, in MB, after the draws of the case: the buffers of the columns, the cover images of wide traces and, with reduction on, the copies of the columns and of the pyramids. The driver adds its own overhead and padding, and the browser does not report it.',
   },
   {
     title: 'Fits 16.7 ms',
@@ -453,6 +480,8 @@ function cells(result: BenchResult): string[] {
     ms(result.frameMax),
     result.gpuMedian === null ? 'n/a' : ms(result.gpuMedian),
     result.gpuMax === null ? 'n/a' : ms(result.gpuMax),
+    mb(result.cpuBytes),
+    mb(result.gpuBytes),
     fits(result) ? 'yes' : 'no',
   ];
 }
@@ -654,6 +683,8 @@ async function run(): Promise<void> {
               frameMax: Math.max(...measured.frameTimes),
               gpuMedian: measured.gpuTimes.length === 0 ? null : median(measured.gpuTimes),
               gpuMax: measured.gpuTimes.length === 0 ? null : Math.max(...measured.gpuTimes),
+              cpuBytes: measured.memory.cpu,
+              gpuBytes: measured.memory.gpu,
             });
             showResults();
           }

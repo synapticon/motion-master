@@ -382,6 +382,18 @@ export function packLevel(
 }
 
 /**
+ * The bytes of a texture that `createDataTexture` makes. The texture holds whole rows of
+ * `TEXTURE_WIDTH` texels, and at least one row.
+ *
+ * @param rows The texture rows.
+ * @param bytesPerTexel The bytes of one texel of the format, such as 4 for `R32F`.
+ * @returns The bytes.
+ */
+export function dataTextureBytes(rows: number, bytesPerTexel: number): number {
+  return TEXTURE_WIDTH * Math.max(1, rows) * bytesPerTexel;
+}
+
+/**
  * Makes a texture for a run of values. Integer and float textures cannot be filtered, and a
  * texture with a filter it cannot use reads as 0, so both filters are `NEAREST`. The shaders read
  * single texels with `texelFetch` only.

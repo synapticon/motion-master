@@ -1,5 +1,6 @@
 import {
   createDataTexture,
+  dataTextureBytes,
   type SharedPyramidLayout,
   TEXTURE_SHIFT,
   TEXTURE_WIDTH,
@@ -368,6 +369,16 @@ export class GpuReduction {
   /** Where the answers of the last pass lie, or `null` before the first pass. */
   answers: GpuAnswers | null = null;
 
+  /** The bytes of the runs texture and of the answer texture. Both hold `RG32I`, 8 bytes a texel. */
+  get bytes(): number {
+    /** The bytes of one texel of `RG32I`. */
+    const texel = 8;
+    return (
+      (this.runsTexture === null ? 0 : dataTextureBytes(this.runsRows, texel)) +
+      (this.answerTexture === null ? 0 : dataTextureBytes(this.answerRows, texel))
+    );
+  }
+
   /**
    * Prepares the pass.
    *
@@ -569,6 +580,30 @@ export class GpuReduction {
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
     gl.bindVertexArray(null);
     return points;
+  }
+
+  /**
+   * Deletes the runs texture and the answer texture, and forgets the answers. The next `prepare`
+   * makes the textures again at the size it needs.
+   *
+   * @param gl The context.
+   */
+  releaseTextures(gl: WebGL2RenderingContext): void {
+    if (this.answerTexture !== null) {
+      // A texture stays alive while a framebuffer that is not bound holds it, so detach it first.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteTexture(this.answerTexture);
+    }
+    if (this.runsTexture !== null) {
+      gl.deleteTexture(this.runsTexture);
+    }
+    this.runsTexture = null;
+    this.runsRows = 0;
+    this.answerTexture = null;
+    this.answerRows = 0;
+    this.answers = null;
   }
 
   /**

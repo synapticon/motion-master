@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   changedBlocks,
+  dataTextureBytes,
   INTS_PER_BLOCK,
   levelUploads,
   packBlocks,
@@ -327,5 +328,15 @@ describe('packLevel', () => {
       const written = texture.reduce((sum, value) => sum + (value === -7 ? 0 : 1), 0);
       expect(written).toBe(packed.length);
     }
+  });
+});
+
+describe('dataTextureBytes', () => {
+  it('counts whole rows of the texture width', () => {
+    expect(dataTextureBytes(3, 4)).toBe(3 * TEXTURE_WIDTH * 4);
+  });
+
+  it('counts one row for a texture of no rows, as createDataTexture makes it', () => {
+    expect(dataTextureBytes(0, 16)).toBe(TEXTURE_WIDTH * 16);
   });
 });

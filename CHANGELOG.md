@@ -19,6 +19,21 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- glscope reports the memory that it holds. `dataInfo.memory` gives the bytes on the CPU and on the
+  GPU, and the part of the reduction in each. The columns of fixed data are the arrays that the page
+  gave to `setData`, because glscope keeps them and does not copy them. The GPU bytes are the sizes
+  that glscope asked for, because a browser does not report the memory of the GPU. The benchmark shows the CPU and the
+  GPU memory of each case, and the demo shows them in its info line. `estimateMemory` computes the
+  same numbers from the settings before the chart holds the data, and the memory estimate of the
+  demo uses it. `dataInfo` also reports the size of the canvas in device pixels.
+
+### Changed
+
+- `setReduction(false)` in glscope frees the pyramids, the GPU copies, the textures of the min/max
+  pass and the buffer of the reduced points. The next draw that reduces builds them again.
+
 ## [6.0.0-alpha.136] - 2026-12-09
 
 ### Changed

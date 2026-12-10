@@ -1,3 +1,4 @@
+import type { GlscopeMemory } from 'glscope';
 import { WAVEFORMS, USED_SETTINGS, type Waveform } from '../generator.ts';
 import {
   ActionField,
@@ -16,14 +17,24 @@ import {
   QUANTITIES,
   megabytes,
   type GeneratorTexts,
-  type MemoryEstimate,
   type SharedTexts,
   type TraceShape,
 } from '../model.ts';
 
 /** What the memory estimate counts, after its numbers. */
 const MEMORY_NOTE =
-  'It counts the stores that grow with the rows, with the reduction in use when it is on. The browser and the driver take more.';
+  'It counts what the chart holds with these rows on the canvas it has now, with the reduction in use when it is on. The info line above the chart shows what the chart holds now. The browser and the driver take more.';
+
+/** The memory estimate of one kind of data, and its rows. */
+interface MemoryRow {
+  rows: number;
+  bytes: GlscopeMemory;
+}
+
+/** A header cell of the memory table, over a number. */
+const MEMORY_HEAD = 'p-1 pr-6 text-right font-normal';
+/** A number of the memory table, in a fixed-width font so the columns line up. */
+const MEMORY_CELL = 'p-1 pr-6 text-right font-mono whitespace-nowrap';
 
 /** The quantities, as options of a select. */
 const QUANTITY_OPTIONS = QUANTITIES.map((quantity, index) => [index, quantity.name] as const);
@@ -46,8 +57,8 @@ export function DataPanel(props: {
   onCapacityChange: (text: string) => void;
   onCapacityCommit: () => void;
   appendIntervalText: string;
-  /** The memory estimate of live data at the capacity, and of fixed data. */
-  memory: { live: MemoryEstimate; fixed: MemoryEstimate };
+  /** The memory estimate of live data at the capacity, and of fixed data, with their rows. */
+  memory: { live: MemoryRow; fixed: MemoryRow };
   onAppendIntervalChange: (text: string) => void;
   shared: SharedTexts;
   sharedError: string | null;
@@ -120,12 +131,33 @@ export function DataPanel(props: {
       </FieldGrid>
       {/* A bad value keeps the shared settings as they were. The message says why. */}
       <ErrorText error={props.sharedError} />
-      <p className="text-xs text-grey-600 tabular-nums">
-        Memory estimate: live data at this capacity takes about {megabytes(props.memory.live.cpu)}{' '}
-        on the CPU and {megabytes(props.memory.live.gpu)} on the GPU. Fixed data takes about{' '}
-        {megabytes(props.memory.fixed.cpu)} on the CPU and {megabytes(props.memory.fixed.gpu)} on
-        the GPU. {MEMORY_NOTE}
-      </p>
+      <SubHeading>Memory estimate</SubHeading>
+      <table className="w-fit text-sm tabular-nums">
+        <thead>
+          <tr className="text-left text-xs text-grey-600">
+            <th className="p-1 pr-6 font-normal" />
+            <th className={MEMORY_HEAD}>Rows</th>
+            <th className={MEMORY_HEAD}>CPU</th>
+            <th className={MEMORY_HEAD}>GPU</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(
+            [
+              ['Live data at the capacity', props.memory.live],
+              ['Fixed data', props.memory.fixed],
+            ] as const
+          ).map(([name, row]) => (
+            <tr key={name}>
+              <td className="p-1 pr-6">{name}</td>
+              <td className={MEMORY_CELL}>{row.rows.toLocaleString()}</td>
+              <td className={MEMORY_CELL}>{megabytes(row.bytes.cpu)}</td>
+              <td className={MEMORY_CELL}>{megabytes(row.bytes.gpu)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="max-w-[800px] text-xs text-grey-600">{MEMORY_NOTE}</p>
       <SubHeading>Generator</SubHeading>
       <FieldGrid>
         <SelectField

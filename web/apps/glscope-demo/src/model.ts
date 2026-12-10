@@ -572,48 +572,6 @@ export function positiveInteger(text: string): number | undefined {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/**
- * The bytes per row of one data column, from the stores of glscope: the ring or the fixed column
- * (`Float64Array`, 8 bytes) and its GPU buffer (32-bit floats, 4 bytes). With the reduction in use,
- * the min/max tables add 9 bytes per block of 8 rows on the CPU over all levels, and 16 bytes per
- * block on the GPU, and the GPU holds the values once more in a texture (`R32F`, 4 bytes).
- */
-const DATA_COLUMN_BYTES = { cpu: 8, gpu: 4, reducedCpu: 8 + 9 / 7, reducedGpu: 4 + 4 + 16 / 7 };
-
-/**
- * The bytes per row of the x column: a data column, plus the search copy of x on the CPU
- * (`Float64Array`, 8 bytes), and with the reduction in use a texture of x on the GPU (`RG32F`, 8
- * bytes) in place of the value texture.
- */
-const X_COLUMN_BYTES = { cpu: 16, gpu: 4, reducedCpu: 16 + 9 / 7, reducedGpu: 4 + 8 + 16 / 7 };
-
-/** An estimate of the memory that the data of the chart takes, in bytes. */
-export interface MemoryEstimate {
-  cpu: number;
-  gpu: number;
-}
-
-/**
- * Estimates the memory of the data of the chart: the stores of glscope for a number of rows. It
- * leaves out what does not grow with the rows, such as the canvases, and the overhead of the
- * browser and of the driver.
- *
- * @param rows The rows: the capacity for live data, or the rows of fixed data.
- * @param traces The number of data columns, one per trace.
- * @param reduction Whether the reduction is on. It is in use only when a pixel column holds more
- *   rows than the threshold, so the estimate with it is the upper one.
- * @returns The bytes on the CPU and on the GPU.
- */
-export function estimateMemory(rows: number, traces: number, reduction: boolean): MemoryEstimate {
-  /** The bytes per row of the columns. */
-  const perRow = (key: 'cpu' | 'gpu') => {
-    /** The key of the bytes, with or without the reduction. */
-    const bytes = reduction ? (key === 'cpu' ? 'reducedCpu' : 'reducedGpu') : key;
-    return X_COLUMN_BYTES[bytes] + traces * DATA_COLUMN_BYTES[bytes];
-  };
-  return { cpu: rows * perRow('cpu'), gpu: rows * perRow('gpu') };
-}
-
 /** Writes a number of bytes in MB, with one decimal. */
 export function megabytes(bytes: number): string {
   return `${(bytes / 1e6).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;

@@ -40,6 +40,11 @@ export class ColumnRing {
     this.columns = Array.from({ length: columnCount }, () => new Float64Array(capacity));
   }
 
+  /** The bytes of the storage of every column. */
+  get bytes(): number {
+    return this.columns.reduce((sum, column) => sum + column.byteLength, 0);
+  }
+
   /** The number of columns. */
   get columnCount(): number {
     return this.columns.length;

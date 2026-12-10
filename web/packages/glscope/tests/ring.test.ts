@@ -12,6 +12,13 @@ describe('ColumnRing', () => {
     expect(new ColumnRing(2).capacity).toBe(120_000);
   });
 
+  it('reports the bytes of its storage, full or not', () => {
+    const ring = new ColumnRing(3, 5);
+    expect(ring.bytes).toBe(3 * 5 * 8);
+    ring.append([[1], [2], [3]]);
+    expect(ring.bytes).toBe(3 * 5 * 8);
+  });
+
   it('starts empty', () => {
     const ring = new ColumnRing(2, 4);
     expect(ring.length).toBe(0);

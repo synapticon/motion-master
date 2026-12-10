@@ -548,8 +548,10 @@ that draw adds no GPU time to the label.
 
 ## Themes, formats and locale
 
-`lightTheme` and `darkTheme` hold every colour that is not a trace, and the font. A page can copy
-one and change any field:
+`lightTheme` and `darkTheme` hold every colour that is not a trace, the font, and two shares.
+`boost` moves the trace and axis colours toward white or black for contrast. `scaleGridFade` sets
+how far each grid moves from the colour of its axis toward the plot background, in a lane that draws
+the grids of several scales. A page can copy one and change any field:
 
 ```ts
 import { darkTheme } from 'glscope';
@@ -557,7 +559,8 @@ import { darkTheme } from 'glscope';
 scope.setTheme({ ...darkTheme, limit: '#ff8800' });
 ```
 
-A colour is a hex colour: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+A colour is a hex colour: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`. A theme with a value that is
+not valid throws an error, and the chart keeps the theme it had.
 
 `fontSize` is 11 CSS pixels in both themes. The room for text grows and shrinks with it: the width
 of a y axis, the height of the x axis, the room above a lane for a unit, the room per tick label and
@@ -566,8 +569,9 @@ ticks.
 
 The y labels come from `yTickFormat`. `siTickFormat`, the default, gives the whole axis one SI
 prefix, such as `0.5M` and `1.0M`. `fullTickFormat` writes the full number. The values in the hover
-labels and the limit labels come from `hoverValueFormat`. A page can pass its own function for
-both.
+labels and the limit labels come from `hoverValueFormat`. A page can pass its own function for both:
+`yTickFormat` takes `(value, ticks, locale)` and `hoverValueFormat` takes `(value, locale)`, and
+each returns the text. `setYTickFormat` and `setHoverValueFormat` change them later.
 
 The x labels, the x at the hover line and the distance `B−A` show x times `xScale`, followed by
 `xUnit`. The data does not change. The defaults, 0.001 and `s`, write x in ms as seconds.
@@ -596,17 +600,18 @@ is the default.
 
 ## Options and methods
 
-Every option is in `GlscopeOptions`, with a doc comment that gives its default. Almost every option
-has a method that changes it later, with the name `set` and the option name, such as `setLimits`
-for `limits`. A method checks its value and throws an `Error` that names the value when it is not
-valid. The chart then keeps the value it had.
+Every option is in `GlscopeOptions`, with a doc comment that gives its default. Every option but
+`capacity` has a method that changes it later, with the name `set` and the option name, such as
+`setLimits` for `limits`. A new capacity needs a new chart. A method checks its value and throws an
+`Error` that names the value when it is not valid. The chart then keeps the value it had. The
+callbacks are in [Callbacks](#callbacks), and the data methods in [Data](#data).
 
 | Option               | Default                      | Method                                                       |
 | -------------------- | ---------------------------- | ------------------------------------------------------------ |
 | `theme`              | `lightTheme`                 | `setTheme`                                                   |
 | `traces`             | none                         | `setTraces`                                                  |
 | `scales`             | `y` from −1 to 1 on the left | `setScales`, `setScaleRange`, `setScaleAuto`, `setScaleGrid` |
-| `layout`             | `one`                        | `setLayout`                                                  |
+| `layout`             | `'one'`                      | `setLayout`                                                  |
 | `laneGap`            | 12 CSS px                    | `setLaneGap`                                                 |
 | `capacity`           | 120 000 rows                 | none                                                         |
 | `window`             | 5000 ms                      | `setWindow`                                                  |
@@ -617,7 +622,7 @@ valid. The chart then keeps the value it had.
 | `maxPixelRatio`      | no cap                       | `setMaxPixelRatio`                                           |
 | `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
 | `xScale`             | 0.001                        | `setXScale`                                                  |
-| `xUnit`              | `s`                          | `setXUnit`                                                   |
+| `xUnit`              | `'s'`                        | `setXUnit`                                                   |
 | `xOrigin`            | 0                            | `setXOrigin`                                                 |
 | `locale`             | the browser's                | `setLocale`                                                  |
 | `axisUnits`          | off                          | `setAxisUnits`                                               |
@@ -660,17 +665,20 @@ The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`,
 | -------------- | ------------------------------------------------------------------------------------ |
 | `onHover`      | When the row under the mouse or its values change, with the row or `null`.           |
 | `onCursors`    | When a cursor is placed, moved or removed, with both cursors and the values at them. |
-| `onScaleRange` | When the mouse or the keyboard changes the range of a scale.                         |
+| `onScaleRange` | When the user changes the range of a scale: the mouse, a key or Fit y.               |
 | `onScaleAuto`  | When the chart turns the auto range of a scale on or off.                            |
 | `onGridChange` | When a click on a grid toggle shows or hides the grid of a scale.                    |
 
 A page that keeps its own copy of the scales updates it in `onScaleRange`, `onScaleAuto` and
-`onGridChange`. A later `setScales` then keeps what the user chose.
+`onGridChange`. A later `setScales` then keeps what the user chose. The chart takes the callbacks
+once, from the options, and no method changes them later. The React component passes a changed
+callback on by itself.
 
 ## Lifetime
 
 The chart draws in the next animation frame after a change, so many changes in one task cost one
-draw. `draw()` draws at once.
+draw. `draw()` draws at once. The browser sends no animation frames to a tab in the background, so
+the chart draws again when the tab is shown. Rows that arrive in the meantime are kept.
 
 `destroy()` removes the canvases, stops the resize observer and the timers, and frees the GPU
 memory. After `destroy()`, the chart draws nothing.

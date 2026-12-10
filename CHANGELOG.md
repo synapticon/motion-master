@@ -19,6 +19,14 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Fixed
+
+- glscope leaves out a gap in a trace of width 1 in its shader, as it does for a wider trace. A
+  segment with a `NaN` x or value is not drawn. Before, the gap depended on what the GPU did with a
+  `NaN` point, which WebGL does not define.
+- The resize handle of the glscope demo works in Safari. The chart covered the handle, and Safari
+  gave the press to the chart.
+
 ## [6.0.0-alpha.138] - 2026-12-10
 
 ### Added

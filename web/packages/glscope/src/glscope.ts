@@ -1308,26 +1308,55 @@ const BYTES_PER_VALUE = 4;
 const BYTES_PER_POINT = 2 * BYTES_PER_VALUE;
 
 /**
- * The source of the vertex shader, in GLSL ES 3.00, the shader language of WebGL2.
+ * The location of `a_corner` in the wide program. The shaders set the locations of their
+ * attributes with `layout`, so the code needs no lookup, and both trace programs share one vertex
+ * array.
+ */
+const SEGMENT_CORNER = 0;
+/** The location of `a_x0`, the x of the first point of a segment. */
+const SEGMENT_X0 = 1;
+/** The location of `a_y0`, the y of the first point of a segment. */
+const SEGMENT_Y0 = 2;
+/** The location of `a_x1`, the x of the second point of a segment. */
+const SEGMENT_X1 = 3;
+/** The location of `a_y1`, the y of the second point of a segment. */
+const SEGMENT_Y1 = 4;
+
+/**
+ * The source of the vertex shader for a trace of width 1, in GLSL ES 3.00, the shader language of
+ * WebGL2.
  *
- * The GPU runs it once per point. It moves the point from data units, relative to the origin,
- * into clip space, where the visible area spans -1 to 1 on both axes. A point outside that span is
- * outside the viewport, and the GPU cuts the line at its edge.
+ * A trace of width 1 is drawn as one line per segment, with instancing, as a wide trace is: one
+ * draw call draws the same two points once per segment, and each such copy is an instance. See
+ * `WIDE_VERTEX_SHADER_SOURCE` for the attributes. `gl_VertexID` says which point of the segment the
+ * GPU computes: 0 for the first, 1 for the second.
  *
- * - `a_x` and `a_y` are attributes: values that change per point. Each reads one float per point
- *   from its own buffer, so every trace can share one x buffer.
+ * The shader moves the point from data units, relative to the origin, into clip space, where the
+ * visible area spans -1 to 1 on both axes. A point outside that span is outside the viewport, and
+ * the GPU cuts the line at its edge.
+ *
  * - `u_min` and `u_max` are uniforms: values that are the same for every point of one draw call.
  *   They hold the corner of the visible area at the bottom left and at the top right.
  * - `gl_Position` is the output: the position of the point in clip space. Its third value is the
  *   depth, which a 2D chart does not use, and its fourth must be 1 for a plain 2D point.
+ * - A segment with a `NaN` end is a gap. The shader moves both its points outside clip space, so
+ *   the GPU draws nothing for it. A line strip would leave a `NaN` point to the GPU, and the result
+ *   of a `NaN` position is undefined.
  */
-const VERTEX_SHADER_SOURCE = `#version 300 es
-in float a_x;
-in float a_y;
+const THIN_VERTEX_SHADER_SOURCE = `#version 300 es
+layout(location = ${SEGMENT_X0}) in float a_x0;
+layout(location = ${SEGMENT_Y0}) in float a_y0;
+layout(location = ${SEGMENT_X1}) in float a_x1;
+layout(location = ${SEGMENT_Y1}) in float a_y1;
 uniform vec2 u_min;
 uniform vec2 u_max;
 void main() {
-  gl_Position = vec4((vec2(a_x, a_y) - u_min) / (u_max - u_min) * 2.0 - 1.0, 0.0, 1.0);
+  if (isnan(a_x0) || isnan(a_y0) || isnan(a_x1) || isnan(a_y1)) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    return;
+  }
+  vec2 point = gl_VertexID == 0 ? vec2(a_x0, a_y0) : vec2(a_x1, a_y1);
+  gl_Position = vec4((point - u_min) / (u_max - u_min) * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
 
@@ -1350,20 +1379,6 @@ void main() {
   outColor = vec4(u_color.rgb * u_color.a, u_color.a);
 }
 `;
-
-/**
- * The location of `a_corner` in the wide program. The shader sets the locations of its attributes
- * with `layout`, so the code needs no lookup.
- */
-const WIDE_CORNER = 0;
-/** The location of `a_x0`, the x of the first point of a segment. */
-const WIDE_X0 = 1;
-/** The location of `a_y0`, the y of the first point of a segment. */
-const WIDE_Y0 = 2;
-/** The location of `a_x1`, the x of the second point of a segment. */
-const WIDE_X1 = 3;
-/** The location of `a_y1`, the y of the second point of a segment. */
-const WIDE_Y1 = 4;
 
 /**
  * The colour a wide trace is drawn with into a cover image. The wide shader then writes the
@@ -1404,11 +1419,11 @@ const WIDE_CORNERS = new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]);
  *   the GPU draws nothing for it.
  */
 const WIDE_VERTEX_SHADER_SOURCE = `#version 300 es
-layout(location = ${WIDE_CORNER}) in vec2 a_corner;
-layout(location = ${WIDE_X0}) in float a_x0;
-layout(location = ${WIDE_Y0}) in float a_y0;
-layout(location = ${WIDE_X1}) in float a_x1;
-layout(location = ${WIDE_Y1}) in float a_y1;
+layout(location = ${SEGMENT_CORNER}) in vec2 a_corner;
+layout(location = ${SEGMENT_X0}) in float a_x0;
+layout(location = ${SEGMENT_Y0}) in float a_y0;
+layout(location = ${SEGMENT_X1}) in float a_x1;
+layout(location = ${SEGMENT_Y1}) in float a_y1;
 uniform vec2 u_min;
 uniform vec2 u_max;
 uniform vec2 u_size;
@@ -1744,12 +1759,8 @@ export class Glscope {
   /** The pending frame request of the overlay alone, or `null` when none is pending. */
   private overlayFrame: number | null = null;
 
-  /** The linked shader program that draws the traces. Set by `buildGpu`. */
+  /** The linked shader program that draws the traces of width 1. Set by `buildGpu`. */
   private program!: WebGLProgram;
-  /** The number that the linker gave the attribute `a_x`. Set by `buildGpu`. */
-  private aX!: number;
-  /** The number that the linker gave the attribute `a_y`. Set by `buildGpu`. */
-  private aY!: number;
   /**
    * One GPU buffer per data column, as 32-bit floats. Buffer 0 holds x, and every trace reads its
    * x from it. For fixed data a buffer holds one value per row. For live data it mirrors the ring
@@ -1759,24 +1770,11 @@ export class Glscope {
   /** The bytes of `columnBuffers` together. WebGL does not report the size of a buffer. */
   private columnBufferBytes = 0;
   /**
-   * One vertex array per data column, from column 1 on: the recorded setup of where the attributes
-   * read their values. `a_x` reads buffer 0 and `a_y` reads the buffer of the column. Binding it
-   * restores that setup in one call. Two traces of one column share it. Entry 0 is `null`, because
-   * x is no trace.
-   */
-  private columnVertexArrays: (WebGLVertexArrayObject | null)[] = [];
-  /**
    * The GPU buffer for the reduced points of a draw: the min and max of each pixel column. It is
    * written again in every draw that reduces, so it is small: at most 2 points per pixel column.
    * Set by `buildGpu`.
    */
   private reducedBuffer!: WebGLBuffer;
-  /**
-   * The vertex array that reads `reducedBuffer`. The reduced points hold x and y together, because
-   * every trace reduces to different x values. So both attributes read the same buffer, 8 bytes
-   * per point: `a_x` from byte 0 and `a_y` from byte 4 of each point. Set by `buildGpu`.
-   */
-  private reducedVertexArray!: WebGLVertexArrayObject;
   /** The number of points `reducedBuffer` has room for. It grows when it is too small. */
   private reducedRoom = 0;
   /**
@@ -1846,10 +1844,11 @@ export class Glscope {
   /** The buffer of the four corners of a segment, which every wide trace reads. */
   private cornerBuffer!: WebGLBuffer;
   /**
-   * The vertex array of the wide program. The corners are set once. The points of the segments are
-   * pointed at again in each draw call, because each call starts at another row.
+   * The vertex array of both trace programs. The corners are set once, and only the wide program
+   * reads them. The points of the segments are pointed at again in each draw call, because each
+   * call starts at another row.
    */
-  private wideVertexArray!: WebGLVertexArrayObject;
+  private segmentVertexArray!: WebGLVertexArrayObject;
   /**
    * The cover images: RGBA images the size of the canvas. Each wide trace of a group writes how
    * much of each pixel it covers into one channel of one image, and the composite pass lays the
@@ -1997,7 +1996,7 @@ export class Glscope {
 
   /**
    * Creates a chart inside a container. It creates both canvases, takes their contexts, and
-   * creates the shader program, the buffer and the vertex array.
+   * creates the shader programs, the buffers and the vertex array.
    *
    * @param container The element to put the chart into. The chart fills it, so the container needs
    *   a size, for example from CSS.
@@ -2277,8 +2276,8 @@ export class Glscope {
   }
 
   /**
-   * Makes the GPU resources that do not depend on the data: the program, the places of its inputs,
-   * and the buffer of the reduced points with its vertex array. The buffers of the data columns
+   * Makes the GPU resources that do not depend on the data: the programs, the places of their
+   * inputs, the buffer of the reduced points, and the vertex array of the segments. The buffers of the data columns
    * start empty, because only the data says how many columns there are. See `prepareColumns`.
    *
    * @param gl The context.
@@ -2286,12 +2285,10 @@ export class Glscope {
    */
   private buildGpu(gl: WebGL2RenderingContext): void {
     this.gpuTimer = new GpuTimer(gl);
-    this.program = linkProgram(gl, VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE);
+    this.program = linkProgram(gl, THIN_VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE);
     this.uMin = gl.getUniformLocation(this.program, 'u_min');
     this.uMax = gl.getUniformLocation(this.program, 'u_max');
     this.uColor = gl.getUniformLocation(this.program, 'u_color');
-    this.aX = gl.getAttribLocation(this.program, 'a_x');
-    this.aY = gl.getAttribLocation(this.program, 'a_y');
     this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.gpuReduction = new GpuReduction(
       gl,
@@ -2308,19 +2305,8 @@ export class Glscope {
     this.sharedPyramids = null;
     this.columnBuffers = [];
     this.columnBufferBytes = 0;
-    this.columnVertexArrays = [];
     this.reducedBuffer = gl.createBuffer();
     this.reducedRoom = 0;
-    this.reducedVertexArray = gl.createVertexArray();
-    gl.bindVertexArray(this.reducedVertexArray);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
-    gl.enableVertexAttribArray(this.aX);
-    gl.enableVertexAttribArray(this.aY);
-    // Both read 1 float of each 8-byte point: x at byte 0, y at byte 4. The stride is the distance
-    // from one point to the next.
-    gl.vertexAttribPointer(this.aX, 1, gl.FLOAT, false, BYTES_PER_POINT, 0);
-    gl.vertexAttribPointer(this.aY, 1, gl.FLOAT, false, BYTES_PER_POINT, BYTES_PER_VALUE);
-    gl.bindVertexArray(null);
 
     /** The wide program. */
     const wide = linkProgram(gl, WIDE_VERTEX_SHADER_SOURCE, WIDE_FRAGMENT_SHADER_SOURCE);
@@ -2335,14 +2321,14 @@ export class Glscope {
       uAntialias: gl.getUniformLocation(wide, 'u_antialias'),
     };
     this.cornerBuffer = gl.createBuffer();
-    this.wideVertexArray = gl.createVertexArray();
-    gl.bindVertexArray(this.wideVertexArray);
+    this.segmentVertexArray = gl.createVertexArray();
+    gl.bindVertexArray(this.segmentVertexArray);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.cornerBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, WIDE_CORNERS, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(WIDE_CORNER);
+    gl.enableVertexAttribArray(SEGMENT_CORNER);
     // 2 floats per corner. The divisor stays 0, so each corner of an instance reads its own pair.
-    gl.vertexAttribPointer(WIDE_CORNER, 2, gl.FLOAT, false, 0, 0);
-    for (const location of [WIDE_X0, WIDE_Y0, WIDE_X1, WIDE_Y1]) {
+    gl.vertexAttribPointer(SEGMENT_CORNER, 2, gl.FLOAT, false, 0, 0);
+    for (const location of [SEGMENT_X0, SEGMENT_Y0, SEGMENT_X1, SEGMENT_Y1]) {
       gl.enableVertexAttribArray(location);
       // A divisor of 1: the attribute moves on by one value per instance, not per corner.
       gl.vertexAttribDivisor(location, 1);
@@ -2463,8 +2449,8 @@ export class Glscope {
   }
 
   /**
-   * Makes one GPU buffer per data column, and one vertex array per column from column 1 on. It
-   * keeps what exists, makes what is missing, and deletes what is left over.
+   * Makes one GPU buffer per data column. It keeps what exists, makes what is missing, and deletes
+   * what is left over.
    *
    * @param gl The context.
    * @param count The number of data columns, x included.
@@ -2472,37 +2458,9 @@ export class Glscope {
   private prepareColumns(gl: WebGL2RenderingContext, count: number): void {
     while (this.columnBuffers.length > count) {
       gl.deleteBuffer(this.columnBuffers.pop()!);
-      /** The vertex array of the column that goes. */
-      const vertexArray = this.columnVertexArrays.pop();
-      if (vertexArray) {
-        gl.deleteVertexArray(vertexArray);
-      }
     }
     while (this.columnBuffers.length < count) {
-      /** The index of the new column. */
-      const column = this.columnBuffers.length;
-      /** The buffer of the new column. */
-      const buffer = gl.createBuffer();
-      this.columnBuffers.push(buffer);
-      if (column === 0) {
-        this.columnVertexArrays.push(null);
-        continue;
-      }
-      // A vertex array records where each attribute reads its values. Everything between the two
-      // bindVertexArray calls goes into the record. vertexAttribPointer takes the buffer that is
-      // bound at that moment, so a_x reads buffer 0 and a_y reads the buffer of this column.
-      /** The vertex array of the new column. */
-      const vertexArray = gl.createVertexArray();
-      gl.bindVertexArray(vertexArray);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.columnBuffers[0]);
-      gl.enableVertexAttribArray(this.aX);
-      // 1 float per point, not normalised, packed with no gap (stride 0), starting at byte 0.
-      gl.vertexAttribPointer(this.aX, 1, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.enableVertexAttribArray(this.aY);
-      gl.vertexAttribPointer(this.aY, 1, gl.FLOAT, false, 0, 0);
-      gl.bindVertexArray(null);
-      this.columnVertexArrays.push(vertexArray);
+      this.columnBuffers.push(gl.createBuffer());
     }
   }
 
@@ -5225,8 +5183,8 @@ export class Glscope {
     }
     this.gpuReduction.releaseTextures(gl);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.reducedBuffer);
-    // bufferData with a size of 0 frees the storage and keeps the buffer, which the vertex array of
-    // the reduced points names.
+    // bufferData with a size of 0 frees the storage and keeps the buffer, so the next reduced draw
+    // writes into the same buffer.
     gl.bufferData(gl.ARRAY_BUFFER, 0, gl.STREAM_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     this.reducedRoom = 0;
@@ -6739,18 +6697,12 @@ export class Glscope {
     }
     gl.uniform2f(uniforms.uMin, 0, range[0] - originY);
     gl.uniform2f(uniforms.uMax, view.xMax - view.xMin, range[1] - originY);
-    if (wide) {
-      // x and y of a point lie side by side, 8 bytes per point: x at byte 0, y at byte 4.
-      this.drawWideRun(gl, this.reducedBuffer, 0, this.reducedBuffer, BYTES_PER_VALUE, {
-        stride: BYTES_PER_POINT,
-        first: 0,
-        count,
-      });
-      return count;
-    }
-    gl.bindVertexArray(this.reducedVertexArray);
-    gl.drawArrays(gl.LINE_STRIP, 0, count);
-    gl.bindVertexArray(null);
+    // x and y of a point lie side by side, 8 bytes per point: x at byte 0, y at byte 4.
+    this.drawSegments(gl, wide, this.reducedBuffer, 0, this.reducedBuffer, BYTES_PER_VALUE, {
+      stride: BYTES_PER_POINT,
+      first: 0,
+      count,
+    });
     return count;
   }
 
@@ -6796,24 +6748,15 @@ export class Glscope {
     const { first, end } = rowsToDraw(this.searchX, span, view.xMin - reach, view.xMax + reach);
     /** The runs of slots that the draw calls draw. */
     const runs = slotRuns(span, first, end);
-    if (halfWidth !== null) {
-      /** The buffer of x, and the buffer of the column. */
-      const [xBuffer, yBuffer] = [this.columnBuffers[0], this.columnBuffers[column]];
-      for (const run of runs) {
-        this.drawWideRun(gl, xBuffer, 0, yBuffer, 0, {
-          stride: BYTES_PER_VALUE,
-          first: run.slot,
-          count: run.count,
-        });
-      }
-      return end - first;
-    }
-    gl.bindVertexArray(this.columnVertexArrays[column]);
+    /** The buffer of x, and the buffer of the column. */
+    const [xBuffer, yBuffer] = [this.columnBuffers[0], this.columnBuffers[column]];
     for (const run of runs) {
-      // LINE_STRIP connects each point to the next one, so n points draw n - 1 segments.
-      gl.drawArrays(gl.LINE_STRIP, run.slot, run.count);
+      this.drawSegments(gl, halfWidth !== null, xBuffer, 0, yBuffer, 0, {
+        stride: BYTES_PER_VALUE,
+        first: run.slot,
+        count: run.count,
+      });
     }
-    gl.bindVertexArray(null);
     return end - first;
   }
 
@@ -6851,19 +6794,22 @@ export class Glscope {
   }
 
   /**
-   * Draws a run of rows as a wide line: one instance of the four corners per segment. Each
-   * attribute of a point is pointed at the row where the run starts, because WebGL2 has no way to
-   * start the instances at another row.
+   * Draws a run of rows as segments, one instance per segment: the four corners of a rectangle for
+   * a wide trace, or the two points of a line for a trace of width 1. Each attribute of a point is
+   * pointed at the row where the run starts, because WebGL2 has no way to start the instances at
+   * another row. The program of the trace must be the current one.
    *
    * @param gl The context.
+   * @param wide Whether the trace is drawn as rectangles, with the wide program.
    * @param xBuffer The buffer that holds x.
    * @param xOffset The byte of x in the first point of the buffer.
    * @param yBuffer The buffer that holds y.
    * @param yOffset The byte of y in the first point of the buffer.
    * @param run The bytes from one point to the next, the first row and the number of rows.
    */
-  private drawWideRun(
+  private drawSegments(
     gl: WebGL2RenderingContext,
+    wide: boolean,
     xBuffer: WebGLBuffer,
     xOffset: number,
     yBuffer: WebGLBuffer,
@@ -6877,15 +6823,34 @@ export class Glscope {
     }
     /** The byte where the first point of the run starts. */
     const start = run.first * run.stride;
-    gl.bindVertexArray(this.wideVertexArray);
+    gl.bindVertexArray(this.segmentVertexArray);
     gl.bindBuffer(gl.ARRAY_BUFFER, xBuffer);
-    gl.vertexAttribPointer(WIDE_X0, 1, gl.FLOAT, false, run.stride, start + xOffset);
-    gl.vertexAttribPointer(WIDE_X1, 1, gl.FLOAT, false, run.stride, start + run.stride + xOffset);
+    gl.vertexAttribPointer(SEGMENT_X0, 1, gl.FLOAT, false, run.stride, start + xOffset);
+    gl.vertexAttribPointer(
+      SEGMENT_X1,
+      1,
+      gl.FLOAT,
+      false,
+      run.stride,
+      start + run.stride + xOffset,
+    );
     gl.bindBuffer(gl.ARRAY_BUFFER, yBuffer);
-    gl.vertexAttribPointer(WIDE_Y0, 1, gl.FLOAT, false, run.stride, start + yOffset);
-    gl.vertexAttribPointer(WIDE_Y1, 1, gl.FLOAT, false, run.stride, start + run.stride + yOffset);
-    // 4 corners per instance, one instance per segment.
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, segments);
+    gl.vertexAttribPointer(SEGMENT_Y0, 1, gl.FLOAT, false, run.stride, start + yOffset);
+    gl.vertexAttribPointer(
+      SEGMENT_Y1,
+      1,
+      gl.FLOAT,
+      false,
+      run.stride,
+      start + run.stride + yOffset,
+    );
+    if (wide) {
+      // 4 corners per instance, one instance per segment.
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, segments);
+    } else {
+      // 2 points per instance, one line per segment.
+      gl.drawArraysInstanced(gl.LINES, 0, 2, segments);
+    }
     gl.bindVertexArray(null);
   }
 
@@ -6923,10 +6888,9 @@ export class Glscope {
     this.deleteGpuCopies();
     this.gpuTimer.destroy(gl);
     this.gpuReduction.destroy(gl);
-    gl.deleteVertexArray(this.reducedVertexArray);
     gl.deleteBuffer(this.reducedBuffer);
     gl.deleteProgram(this.program);
-    gl.deleteVertexArray(this.wideVertexArray);
+    gl.deleteVertexArray(this.segmentVertexArray);
     gl.deleteBuffer(this.cornerBuffer);
     gl.deleteProgram(this.wide.program);
     this.coverFramebuffers.forEach((framebuffer) => gl.deleteFramebuffer(framebuffer));

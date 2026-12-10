@@ -316,17 +316,22 @@ at as `pixelRatio`.
 
 ## Lanes
 
-A lane is one plot area. The lanes stack from top to bottom and share the x axis. The option
-`layout` gives each trace its lane:
+A lane is one plot area. The lanes stack from top to bottom in the order their first trace appears,
+with equal heights, and share the x axis. Each lane shows the axes of only the scales its traces
+use. A trace whose scale does not exist gets no lane. The option `layout` gives each trace its lane,
+and `setLayout` changes it later:
 
-| Layout   | Lanes                                                                |
-| -------- | -------------------------------------------------------------------- |
-| `one`    | One lane for all traces. The default.                                |
-| `group`  | One lane for each `group` of the traces, such as one lane per drive. |
-| `scale`  | One lane for each scale.                                             |
-| `manual` | One lane for each `lane` name of the traces.                         |
+| Layout     | Lanes                                                                |
+| ---------- | -------------------------------------------------------------------- |
+| `'one'`    | One lane for all traces. The default.                                |
+| `'group'`  | One lane for each `group` of the traces, such as one lane per drive. |
+| `'scale'`  | One lane for each scale.                                             |
+| `'manual'` | One lane for each `lane` name of the traces.                         |
 
-`laneGap` sets the gap between two lanes, 12 CSS pixels by default.
+In `'group'` and `'manual'`, the traces without a `group` or a `lane` share one lane.
+
+`laneGap` sets the gap between two lanes, 12 CSS pixels by default, and `setLaneGap` changes it. A
+lane whose axis shows a unit above it gets at least the room for that line of text.
 
 ## Scales
 

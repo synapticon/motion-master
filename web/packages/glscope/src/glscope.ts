@@ -2541,8 +2541,7 @@ export class Glscope {
   }
 
   /**
-   * Lays out the lanes: which traces and scales each holds, and where it lies, as in step 14c of
-   * the learning plan. Lanes stack from top to bottom in the order their first trace appears, with
+   * Lays out the lanes: which traces and scales each holds, and where it lies. Lanes stack from top to bottom in the order their first trace appears, with
    * equal heights. Every lane has the same left edge and width, so the x axis fits all of them:
    * each side is as wide as the lane with the most axes there needs.
    *

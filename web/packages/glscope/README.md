@@ -48,6 +48,12 @@ major desktop browsers.
 
 ## Quick start
 
+The chart fills its container, so the container needs a height:
+
+```html
+<div id="chart" style="height: 400px"></div>
+```
+
 ```ts
 import { Glscope } from 'glscope';
 
@@ -58,28 +64,26 @@ const scope = new Glscope(document.getElementById('chart')!, {
   ],
   scales: {
     position: { side: 'left', range: [-100_000, 100_000] },
+    // The range before data arrives. Then the range follows the data.
     velocity: { side: 'right', range: [-3000, 3000], auto: true },
   },
 });
 
 // Live data: one array per column, x first. Call it as often as rows arrive.
 scope.append([
-  [0, 1, 2], // x, in ms
+  [0, 1, 2], // x, in ms. The axis shows seconds by default (see xScale).
   [10, 20, 30], // column 1
   [0, 5, 10], // column 2
 ]);
 
-// When the chart is no longer needed:
+// Later, when the chart is no longer needed:
 scope.destroy();
 ```
 
-The chart fills its container, the element that `new Glscope` gets. The page must give the
-container a height. An empty `<div>` gets its height from its content, and the chart adds none, so
-without a height the container is 0 pixels high and the chart shows nothing:
+For recorded data, `setData` takes the whole columns at once. See [Data](#data).
 
-```html
-<div id="chart" style="height: 400px"></div>
-```
+An empty `<div>` gets its height from its content, and the chart adds none, so without a height the
+container is 0 pixels high and the chart shows nothing.
 
 A `<div>` takes the full width of its parent, so it needs no width. A container that gets its width
 from its content needs one as well, for the same reason: a flex item in a row, an element with

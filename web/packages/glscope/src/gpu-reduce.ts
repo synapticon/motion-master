@@ -37,9 +37,9 @@ void main() {
  * - The first part gives both answers. A later part replaces one only with a strictly smaller or
  *   larger value, so of equal values the earlier slot wins.
  * - A block that holds `NaN` is never used whole. The walk takes the smaller block at the same slot.
- * - A `NaN` in the first slot stays the answer, because no value compares smaller or larger than
- *   it. A later `NaN` changes nothing. The shader tests for `NaN` with `isnan`, because GLSL does
- *   not promise how a comparison with `NaN` behaves.
+ * - A `NaN` is a gap, not a value, so the walk skips it. A run of `NaN` only answers -1, -1. The
+ *   shader tests for `NaN` with `isnan`, because GLSL does not promise how a comparison with `NaN`
+ *   behaves.
  * - A run that passes the end of the ring is walked in two parts, the part up to the end first, so
  *   that the parts stay in row order.
  *
@@ -70,12 +70,11 @@ uniform int u_runCount;
 uniform int u_firstRow;
 out ivec2 o_slots;
 
-// The answer so far: the two values, their slots, and whether the value of the first part is NaN.
+// The answer so far: the two values and their slots.
 float lo;
 float hi;
 int loSlot;
 int hiSlot;
-bool firstIsNaN;
 
 // Walks the slots from first up to end, and adds them to the answer so far.
 void walk(int first, int end) {
@@ -111,13 +110,11 @@ void walk(int first, int end) {
     float partHi;
     int partLoSlot;
     int partHiSlot;
-    bool partIsNaN = false;
     if (level < 0) {
       partLo = texelFetch(u_values, ivec2(slot & ${TEXTURE_WIDTH - 1}, slot >> ${TEXTURE_SHIFT}), 0).r;
       partHi = partLo;
       partLoSlot = slot;
       partHiSlot = slot;
-      partIsNaN = isnan(partLo);
     } else {
       partLo = intBitsToFloat(block.x);
       partHi = intBitsToFloat(block.y);
@@ -125,15 +122,15 @@ void walk(int first, int end) {
       partHiSlot = block.w;
     }
     slot = min(slot + (1 << shift), u_slots);
+    // A part of one slot can be NaN. A block never is, because a block that holds NaN is not used.
+    if (level < 0 && isnan(partLo)) {
+      continue;
+    }
     if (loSlot < 0) {
       lo = partLo;
       hi = partHi;
       loSlot = partLoSlot;
       hiSlot = partHiSlot;
-      firstIsNaN = partIsNaN;
-      continue;
-    }
-    if (firstIsNaN || partIsNaN) {
       continue;
     }
     if (partLo < lo) {
@@ -158,7 +155,6 @@ void main() {
   hi = 0.0;
   loSlot = -1;
   hiSlot = -1;
-  firstIsNaN = false;
   int end = firstAndCount.x + firstAndCount.y;
   walk(firstAndCount.x, min(end, u_slots));
   if (end > u_slots) {
@@ -174,7 +170,8 @@ void main() {
  *
  * It runs twice per run of rows, once per point. Point 0 of a run is the earlier of its two answer
  * slots, and point 1 the later, by row, as `reduceRuns` orders them. The slot of row 0 is
- * `u_start`, so a slot before it holds a later row.
+ * `u_start`, so a slot before it holds a later row. A run whose values are all `NaN` answers -1,
+ * and both its points get `NaN`, which is a gap in the line.
  *
  * - `u_answers` holds the two slots of each run, from texture row `u_firstRow` on.
  * - `u_x` holds x as two floats per slot, the large part and the rest. `u_xMin` is the left edge
@@ -197,6 +194,13 @@ out vec2 v_point;
 void main() {
   int run = gl_VertexID >> 1;
   ivec2 slots = texelFetch(u_answers, ivec2(run & ${TEXTURE_WIDTH - 1}, u_firstRow + (run >> ${TEXTURE_SHIFT})), 0).xy;
+  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+  if (slots.x < 0) {
+    // 0x7fc00000 is the bits of a quiet NaN. GLSL has no NaN literal.
+    float gap = intBitsToFloat(0x7fc00000);
+    v_point = vec2(gap, gap);
+    return;
+  }
   int minRow = (slots.x - u_start + u_slots) % u_slots;
   int maxRow = (slots.y - u_start + u_slots) % u_slots;
   int earlier = minRow <= maxRow ? slots.x : slots.y;
@@ -205,7 +209,6 @@ void main() {
   ivec2 texel = ivec2(slot & ${TEXTURE_WIDTH - 1}, slot >> ${TEXTURE_SHIFT});
   vec2 x = texelFetch(u_x, texel, 0).xy;
   v_point = vec2((x.x - u_xMin.x) + (x.y - u_xMin.y), texelFetch(u_y, texel, 0).r);
-  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 `;
 

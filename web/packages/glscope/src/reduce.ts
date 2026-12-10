@@ -62,6 +62,9 @@ const QUERY_ANSWER = new Int32Array(2);
  * - A row with `NaN` as its x is a gap. It is in no run, and it ends the run before it. A pixel
  *   column with a gap gets one run before the gap and one after it. The pyramid of the x column
  *   finds the gaps without reading every row.
+ * - When the runs on the two sides of a gap lie in different pixel columns, an empty run at the
+ *   last gap row lies between them. It reduces to a point with a `NaN` value, so the line breaks
+ *   there. A gap inside one pixel column does not break the line.
  *
  * @param x The storage of the x column.
  * @param search The storage of its search copy, from `writeSearchX`.
@@ -101,13 +104,29 @@ export function columnRuns(
   let count = 0;
   /** The row the next run starts at. */
   let row = first;
+  /** The pixel column of the last run, or `null` before the first run. */
+  let lastColumn: number | null = null;
+  /** Whether a gap row lies between the last run and the row. */
+  let afterGap = false;
   while (row < end) {
     if (Number.isNaN(x[slot(row)])) {
+      afterGap = true;
       row++;
       continue;
     }
     /** The pixel column of the run. */
     const column = columnOf(x[slot(row)]);
+    if (afterGap && lastColumn !== null && column !== lastColumn) {
+      if (count * 2 === runs.length) {
+        runs = grow(runs);
+      }
+      // The empty run at the last gap row.
+      runs[count * 2] = row - 1;
+      runs[count * 2 + 1] = row - 1;
+      count++;
+    }
+    afterGap = false;
+    lastColumn = column;
     // The first row of a later column. In the search copy a gap row has the x of the real row
     // before it, so the copy stays sorted and the search can pass over gaps.
     /** The lowest row that may be in a later column. */
@@ -126,10 +145,7 @@ export function columnRuns(
     /** The first gap row before that row, or that row when there is none. */
     const stop = firstGapRow(x, xPyramid, rows, row + 1, low);
     if (count * 2 === runs.length) {
-      /** The runs with twice the room. */
-      const larger = new Int32Array(runs.length * 2);
-      larger.set(runs);
-      runs = larger;
+      runs = grow(runs);
     }
     runs[count * 2] = row;
     runs[count * 2 + 1] = stop;
@@ -137,6 +153,19 @@ export function columnRuns(
     row = stop;
   }
   return runs.subarray(0, count * 2);
+}
+
+/**
+ * Gives the runs room for twice as many.
+ *
+ * @param runs The runs so far.
+ * @returns A copy with twice the length.
+ */
+function grow(runs: Int32Array<ArrayBuffer>): Int32Array<ArrayBuffer> {
+  /** The runs with twice the room. */
+  const larger = new Int32Array(runs.length * 2);
+  larger.set(runs);
+  return larger;
 }
 
 /**
@@ -179,8 +208,9 @@ export function firstGapRow(
 /**
  * Reduces one trace to the smallest and the largest value of each run from `columnRuns`, and writes
  * them as points for the GPU. It gives the points the walk through every row gives: per run, the
- * two in the order they happened, or one when they are the same row. The pyramid of the trace
- * finds them without reading every row.
+ * two in the order they happened, or one when they are the same row. A `NaN` value is skipped. A
+ * run whose values are all `NaN` gives one point with a `NaN` value, which is a gap in the line.
+ * The pyramid of the trace finds them without reading every row.
  *
  * @param runs The runs, from `columnRuns`.
  * @param x The storage of the x column.
@@ -225,6 +255,14 @@ export function reduceRuns(
     }
     // In a run that passes the end of the storage, a smaller slot can be a later row, so the order
     // of the two points comes from their rows, not from their slots.
+    if (QUERY_ANSWER[0] < 0) {
+      // Every value of the run is NaN. One point with a NaN value makes the gap, because the trace
+      // draws no segment with a NaN end.
+      out[points * 2] = x[slot] - origin[0];
+      out[points * 2 + 1] = NaN;
+      points++;
+      continue;
+    }
     /** The row of the smallest value. */
     const minRow = (QUERY_ANSWER[0] - rows.start + capacity) % capacity;
     /** The row of the largest value. */

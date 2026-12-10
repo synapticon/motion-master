@@ -13,12 +13,21 @@ import {
 
 /**
  * The answer of a walk through every slot of a run, with the rule of the reduction: the first
- * slot is both, and a later slot replaces one only with a strictly smaller or larger value.
+ * slot that is not `NaN` is both, and a later slot replaces one only with a strictly smaller or
+ * larger value. A `NaN` is skipped, so a run of `NaN` only answers -1, -1.
  */
 function walk(y: Float64Array, first: number, end: number): [number, number] {
-  let minSlot = first;
-  let maxSlot = first;
-  for (let slot = first + 1; slot < end; slot++) {
+  let minSlot = -1;
+  let maxSlot = -1;
+  for (let slot = first; slot < end; slot++) {
+    if (Number.isNaN(y[slot])) {
+      continue;
+    }
+    if (minSlot < 0) {
+      minSlot = slot;
+      maxSlot = slot;
+      continue;
+    }
     if (y[slot] < y[minSlot]) {
       minSlot = slot;
     }
@@ -117,12 +126,21 @@ describe('queryMinMax', () => {
     expect(Array.from(out)).toEqual([-1, -1]);
   });
 
-  it('keeps a NaN in the first slot, as the walk does', () => {
+  it('skips a NaN, also in the first slot', () => {
     const y = new Float64Array(64).fill(3);
     y[0] = NaN;
+    y[20] = NaN;
+    y[30] = 1;
     y[40] = 9;
-    expect(query(y, 0, 64)).toEqual([0, 0]);
-    expect(query(y, 1, 64)).toEqual([1, 40]);
+    expect(query(y, 0, 64)).toEqual([30, 40]);
+    expect(query(y, 0, 2)).toEqual([1, 1]);
+  });
+
+  it('answers -1, -1 for a run of NaN only', () => {
+    const y = new Float64Array(16).fill(NaN);
+    y[10] = 4;
+    expect(query(y, 0, 10)).toEqual([-1, -1]);
+    expect(query(y, 0, 16)).toEqual([10, 10]);
   });
 
   it('continues an answer over the two runs of a wrapped ring', () => {

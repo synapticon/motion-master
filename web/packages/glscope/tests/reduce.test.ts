@@ -58,7 +58,8 @@ function reduce(
 /**
  * The reference for the reduction: a walk through every row. Each pixel column, split at each gap
  * row, keeps the row of its smallest and of its largest value, the first of equal values, in the
- * order they happened. One row before the visible x and one after it are walked too.
+ * order they happened. It skips a NaN value, and a run of NaN values only gives one point with a
+ * NaN value. A gap row between two pixel columns gives a point of NaN, which breaks the line. One row before the visible x and one after it are walked too.
  */
 function walk(
   x: Float64Array,
@@ -84,15 +85,35 @@ function walk(
     Math.fround(y[slot(row)] - origin[1]),
   ];
   let row = first;
+  let lastColumn: number | null = null;
+  let afterGap = false;
   while (row <= last) {
     if (Number.isNaN(x[slot(row)])) {
+      afterGap = true;
       row++;
       continue;
     }
     const column = columnOf(row);
-    let minRow = row;
-    let maxRow = row;
+    if (afterGap && lastColumn !== null && column !== lastColumn) {
+      // A gap between two pixel columns breaks the line.
+      points.push([NaN, NaN]);
+    }
+    afterGap = false;
+    lastColumn = column;
+    const runFirst = row;
+    let minRow = -1;
+    let maxRow = -1;
     while (row <= last && columnOf(row) === column) {
+      if (Number.isNaN(y[slot(row)])) {
+        row++;
+        continue;
+      }
+      if (minRow < 0) {
+        minRow = row;
+        maxRow = row;
+        row++;
+        continue;
+      }
       if (y[slot(row)] < y[slot(minRow)]) {
         minRow = row;
       }
@@ -100,6 +121,11 @@ function walk(
         maxRow = row;
       }
       row++;
+    }
+    if (minRow < 0) {
+      // Every value of the run is NaN: one point with a NaN value, a gap in the line.
+      points.push([Math.fround(x[slot(runFirst)] - origin[0]), NaN]);
+      continue;
     }
     points.push(point(Math.min(minRow, maxRow)));
     if (minRow !== maxRow) {
@@ -214,14 +240,36 @@ describe('columnRuns and reduceRuns', () => {
     ]);
   });
 
-  it('gives no point for a gap row, and finds the visible rows across gaps', () => {
+  it('breaks the line at a gap row between pixel columns, and finds the visible rows across gaps', () => {
     const x = new Float64Array([0, 1, NaN, NaN, 4, 5]);
     const y = new Float64Array([10, 11, 99, 99, 14, 15]);
     expect(reduce(x, y, linear(x), 0, 6, 6)).toEqual([
       [0, 10],
       [1, 11],
+      [NaN, NaN],
       [4, 14],
       [5, 15],
+    ]);
+  });
+
+  it('skips a NaN value, also at the first row of a pixel column', () => {
+    const x = new Float64Array([0, 0.25, 0.5, 0.75, 1]);
+    const y = new Float64Array([NaN, 3, 8, NaN, 5]);
+    expect(reduce(x, y, linear(x), 0, 2, 2)).toEqual([
+      [0.25, 3],
+      [0.5, 8],
+      [1, 5],
+    ]);
+  });
+
+  it('gives a point with a NaN value for a pixel column of NaN values only', () => {
+    const x = new Float64Array([0, 0.5, 1, 1.5, 2]);
+    const y = new Float64Array([4, 6, NaN, NaN, 5]);
+    expect(reduce(x, y, linear(x), 0, 3, 3)).toEqual([
+      [0, 4],
+      [0.5, 6],
+      [1, NaN],
+      [2, 5],
     ]);
   });
 

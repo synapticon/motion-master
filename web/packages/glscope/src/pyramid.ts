@@ -80,9 +80,9 @@ export function buildPyramid(y: Float64Array, slots: number): Pyramid {
  * Finds the slots of the smallest and the largest value in a run of slots.
  *
  * The answer is the one a walk through every slot of the run gives, from the first slot on: the
- * first slot is both, and a later slot replaces one of them only with a strictly smaller or larger
- * value. So of equal values the first wins, and a `NaN` in the first slot stays, because nothing
- * compares smaller or larger than `NaN`.
+ * first slot that is not `NaN` is both, and a later slot replaces one of them only with a strictly
+ * smaller or larger value. So of equal values the first wins. A `NaN` is a gap, not a value, so the
+ * walk skips it, and a run of `NaN` only leaves the answer as it was.
  *
  * The query walks the run from left to right. At each slot it takes the largest block that starts
  * there, lies inside the run and holds no `NaN`, or the slot alone. So a run of 120 slots costs
@@ -164,6 +164,10 @@ export function queryMinMax(
       high = levels[level].maxSlot[block];
     }
     slot = Math.min(slot + (1 << shift), slots);
+    // A part of one slot can be NaN. A block never is, because a block that holds NaN is not used.
+    if (level < 0 && Number.isNaN(y[low])) {
+      continue;
+    }
     if (minSlot < 0) {
       minSlot = low;
       maxSlot = high;
@@ -171,7 +175,7 @@ export function queryMinMax(
       max = y[high];
       continue;
     }
-    // Strict comparisons: of equal values the earlier part wins, and a NaN so far stays.
+    // Strict comparisons: of equal values the earlier part wins.
     if (y[low] < min) {
       min = y[low];
       minSlot = low;

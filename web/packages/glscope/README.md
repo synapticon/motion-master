@@ -101,8 +101,9 @@ glscope uses these terms. The sections below give the details.
 - **Row**: one sample of every column at one moment.
 - **Column**: one value for each row. Column 0 is x, which is a time in ms by default. Columns 1
   and up hold the signals.
-- **Gap**: a row with `NaN` or `null` as its x. The chart draws no point for it, and the hover line
-  and the cursors skip it.
+- **Gap**: a `NaN` or a `null` in the data. A gap in x leaves out the whole row: no trace draws a
+  point for it, and the hover line and the cursors skip it. A gap in a value leaves out the point of
+  that one trace. When the chart reduces, a gap within one pixel column can disappear.
 - **Fixed data**: data that `setData` gives. It replaces all rows, and the chart shows every row.
 - **Live data**: data that `append` adds to the ring.
 - **Ring**: the store of live data. It keeps `capacity` rows. When it is full, a new row replaces

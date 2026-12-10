@@ -531,12 +531,20 @@ ms · GPU 3.1 ms`. It is off by default. `setShowStats` turns it on and off.
   `EXT_disjoint_timer_query_webgl2`. Not every browser offers it, and the label then shows `–`. A
   result comes back some frames after its draw, so the measurement adds no wait.
 
-Turning the statistics on starts them fresh. A second after the last draw, the label draws once
-more, so an idle chart shows 0 draws/s. A page that wants the numbers reads `dataInfo.draws` and
-`dataInfo.drawMs`, the CPU time of the last draw. The GPU time is only in the label.
+When `showStats` turns on, the counts start from zero. The chart counts nothing while the label is
+off.
 
-WebGL runs one timer query at a time. A page that times `draw` with its own query keeps its
-measurement, and the chart then measures no GPU time for that draw.
+The label changes only when the chart draws. So that an idle chart does not keep showing its last
+rate, the chart draws the label once more one second after its last draw. The label then shows 0
+draws/s.
+
+The label is for a person who watches the chart. A page that needs the numbers in code reads them
+from `dataInfo`: `draws` is the number of draws since the chart was made, and `drawMs` is the CPU
+time of the last draw. The page cannot read the GPU time.
+
+A page can measure the GPU time of `draw` itself, with its own WebGL timer query. WebGL allows only
+one timer query at a time. During such a draw the page's query runs and the chart skips its own, so
+that draw adds no GPU time to the label.
 
 ## Themes, formats and locale
 

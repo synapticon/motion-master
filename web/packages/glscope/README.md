@@ -261,9 +261,12 @@ min/max pass and the buffer of the reduced points. The next draw that reduces bu
 
 ## Line width
 
-The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. A width of 1
-draws as a plain line. WebGL draws a line only 1 pixel wide, so any other width draws each segment
-as a rectangle of two triangles. One draw call draws every segment of a trace.
+The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. Any width
+larger than 0 is allowed, such as 1.5. Only a width of exactly 1 draws as a plain line. WebGL draws
+a line only 1 pixel wide, so any other width, also one below 1, draws each segment as a rectangle of
+two triangles. One draw call draws every segment of a run of rows. Live data that wraps around the
+end of the ring is two runs, so it takes two draw calls. At every width, a segment with a gap at
+one end is not drawn (see [Gap](#data-terms)).
 
 The rectangles of a wide trace do not go onto the canvas directly. Each one writes how much of
 each pixel it covers into an image off the canvas, and that image keeps the highest coverage of
@@ -271,7 +274,8 @@ each pixel. Then one pass lays the trace onto the canvas, so each pixel is blend
 segments overlap, which is most of the line when there are more rows than pixels, the edges stay
 as smooth as one segment and do not grow darker. Four traces share one such image, one per colour
 channel, and one pass lays up to 16 traces from four images onto the canvas. The four images cost
-four bytes per pixel of the canvas each.
+four bytes per pixel of the canvas each, 16 bytes per pixel together. The chart holds them also
+when no trace is wide: about 10.7 MB for a canvas of 2000 × 333 device pixels.
 
 | Option      | Default   | Meaning                                                                                                       |
 | ----------- | --------- | ------------------------------------------------------------------------------------------------------------- |

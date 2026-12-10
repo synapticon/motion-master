@@ -306,7 +306,7 @@ draws is wide, and frees them when none is.
 | Option      | Default   | Meaning                                                                                                            |
 | ----------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
 | `joins`     | `'round'` | `'round'` gives each segment round ends, which closes the notch at a corner. `'none'` draws plain rectangles.      |
-| `antialias` | on        | Smooths the edges of a wide line. A line of width 1 keeps the antialiasing that the browser applies to the canvas. |
+| `antialias` | `true`    | Smooths the edges of a wide line. A line of width 1 keeps the antialiasing that the browser applies to the canvas. |
 
 With `'round'`, two segments overlap where they meet. The cover image keeps the highest coverage
 there, so a join gets the same alpha as the rest of the line, also for a trace colour with alpha
@@ -758,4 +758,4 @@ has a control for every option. It is served at
 
 ## Licence
 
-MIT. See [LICENSE](./LICENSE).
+MIT, copyright 2026 Synapticon GmbH. See [LICENSE](./LICENSE).

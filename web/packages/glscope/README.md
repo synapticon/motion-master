@@ -264,10 +264,10 @@ min/max pass and the buffer of the reduced points. The next draw that reduces bu
 The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. Any width
 larger than 0 is allowed, such as 1.5. Only a width of exactly 1 draws as a plain line. A plain line
 is 1 device pixel wide, whatever the [pixel ratio](#pixel-ratio). At a pixel ratio of 2 it is half a
-CSS pixel wide, thinner than a width of 1.01. WebGL draws a line only 1 pixel wide, so any other
-width, also one below 1, draws each segment as a rectangle of two triangles. One draw call draws
-every segment of a run of rows. Live data that wraps around the end of the ring is two runs, so it
-takes two draw calls. At every width, a segment with a gap at one end is not drawn (see
+CSS pixel wide, as thin as a width of 0.5. WebGL draws a line only 1 pixel wide, so any other width,
+also one below 1, draws each segment as a rectangle of two triangles. One draw call draws every
+segment of a run of rows. Live data that wraps around the end of the ring is two runs, so it takes
+two draw calls. At every width, a segment with a gap at one end is not drawn (see
 [Gap](#data-terms)).
 
 The rectangles of a wide trace do not go onto the canvas directly. Each one writes how much of

@@ -413,31 +413,36 @@ methods](#options-and-methods) gives every default.
 
 ## Keys
 
-The chart takes keys only while it has the focus. A click on the chart gives it the focus.
+The chart takes keys only while it has the focus. A click on the chart or the Tab key gives it the
+focus.
 
-| Action                | Default keys                          | Result                                                           |
-| --------------------- | ------------------------------------- | ---------------------------------------------------------------- |
-| `panLeft`, `panRight` | ← →                                   | Pans x.                                                          |
-| `panUp`, `panDown`    | ↑ ↓                                   | Pans the scales of the lane under the mouse.                     |
-| `zoomInX`, `zoomOutX` | = − (also on the number pad)          | Zooms x.                                                         |
-| `zoomInY`, `zoomOutY` | Shift and = −, also on the number pad | Zooms the scales of the lane under the mouse.                    |
-| `toggleLive`          | Space                                 | Pauses, resumes, or follows the data after a zoom.               |
-| `resetView`           | 0, Home                               | Resets x and every scale.                                        |
-| `fitY`                | F                                     | Fits every scale to the data in the visible x, with `fitMargin`. |
-| `clearCursors`        | C                                     | Removes both cursors.                                            |
-| `cancel`              | Escape                                | Cancels a selection, a drag, or a cursor A that waits for B.     |
+| Action                | Default keys                                          | Result                                                           |
+| --------------------- | ----------------------------------------------------- | ---------------------------------------------------------------- |
+| `panLeft`, `panRight` | ← →                                                   | Pans x.                                                          |
+| `panUp`, `panDown`    | ↑ ↓                                                   | Pans the scales of the lane under the mouse.                     |
+| `zoomInX`, `zoomOutX` | = and −, or + and − on the number pad                 | Zooms x.                                                         |
+| `zoomInY`, `zoomOutY` | Shift with = and −, or with + and − on the number pad | Zooms the scales of the lane under the mouse.                    |
+| `toggleLive`          | Space                                                 | Pauses, resumes, or follows the data after a zoom.               |
+| `resetView`           | 0, also on the number pad, and Home                   | Resets x and every scale.                                        |
+| `fitY`                | F                                                     | Fits every scale to the data in the visible x, with `fitMargin`. |
+| `clearCursors`        | C                                                     | Removes both cursors.                                            |
+| `cancel`              | Escape                                                | Cancels a selection, a drag, or a cursor A that waits for B.     |
 
-The option `keys` changes the keys of some actions. A key is a
+The option `keys` changes the keys of some actions, and `setKeys` changes them later. An action that
+the page leaves out keeps its default keys. A key is a
 [`KeyboardEvent.code`](https://developer.mozilla.org/docs/Web/API/KeyboardEvent/code) value, so a
-key keeps its place on every keyboard layout. `Shift+` before a code needs Shift. An empty list
-turns an action off.
+key keeps its place on every keyboard layout. `Shift+` before a code needs Shift. A key without
+`Shift+` works with or without Shift, unless its `Shift+` form has an action of its own. An empty
+list turns an action off. A key given to two actions, or an action that does not exist, throws an
+error.
 
 ```ts
 keys: { fitY: ['KeyY'], clearCursors: [] },
 ```
 
-`DEFAULT_KEYS` holds the default map. Each action is also a method, such as `scope.fitY()`, so a
-page can give it a button.
+`DEFAULT_KEYS` holds the default map. The actions that do not need the mouse are also methods:
+`panLeft`, `panRight`, `zoomInX`, `zoomOutX`, `toggleLive`, `resetView`, `fitY` and `clearCursors`.
+So a page can give them buttons.
 
 ## Hover and cursors
 

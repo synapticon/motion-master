@@ -565,6 +565,15 @@ export function checkTraces(traces: readonly GlscopeTrace[]): {
   return { traces: traces.map((trace) => ({ ...trace })), colors };
 }
 
+/**
+ * Whether a trace draws as rectangles. Only a width of exactly 1 draws as a plain line.
+ *
+ * @param trace The trace.
+ */
+function isWide(trace: GlscopeTrace): boolean {
+  return trace.width !== undefined && trace.width !== 1;
+}
+
 /** The two measurement cursors, as `onCursors` reports them. */
 export interface GlscopeCursors {
   /** Cursor A, or `null` when it is not placed. */
@@ -6222,7 +6231,16 @@ export class Glscope {
     // premultiplied colours, so the new pixel counts in full and covers the old one by its alpha.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.prepareCover(gl);
+    this.prepareCover(
+      gl,
+      lanes.some((lane) =>
+        lane.traces.some((index) => {
+          /** The trace. */
+          const trace = this.traces[index];
+          return trace.column < columns && isWide(trace);
+        }),
+      ),
+    );
 
     for (const lane of lanes) {
       /** The rectangle of the lane. */
@@ -6238,9 +6256,9 @@ export class Glscope {
       const drawing = lane.traces.filter((index) => this.traces[index].column < columns);
       /** Half the width of each in device pixels, or `null` for a plain line. */
       const halfWidths = drawing.map((index) => {
-        /** The width of the trace in CSS pixels. */
-        const width = this.traces[index].width;
-        return width === undefined || width === 1 ? null : (width * this.pixelRatio) / 2;
+        /** The trace. */
+        const trace = this.traces[index];
+        return isWide(trace) ? ((trace.width ?? 1) * this.pixelRatio) / 2 : null;
       });
       /** Where each trace is drawn: onto the canvas, or into a channel of a cover image. */
       const steps = coverSteps(halfWidths.map((halfWidth) => halfWidth !== null));
@@ -6506,14 +6524,16 @@ export class Glscope {
   }
 
   /**
-   * Makes the cover images the size of the canvas. It is made anew only when the canvas changes
-   * size, and after a context restore.
+   * Makes the cover images the size of the canvas while a trace is wide, and frees them while none
+   * is, because a chart of plain lines never uses them. They are made anew only when the canvas
+   * changes size, when a wide trace comes or goes, and after a context restore.
    *
    * @param gl The context.
+   * @param wide Whether a trace that draws is wide.
    */
-  private prepareCover(gl: WebGL2RenderingContext): void {
-    /** The size of the drawing buffer. */
-    const size: [number, number] = [this.canvas.width, this.canvas.height];
+  private prepareCover(gl: WebGL2RenderingContext, wide: boolean): void {
+    /** The size the images need: the drawing buffer, or nothing. */
+    const size: [number, number] = wide ? [this.canvas.width, this.canvas.height] : [0, 0];
     if (this.coverSize[0] === size[0] && this.coverSize[1] === size[1]) {
       return;
     }

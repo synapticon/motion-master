@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { estimateMemory } from '../src/memory.ts';
 
-/** The benchmark case: 2 minutes at 1 kHz, 64 traces, fixed data, a canvas of 2000 × 333. */
+/**
+ * The benchmark case: 2 minutes at 1 kHz, 64 traces, fixed data, a canvas of 2000 × 333, and wide
+ * traces, so the cover images count.
+ */
 const CASE = {
   rows: 120_000,
   traces: 64,
   live: false,
   canvasWidth: 2000,
   canvasHeight: 333,
+  wideTraces: true,
 };
 
 describe('estimateMemory', () => {
@@ -42,6 +46,13 @@ describe('estimateMemory', () => {
     const live = estimateMemory({ ...CASE, live: true, reduction: false });
     expect(live.gpu - fixed.gpu).toBe(65 * 4);
     expect(live.cpu).toBe(fixed.cpu);
+  });
+
+  it('counts no cover images without a wide trace', () => {
+    const wide = estimateMemory({ ...CASE, reduction: false });
+    const plain = estimateMemory({ ...CASE, reduction: false, wideTraces: false });
+    expect(wide.gpu - plain.gpu).toBe(2000 * 333 * 16);
+    expect(plain.cpu).toBe(wide.cpu);
   });
 
   it('counts only the cover images without rows', () => {

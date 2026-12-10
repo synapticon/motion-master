@@ -233,11 +233,13 @@ const memory = estimateMemory({
   reduction: true,
   canvasWidth: 2000,
   canvasHeight: 333,
+  wideTraces: false,
 });
 ```
 
 It assumes one data column per trace and no gaps in the data, and it takes the canvas width as the
-plot width.
+plot width. `wideTraces` says whether a trace has a width other than 1, because only then does the
+chart hold the cover images (see [Line width](#line-width)).
 
 `copyColumns()` copies the data that the chart holds as one array per column, x first. Each array
 starts with the oldest row. `copyColumns('visible')` copies only the rows inside the visible x,
@@ -279,8 +281,9 @@ pixel. Then a pass lays the cover image onto the canvas, so each pixel is blende
 segments overlap, which is most of the line when there are more rows than pixels, the edges stay as
 smooth as one segment and do not grow darker. Four traces share one cover image, one per colour
 channel. The chart has four cover images, so one pass lays up to 16 wide traces onto the canvas.
-Each cover image costs four bytes per pixel of the canvas, 16 bytes per pixel together. The chart
-holds them also when no trace is wide: about 10.7 MB for a canvas of 2000 × 333 device pixels.
+Each cover image costs four bytes per pixel of the canvas, 16 bytes per pixel together. That is
+about 10.7 MB for a canvas of 2000 × 333 device pixels. The chart holds them only while a trace that
+draws is wide, and frees them when none is.
 
 | Option      | Default   | Meaning                                                                                                            |
 | ----------- | --------- | ------------------------------------------------------------------------------------------------------------------ |

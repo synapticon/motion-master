@@ -18,6 +18,11 @@ export interface GlscopeMemorySettings {
   canvasWidth: number;
   /** The height of the canvas in device pixels. */
   canvasHeight: number;
+  /**
+   * Whether a trace has a width other than 1. Only then does the chart hold the cover images, 16
+   * bytes per pixel of the canvas.
+   */
+  wideTraces: boolean;
 }
 
 /** The bytes of one value of a column on the CPU, a 64-bit float. */
@@ -38,11 +43,11 @@ const COVER_BYTES_PER_PIXEL = 4 * 4;
  * @returns The bytes.
  */
 export function estimateMemory(settings: GlscopeMemorySettings): GlscopeMemory {
-  const { rows, traces, live, reduction, canvasWidth, canvasHeight } = settings;
+  const { rows, traces, live, reduction, canvasWidth, canvasHeight, wideTraces } = settings;
   /** The columns, x first. */
   const columns = traces + 1;
   /** The bytes of the cover images. */
-  const cover = canvasWidth * canvasHeight * COVER_BYTES_PER_PIXEL;
+  const cover = wideTraces ? canvasWidth * canvasHeight * COVER_BYTES_PER_PIXEL : 0;
   if (rows < 1) {
     return { cpu: 0, gpu: cover, reductionCpu: 0, reductionGpu: 0 };
   }

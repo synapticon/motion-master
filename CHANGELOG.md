@@ -28,6 +28,12 @@ the HTTP/WebSocket API may break between any two alphas.
   the Data tab, and live data steps to each new value. A move of the slider leaves the range of the
   scale as it is, so it shows how an auto range grows and shrinks.
 
+### Changed
+
+- glscope holds its cover images only while a trace is wide, and frees them when none is. A chart
+  of plain lines saves 16 bytes per pixel of the canvas, about 10.7 MB for 2000 × 333 device pixels.
+  `estimateMemory` takes the new field `wideTraces` for this.
+
 ### Fixed
 
 - glscope leaves out a gap in a trace of width 1 in its shader, as it does for a wider trace. A

@@ -474,6 +474,7 @@ export default function App() {
       reduction,
       canvasWidth: info?.canvasWidth ?? 0,
       canvasHeight: info?.canvasHeight ?? 0,
+      wideTraces: listTraces.some((trace) => trace.width !== undefined && trace.width !== 1),
     };
     /** The rows of fixed data. */
     const { sampleRateHz, fixedSeconds } = dataRef.current.timing;

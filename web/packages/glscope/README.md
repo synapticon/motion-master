@@ -606,59 +606,60 @@ is the default.
 
 Every option is in `GlscopeOptions`, with a doc comment that gives its default. Every option but
 `capacity` has a method that changes it later, with the name `set` and the option name, such as
-`setLimits` for `limits`. A new capacity needs a new chart. A method checks its value and throws an
-`Error` that names the value when it is not valid. The chart then keeps the value it had. The
-callbacks are in [Callbacks](#callbacks), and the data methods in [Data](#data).
+`setLimits` for `limits`. A new capacity needs a new chart. Values lists what each option accepts,
+and every number must be finite unless the row says `Infinity`. A value outside it throws an `Error`
+that names the value. In `new Glscope` no chart is built. In a method the chart keeps the value it
+had. The callbacks are in [Callbacks](#callbacks), and the data methods in [Data](#data).
 
-| Option               | Default                      | Method                                                       |
-| -------------------- | ---------------------------- | ------------------------------------------------------------ |
-| `theme`              | `lightTheme`                 | `setTheme`                                                   |
-| `traces`             | none                         | `setTraces`                                                  |
-| `scales`             | `y` from −1 to 1 on the left | `setScales`, `setScaleRange`, `setScaleAuto`, `setScaleGrid` |
-| `layout`             | `'one'`                      | `setLayout`                                                  |
-| `laneGap`            | 12 CSS px                    | `setLaneGap`                                                 |
-| `capacity`           | 120 000 rows                 | none                                                         |
-| `window`             | 5000 ms                      | `setWindow`                                                  |
-| `reduction`          | on                           | `setReduction`                                               |
-| `reductionThreshold` | 4 rows per pixel column      | `setReductionThreshold`                                      |
-| `joins`              | `'round'`                    | `setJoins`                                                   |
-| `antialias`          | on                           | `setAntialias`                                               |
-| `maxPixelRatio`      | no cap                       | `setMaxPixelRatio`                                           |
-| `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
-| `xScale`             | 0.001                        | `setXScale`                                                  |
-| `xUnit`              | `'s'`                        | `setXUnit`                                                   |
-| `xOrigin`            | 0                            | `setXOrigin`                                                 |
-| `locale`             | the browser's                | `setLocale`                                                  |
-| `axisUnits`          | off                          | `setAxisUnits`                                               |
-| `gridToggles`        | on                           | `setGridToggles`                                             |
-| `autoShrinkDelay`    | 1000 ms                      | `setAutoShrinkDelay`                                         |
-| `zoomStep`           | 0.8                          | `setZoomStep`                                                |
-| `panStep`            | 0.1                          | `setPanStep`                                                 |
-| `wheelZoomFactor`    | 0.9                          | `setWheelZoomFactor`                                         |
-| `dragZoomFactor`     | 0.25                         | `setDragZoomFactor`                                          |
-| `fitMargin`          | 0.05                         | `setFitMargin`                                               |
-| `minXSpan`           | 1 ms                         | `setMinXSpan`                                                |
-| `keys`               | `DEFAULT_KEYS`               | `setKeys`                                                    |
-| `hoverLineWidth`     | 1 CSS px                     | `setHoverLineWidth`                                          |
-| `hoverLineDash`      | `[4, 3]`                     | `setHoverLineDash`                                           |
-| `hoverPointRadius`   | 3.5 CSS px                   | `setHoverPointRadius`                                        |
-| `hoverLabels`        | on                           | `setHoverLabels`                                             |
-| `hoverLabelPadding`  | 4 CSS px                     | `setHoverLabelPadding`                                       |
-| `hoverLabelHeight`   | 16 CSS px                    | `setHoverLabelHeight`                                        |
-| `hoverLabelGap`      | 8 CSS px                     | `setHoverLabelGap`                                           |
-| `hoverDeltaGap`      | 12 CSS px                    | `setHoverDeltaGap`                                           |
-| `hoverValueFormat`   | 1 decimal                    | `setHoverValueFormat`                                        |
-| `cursorLineWidth`    | 1 CSS px                     | `setCursorLineWidth`                                         |
-| `cursorShade`        | on                           | `setCursorShade`                                             |
-| `clickDistance`      | 4 CSS px                     | `setClickDistance`                                           |
-| `cursorGrabDistance` | 5 CSS px                     | `setCursorGrabDistance`                                      |
-| `limits`             | none                         | `setLimits`                                                  |
-| `showLimits`         | on                           | `setShowLimits`                                              |
-| `limitGroups`        | `'auto'`                     | `setLimitGroups`                                             |
-| `limitGrain`         | 0.6                          | `setLimitGrain`                                              |
-| `limitFadeHeight`    | 48 CSS px                    | `setLimitFadeHeight`                                         |
-| `limitFadeAlpha`     | 0.15                         | `setLimitFadeAlpha`                                          |
-| `showStats`          | off                          | `setShowStats`                                               |
+| Option               | Values                                    | Default                      | Method                                                       |
+| -------------------- | ----------------------------------------- | ---------------------------- | ------------------------------------------------------------ |
+| `theme`              | a `GlscopeTheme`                          | `lightTheme`                 | `setTheme`                                                   |
+| `traces`             | a list of `GlscopeTrace`                  | none                         | `setTraces`                                                  |
+| `scales`             | `GlscopeScale` by name, at least one      | `y` from −1 to 1 on the left | `setScales`, `setScaleRange`, `setScaleAuto`, `setScaleGrid` |
+| `layout`             | `'one'`, `'group'`, `'scale'`, `'manual'` | `'one'`                      | `setLayout`                                                  |
+| `laneGap`            | 0 or more                                 | 12 CSS px                    | `setLaneGap`                                                 |
+| `capacity`           | a whole number, 1 or more                 | 120 000 rows                 | none                                                         |
+| `window`             | above 0                                   | 5000 ms                      | `setWindow`                                                  |
+| `reduction`          | on, off                                   | on                           | `setReduction`                                               |
+| `reductionThreshold` | 1 or more                                 | 4 rows per pixel column      | `setReductionThreshold`                                      |
+| `joins`              | `'round'`, `'none'`                       | `'round'`                    | `setJoins`                                                   |
+| `antialias`          | on, off                                   | on                           | `setAntialias`                                               |
+| `maxPixelRatio`      | above 0, or `Infinity`                    | no cap                       | `setMaxPixelRatio`                                           |
+| `yTickFormat`        | a `TickFormat`                            | `siTickFormat`               | `setYTickFormat`                                             |
+| `xScale`             | above 0                                   | 0.001                        | `setXScale`                                                  |
+| `xUnit`              | any text                                  | `'s'`                        | `setXUnit`                                                   |
+| `xOrigin`            | a number, or `'first'`                    | 0                            | `setXOrigin`                                                 |
+| `locale`             | a language tag, such as `de-DE`           | the browser's                | `setLocale`                                                  |
+| `axisUnits`          | on, off                                   | off                          | `setAxisUnits`                                               |
+| `gridToggles`        | on, off                                   | on                           | `setGridToggles`                                             |
+| `autoShrinkDelay`    | 0 or more                                 | 1000 ms                      | `setAutoShrinkDelay`                                         |
+| `zoomStep`           | above 0 and below 1                       | 0.8                          | `setZoomStep`                                                |
+| `panStep`            | above 0 and below 1                       | 0.1                          | `setPanStep`                                                 |
+| `wheelZoomFactor`    | above 0 and below 1                       | 0.9                          | `setWheelZoomFactor`                                         |
+| `dragZoomFactor`     | above 0 and below 1                       | 0.25                         | `setDragZoomFactor`                                          |
+| `fitMargin`          | 0 to 1                                    | 0.05                         | `setFitMargin`                                               |
+| `minXSpan`           | above 0                                   | 1 ms                         | `setMinXSpan`                                                |
+| `keys`               | a `GlscopeKeys`                           | `DEFAULT_KEYS`               | `setKeys`                                                    |
+| `hoverLineWidth`     | 0 or more                                 | 1 CSS px                     | `setHoverLineWidth`                                          |
+| `hoverLineDash`      | lengths of 0 or more                      | `[4, 3]`                     | `setHoverLineDash`                                           |
+| `hoverPointRadius`   | 0 or more                                 | 3.5 CSS px                   | `setHoverPointRadius`                                        |
+| `hoverLabels`        | on, off                                   | on                           | `setHoverLabels`                                             |
+| `hoverLabelPadding`  | 0 or more                                 | 4 CSS px                     | `setHoverLabelPadding`                                       |
+| `hoverLabelHeight`   | 1 or more                                 | 16 CSS px                    | `setHoverLabelHeight`                                        |
+| `hoverLabelGap`      | 0 or more                                 | 8 CSS px                     | `setHoverLabelGap`                                           |
+| `hoverDeltaGap`      | 0 or more                                 | 12 CSS px                    | `setHoverDeltaGap`                                           |
+| `hoverValueFormat`   | a `ValueFormat`                           | 1 decimal                    | `setHoverValueFormat`                                        |
+| `cursorLineWidth`    | 0 or more                                 | 1 CSS px                     | `setCursorLineWidth`                                         |
+| `cursorShade`        | on, off                                   | on                           | `setCursorShade`                                             |
+| `clickDistance`      | 0 or more                                 | 4 CSS px                     | `setClickDistance`                                           |
+| `cursorGrabDistance` | 0 or more                                 | 5 CSS px                     | `setCursorGrabDistance`                                      |
+| `limits`             | a list of `GlscopeLimit`                  | none                         | `setLimits`                                                  |
+| `showLimits`         | on, off                                   | on                           | `setShowLimits`                                              |
+| `limitGroups`        | `'auto'`, `'always'`, `'never'`           | `'auto'`                     | `setLimitGroups`                                             |
+| `limitGrain`         | 0 to 1                                    | 0.6                          | `setLimitGrain`                                              |
+| `limitFadeHeight`    | 0 or more                                 | 48 CSS px                    | `setLimitFadeHeight`                                         |
+| `limitFadeAlpha`     | 0 to 1                                    | 0.15                         | `setLimitFadeAlpha`                                          |
+| `showStats`          | on, off                                   | off                          | `setShowStats`                                               |
 
 The view methods are `zoomInX`, `zoomOutX`, `panLeft`, `panRight`, `toggleLive`, `pause`,
 `resume`, `resetView`, `resetX`, `resetScale`, `fitY` and `clearCursors`.

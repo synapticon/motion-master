@@ -1,7 +1,24 @@
 {
   "name": "glscope",
   "version": "6.0.0-alpha.139",
-  "description": "High-performance WebGL2 time-series charting library.",
+  "description": "A WebGL2 time-series chart for the browser, for live and recorded data.",
+  "keywords": [
+    "webgl",
+    "webgl2",
+    "chart",
+    "charting",
+    "time-series",
+    "plot",
+    "oscilloscope",
+    "scope",
+    "real-time",
+    "streaming",
+    "live-data",
+    "canvas",
+    "data-visualization",
+    "react"
+  ],
+  "author": "Synapticon GmbH",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,6 +26,9 @@
     "directory": "web/packages/glscope"
   },
   "homepage": "https://github.com/synapticon/motion-master/tree/main/web/packages/glscope#readme",
+  "bugs": {
+    "url": "https://github.com/synapticon/motion-master/issues"
+  },
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

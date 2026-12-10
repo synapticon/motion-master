@@ -9,9 +9,10 @@
 [Benchmark](https://motion-master.synapticon.com/apps/glscope-demo/benchmark.html) ·
 [README](https://github.com/synapticon/motion-master/blob/main/web/packages/glscope/README.md)
 
-glscope is a time-series chart for the browser. It draws the traces with WebGL2, and the rest, such
-as the axes and the labels, with the Canvas 2D API. It is made for many traces of live or recorded
-data, for example the position, the velocity and the torque of eight servo drives at 1 kHz.
+glscope is a time-series chart for the browser, by Synapticon GmbH. It draws the traces with WebGL2,
+and the rest, such as the axes and the labels, with the Canvas 2D API. It is made for many traces of
+live or recorded data, for example the position, the velocity and the torque of eight servo drives
+at 1 kHz.
 
 The chart has these features:
 

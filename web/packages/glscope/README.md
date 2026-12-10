@@ -4,6 +4,11 @@
 
 ![glscope logo](https://raw.githubusercontent.com/synapticon/motion-master/main/web/packages/glscope/logo.svg)
 
+[npm](https://www.npmjs.com/package/glscope) ·
+[Demo](https://motion-master.synapticon.com/apps/glscope-demo/) ·
+[Benchmark](https://motion-master.synapticon.com/apps/glscope-demo/benchmark.html) ·
+[README](https://github.com/synapticon/motion-master/blob/main/web/packages/glscope/README.md)
+
 glscope is a time-series chart for the browser. It draws the lines with WebGL2 and everything else
 with the Canvas 2D API. It is made for many traces of live or recorded data, for example the
 position, the velocity and the torque of eight servo drives at 1 kHz.
@@ -613,7 +618,7 @@ The ref is `null` before the chart is built and after it is destroyed.
 The demo in
 [`web/apps/glscope-demo`](https://github.com/synapticon/motion-master/tree/main/web/apps/glscope-demo)
 has a control for every option. It is served at
-<https://motion-master.synapticon.com/apps/glscope-demo/> from the first release that includes it.
+<https://motion-master.synapticon.com/apps/glscope-demo/>.
 
 ## Licence
 

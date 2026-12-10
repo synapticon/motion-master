@@ -73,8 +73,17 @@ scope.append([
 scope.destroy();
 ```
 
-The chart fills its container, so the container needs a size, for example from CSS. The chart
-follows a change of the container size.
+The chart fills its container, the element that `new Glscope` gets. The page must give the
+container a height. An empty `<div>` gets its height from its content, and the chart adds none, so
+without a height the container is 0 pixels high and the chart shows nothing:
+
+```html
+<div id="chart" style="height: 400px"></div>
+```
+
+The chart watches the size of its container. When the size changes, for example when the window
+gets wider, the chart resizes its canvases and draws again. The page does not need to call a method
+for this.
 
 ## Terms
 

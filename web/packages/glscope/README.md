@@ -16,8 +16,9 @@ at 1 kHz.
 
 The chart has these features:
 
-- [Live data](#data) in a ring of fixed size, with pause and resume, or fixed data of any length.
-- [Reduction](#values-and-drawing): when many rows fall on one pixel column, the chart draws only
+- [Live data](#live-and-fixed-data) in a ring of fixed size, with pause and resume, or fixed data of
+  any length.
+- [Reduction](#reduction): when many rows fall on one pixel column, the chart draws only
   the smallest and the largest value.
 - [Lanes](#lanes): plot areas stacked from top to bottom, one per group, per scale or by name.
 - [Scales](#scales) with a fixed range or an auto range that follows the data.
@@ -80,7 +81,8 @@ scope.append([
 scope.destroy();
 ```
 
-For recorded data, `setData` takes the whole columns at once. See [Data](#data).
+For recorded data, `setData` takes the whole columns at once. See [Live and fixed
+data](#live-and-fixed-data).
 
 An empty `<div>` gets its height from its content, and the chart adds none, so without a height the
 container is 0 pixels high and the chart shows nothing.
@@ -158,6 +160,8 @@ glscope uses these terms. The sections below give the details.
 
 ## Data
 
+### Columns and gaps
+
 The data is a set of columns of equal length. Each row holds one sample of every column.
 
 - **Column 0 is x.** x can be in any unit. By default the chart reads x as a time in ms and
@@ -168,6 +172,8 @@ The data is a set of columns of equal length. Each row holds one sample of every
   skip it.
 - **A `NaN` value is a gap in its trace.** The trace draws no point for that row. The other traces
   do.
+
+### Live and fixed data
 
 There are two kinds of data:
 
@@ -193,6 +199,8 @@ scope.appendRows([
 of the ring, 120 000 by default, which is 2 minutes at 1 kHz. The option `window` sets the visible
 span of live data, 5000 ms by default. `setWindow` changes it.
 
+### Following and pausing
+
 While the chart follows the data, the newest row stays at the right edge. A zoom, a pan or a
 selection of x stops it. New rows still go into the ring, so after `capacity` rows they replace the
 rows on screen.
@@ -211,6 +219,8 @@ pause, so a reset undoes a zoom into the paused rows.
 | Live data, and the view follows it   | Pauses.                                |
 | Paused                               | Resumes.                               |
 | A zoom, a pan or a selection holds x | Follows the data again, with no pause. |
+
+### State and memory
 
 `dataInfo` reports the state: the rows, the capacity, the first and the last x, the visible rows,
 the drawn points, whether the chart follows the data, whether it is paused, how many rows the
@@ -245,12 +255,16 @@ It assumes one data column per trace and no gaps in the data, and it takes the c
 plot width. `wideTraces` says whether a trace has a width other than 1, because only then does the
 chart hold the cover images (see [Line width](#line-width)).
 
+### Copying the data
+
 `copyColumns()` copies the data that the chart holds as one array per column, x first. Each array
 starts with the oldest row. `copyColumns('visible')` copies only the rows inside the visible x,
 after a zoom or a pan. A page uses it to export the data or to compute statistics over it. It copies
 every row it returns, so a page calls it when needed, not for every frame. `copyRows()` copies the
 same data as one array per row, with `null` for a gap, the form that `appendRows` takes. It builds
 one array per row, so `copyColumns` is faster for many rows.
+
+### Reduction
 
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
 that pixel column. The picture stays the same, and the GPU draws far fewer points. Only a gap
@@ -409,8 +423,8 @@ those scales, because a scale has one range in every lane.
 A double-click places no cursor. The cursors from before it stay.
 
 A zoom or a pan of x stops following live data. Space or `toggleLive()` follows it again (see
-[Data](#data)). A selection, a pan or a zoom of y turns the auto range of those scales off (see
-[Scales](#scales)).
+[Following and pausing](#following-and-pausing)). A selection, a pan or a zoom of y turns the auto
+range of those scales off (see [Scales](#scales)).
 
 `zoomStep`, `panStep`, `wheelZoomFactor`, `dragZoomFactor` and `minXSpan` set how far a zoom or a
 pan goes, and how far a zoom in can go. `clickDistance` sets how far the mouse can move during a

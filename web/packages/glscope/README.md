@@ -93,6 +93,9 @@ for this.
 
 The sections after this one use these terms. Each section gives the details.
 
+- **Chart**: an instance of `Glscope`, made with `new Glscope(container, options)`. It draws into
+  its container and holds the data, the view and the options.
+
 ### Data
 
 - **Row**: one sample of every column at one moment.
@@ -593,7 +596,7 @@ chart uploads its data again and draws as before.
 ## React
 
 `glscope/react` holds `GlscopeReact`, the chart as a React component. Each option of the chart is a
-prop. The ref gives the `Glscope` of the chart.
+prop. The ref gives the chart, a `Glscope`.
 
 ```tsx
 import { useRef } from 'react';

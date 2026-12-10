@@ -19,6 +19,13 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.140] - 2026-12-10
+
+### Changed
+
+- The glscope package on npm has keywords, an author, a link to the issues, and a description that
+  matches its README.
+
 ## [6.0.0-alpha.139] - 2026-12-10
 
 ### Added
@@ -1633,7 +1640,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.139...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.140...HEAD
+[6.0.0-alpha.140]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.139...v6.0.0-alpha.140
 [6.0.0-alpha.139]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.138...v6.0.0-alpha.139
 [6.0.0-alpha.138]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.137...v6.0.0-alpha.138
 [6.0.0-alpha.137]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.136...v6.0.0-alpha.137

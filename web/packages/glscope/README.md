@@ -448,13 +448,21 @@ So a page can give them buttons.
 
 The hover line follows the mouse. It snaps to the nearest row. Each trace gets a point and a label
 with its name, its value and its unit. A label at the foot of the line shows x and the row number.
+`hoverLabels` turns the labels off. [Options and methods](#options-and-methods) lists the sizes of
+the line, the points and the labels.
 
 `onHover` reports the row under the mouse, or `null`. The chart draws no legend: a page shows the
-values from `onHover` where it wants them.
+values from `onHover` where it wants them. With live data, `onHover` is called up to once per frame,
+because the data moves under a mouse that stands still. The row index of a row drops as new rows
+arrive.
 
-The two cursors, A and B, mark two rows. While both are placed, each hover label also shows the
-difference B−A of its trace, and the span between them is shaded. `onCursors` reports both cursors
-and the values of every trace at them.
+The two cursors, A and B, mark two rows. A click places them, a drag moves one, and C or
+`clearCursors()` removes both (see [Mouse](#mouse) and [Keys](#keys)). While both are placed, each
+hover label also shows the difference B−A of its trace, and the span between them is shaded.
+`onCursors` reports both cursors, `dx`, and the values of every trace at them. A cursor stays at its
+x. Its row becomes `null` when the ring of live data has dropped the row.
+
+A trace with a gap at the row has the value `null` in both reports.
 
 ## Limits
 

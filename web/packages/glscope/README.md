@@ -9,10 +9,9 @@
 [Benchmark](https://motion-master.synapticon.com/apps/glscope-demo/benchmark.html) ·
 [README](https://github.com/synapticon/motion-master/blob/main/web/packages/glscope/README.md)
 
-glscope is a time-series chart for the browser. It draws the traces with WebGL2. It draws the axes,
-the grid, the labels, the limits, the cursors and the hover line with the Canvas 2D API. It is made
-for many traces of live or recorded data, for example the position, the velocity and the torque of
-eight servo drives at 1 kHz.
+glscope is a time-series chart for the browser. It draws the traces with WebGL2, and the rest, such
+as the axes and the labels, with the Canvas 2D API. It is made for many traces of live or recorded
+data, for example the position, the velocity and the torque of eight servo drives at 1 kHz.
 
 - Live data in a ring that keeps a fixed number of rows, or fixed data of any length.
 - Lanes: plot areas stacked from top to bottom, each with its own y axes.
@@ -25,9 +24,6 @@ eight servo drives at 1 kHz.
 - Lines of any width, with round joins and smooth edges.
 - Recovery from a lost WebGL context, with no data lost.
 - A React component, `GlscopeReact`, in `glscope/react`.
-
-The work is tracked in
-[synapticon/motion-master#266](https://github.com/synapticon/motion-master/issues/266).
 
 ## Install
 

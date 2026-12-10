@@ -128,15 +128,16 @@ glscope uses these terms. The sections below give the details.
 
 ### The view
 
+- **View**: the visible span of x and the range of every scale.
 - **Follow**: the state in which the newest row of live data stays at the right edge. A zoom, a pan
   or a selection of x stops it.
 - **Pause**: the state in which the chart holds the rows on screen. New rows are collected beside
   them until the chart resumes.
 - **Selection**: a drag in the plot that zooms to a span of x or of y.
 - **Fit y**: an action that sets every scale to the data in the visible x.
-- **Reset**: an action that goes back to the home state of x and of every scale. The home state of
-  x is to follow the data, or the visible x at the pause during a pause. The home state of a scale
-  is its home range, or its auto range when the page sets one.
+- **Reset**: an action that goes back to the home state of x and of every scale. For x, the home
+  state is to follow the data. During a pause, it is the visible x at the start of the pause. For a
+  scale, the home state is its home range, or its auto range when auto is on.
 
 ### Values and drawing
 
@@ -144,8 +145,10 @@ glscope uses these terms. The sections below give the details.
   gets a label with its value.
 - **Cursors A and B**: two rows that the user marks. Each hover label then also shows the
   difference B−A.
+- **Pixel column**: one column of pixels of the plot, one device pixel wide. It is not a data
+  column.
 - **Reduction**: when many rows fall on one pixel column, the chart draws only the smallest and the
-  largest value of that column. It starts at `reductionThreshold` rows per pixel column.
+  largest value of that pixel column. It starts at `reductionThreshold` rows per pixel column.
 - **Draw statistics**: the draws in the last second, and the mean CPU time and GPU time of a draw.
 
 ## Data
@@ -210,9 +213,9 @@ device pixels, and the memory.
 `dataInfo.memory` gives the bytes that the chart holds: `cpu` and `gpu`, and the parts of the
 reduction in them, `reductionCpu` and `reductionGpu`. It counts every array, buffer and texture
 whose size follows the rows or the canvas. `setData` keeps the arrays of the page and does not copy
-them, so the columns of fixed data are in `cpu`, but they are the memory of the page. A browser does not report the memory of the GPU, so the
-GPU bytes are the sizes that the chart asked for. The overhead of the browser and the driver is not
-in either number.
+them, so the columns of fixed data are in `cpu`, but they are the memory of the page. A browser
+does not report the memory of the GPU, so the GPU bytes are the sizes that the chart asked for. The
+overhead of the browser and the driver is not in either number.
 
 `estimateMemory` gives the same numbers before the chart holds the data, for example to show what a
 capacity costs before a page applies it:
@@ -236,8 +239,9 @@ plot width.
 `copyColumns()` copies the rows that the chart holds, oldest first, one array per column with x
 first. `copyColumns('visible')` copies only the rows inside the visible x, after a zoom or a pan. A
 page uses it to export the data or to compute statistics over it. It copies every row it returns,
-so a page calls it when needed, not for every frame. `copyRows()` gives the same rows as rows, with `null` for a gap, the form
-that `appendRows` takes. It builds one array per row, so `copyColumns` is faster for many rows.
+so a page calls it when needed, not for every frame. `copyRows()` gives the same rows as rows, with
+`null` for a gap, the form that `appendRows` takes. It builds one array per row, so `copyColumns` is
+faster for many rows.
 
 When many rows fall on one pixel column, the chart draws only the smallest and the largest value of
 that column. The picture stays the same, and the GPU draws far fewer points. The reduction reads

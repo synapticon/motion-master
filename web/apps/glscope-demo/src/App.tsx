@@ -1051,66 +1051,69 @@ export default function App() {
           <InfoLine info={info} locale={readoutLocale} />
           <ButtonRowHelp name="the draw statistics" entries={STATS_ENTRIES} />
         </div>
-        {/* `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`. The chart
-            draws no focus outline, so the border turns red while the chart has the focus and takes
-            the keys. */}
-        <GlscopeReact
-          ref={scopeRef}
-          className="h-[480px] min-h-24 short:h-[80dvh] w-full min-w-48 resize overflow-hidden border border-grey-700 focus-within:border-syn-red motion-safe:duration-300"
-          capacity={capacity}
-          theme={themes[themeName]}
-          traces={listTraces}
-          scales={scales}
-          layout={layout}
-          laneGap={laneGap}
-          window={chartWindow}
-          reduction={reduction}
-          reductionThreshold={reductionThreshold}
-          maxPixelRatio={maxPixelRatio}
-          joins={joins}
-          antialias={antialias}
-          showStats={showStats}
-          yTickFormat={Y_FORMATS[yFormatName]}
-          xScale={Number(xScaleText)}
-          xUnit={xUnit}
-          xOrigin={xOriginFirst ? 'first' : 0}
-          locale={locale}
-          gridToggles={gridToggles}
-          axisUnits={axisUnits}
-          hoverLineWidth={hoverStyle.lineWidth}
-          hoverLineDash={hoverStyle.lineDash}
-          hoverPointRadius={hoverStyle.pointRadius}
-          hoverLabels={hoverStyle.labels}
-          hoverLabelPadding={hoverStyle.labelPadding}
-          hoverLabelHeight={hoverStyle.labelHeight}
-          hoverLabelGap={hoverStyle.labelGap}
-          hoverDeltaGap={hoverStyle.deltaGap}
-          hoverValueFormat={HOVER_VALUE_FORMATS[hoverStyle.valueFormat]}
-          cursorLineWidth={cursorStyle.lineWidth}
-          cursorShade={cursorShade}
-          clickDistance={cursorStyle.clickDistance}
-          cursorGrabDistance={cursorStyle.grabDistance}
-          zoomStep={viewStyle.zoomStep}
-          panStep={viewStyle.panStep}
-          minXSpan={viewStyle.minXSpan}
-          wheelZoomFactor={viewStyle.wheelZoomFactor}
-          dragZoomFactor={viewStyle.dragZoomFactor}
-          fitMargin={viewStyle.fitMargin}
-          autoShrinkDelay={viewStyle.autoShrinkDelay}
-          keys={keys}
-          limits={limits}
-          showLimits={limitStyle.show}
-          limitGroups={limitGroups}
-          limitGrain={limitStyle.grain}
-          limitFadeHeight={limitStyle.fadeHeight}
-          limitFadeAlpha={limitStyle.fadeAlpha}
-          onGridChange={changeGridFromChart}
-          onScaleRange={changeRangeFromChart}
-          onScaleAuto={changeAutoFromChart}
-          onHover={showHover}
-          onCursors={setCursorReport}
-          onOptionError={showOptionError}
-        />
+        {/* `resize` adds a handle at the bottom right corner. It needs `overflow-hidden`. The box
+            leaves a strip free below the chart, because Safari gives a press on the handle to a
+            child that covers it, and the chart would take it as a drag. The chart draws no focus
+            outline, so the border turns red while the chart has the focus and takes the keys. */}
+        <div className="h-[480px] min-h-24 short:h-[80dvh] w-full min-w-48 resize overflow-hidden pb-[16px] border border-grey-700 focus-within:border-syn-red motion-safe:duration-300">
+          <GlscopeReact
+            ref={scopeRef}
+            className="h-full w-full"
+            capacity={capacity}
+            theme={themes[themeName]}
+            traces={listTraces}
+            scales={scales}
+            layout={layout}
+            laneGap={laneGap}
+            window={chartWindow}
+            reduction={reduction}
+            reductionThreshold={reductionThreshold}
+            maxPixelRatio={maxPixelRatio}
+            joins={joins}
+            antialias={antialias}
+            showStats={showStats}
+            yTickFormat={Y_FORMATS[yFormatName]}
+            xScale={Number(xScaleText)}
+            xUnit={xUnit}
+            xOrigin={xOriginFirst ? 'first' : 0}
+            locale={locale}
+            gridToggles={gridToggles}
+            axisUnits={axisUnits}
+            hoverLineWidth={hoverStyle.lineWidth}
+            hoverLineDash={hoverStyle.lineDash}
+            hoverPointRadius={hoverStyle.pointRadius}
+            hoverLabels={hoverStyle.labels}
+            hoverLabelPadding={hoverStyle.labelPadding}
+            hoverLabelHeight={hoverStyle.labelHeight}
+            hoverLabelGap={hoverStyle.labelGap}
+            hoverDeltaGap={hoverStyle.deltaGap}
+            hoverValueFormat={HOVER_VALUE_FORMATS[hoverStyle.valueFormat]}
+            cursorLineWidth={cursorStyle.lineWidth}
+            cursorShade={cursorShade}
+            clickDistance={cursorStyle.clickDistance}
+            cursorGrabDistance={cursorStyle.grabDistance}
+            zoomStep={viewStyle.zoomStep}
+            panStep={viewStyle.panStep}
+            minXSpan={viewStyle.minXSpan}
+            wheelZoomFactor={viewStyle.wheelZoomFactor}
+            dragZoomFactor={viewStyle.dragZoomFactor}
+            fitMargin={viewStyle.fitMargin}
+            autoShrinkDelay={viewStyle.autoShrinkDelay}
+            keys={keys}
+            limits={limits}
+            showLimits={limitStyle.show}
+            limitGroups={limitGroups}
+            limitGrain={limitStyle.grain}
+            limitFadeHeight={limitStyle.fadeHeight}
+            limitFadeAlpha={limitStyle.fadeAlpha}
+            onGridChange={changeGridFromChart}
+            onScaleRange={changeRangeFromChart}
+            onScaleAuto={changeAutoFromChart}
+            onHover={showHover}
+            onCursors={setCursorReport}
+            onOptionError={showOptionError}
+          />
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <ActionButton action="zoomInX" keys={keys} onClick={() => scopeRef.current?.zoomInX()}>
             Zoom in

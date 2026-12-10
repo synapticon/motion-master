@@ -517,18 +517,23 @@ sets when: `'auto'`, the default, names the group only in a lane that shows more
 
 ## Draw statistics
 
-`showStats` shows a label in the top right corner of the plot, such as
-`60 draws/s · CPU 0.4 ms · GPU 3.1 ms`. It is off by default. `setShowStats` turns it on and off.
+`showStats` shows a label in the top right corner of the first lane, such as `60 draws/s · CPU 0.4
+ms · GPU 3.1 ms`. It is off by default. `setShowStats` turns it on and off.
 
 - **draws/s** is the number of draws in the last second. The chart draws only after a change, such
   as new rows or a move of the view. An idle chart shows 0, and a chart with live data shows the
   rate of the screen, often 60. A lower rate with live data means that the chart or the page cannot
   keep up.
-- **CPU** is the mean time of `draw` in the last second. It counts only the time to give the work
-  to WebGL, because the GPU runs it later.
+- **CPU** is the mean CPU time of `draw` in the last second. It counts all the work of a draw on the
+  CPU: the reduction when it runs there, the axes and labels on Canvas 2D, and the WebGL calls. The
+  GPU runs those calls later.
 - **GPU** is the mean time the GPU took for a draw in the last second. It needs the WebGL extension
-  `EXT_disjoint_timer_query_webgl2`. Firefox and Safari often do not offer it, and the label then
-  shows `–`. A result comes back some frames after its draw, so the measurement adds no wait.
+  `EXT_disjoint_timer_query_webgl2`. Not every browser offers it, and the label then shows `–`. A
+  result comes back some frames after its draw, so the measurement adds no wait.
+
+Turning the statistics on starts them fresh. A second after the last draw, the label draws once
+more, so an idle chart shows 0 draws/s. A page that wants the numbers reads `dataInfo.draws` and
+`dataInfo.drawMs`, the CPU time of the last draw. The GPU time is only in the label.
 
 WebGL runs one timer query at a time. A page that times `draw` with its own query keeps its
 measurement, and the chart then measures no GPU time for that draw.

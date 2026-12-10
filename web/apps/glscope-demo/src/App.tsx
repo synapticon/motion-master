@@ -969,16 +969,26 @@ export default function App() {
             <>
               High-performance WebGL2 time-series charting library.
               <br />
-              Stream live data into the chart below, interact with it, change any setting, or{' '}
+              Stream live data into the chart below and change any setting.{' '}
               {/* BASE_URL is the base of the demo, so the link works where the demo is deployed. */}
               <a
                 className="text-syn-red hover:underline"
                 href={`${import.meta.env.BASE_URL}benchmark.html`}
                 title="How long one draw takes, by trace count, visible span, line width and reduction."
               >
-                benchmark how it performs on your computer
-              </a>
-              .
+                Benchmark it
+              </a>{' '}
+              on your computer, or read the{' '}
+              <a
+                className="text-syn-red hover:underline"
+                href="https://github.com/synapticon/motion-master/tree/main/web/packages/glscope"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="The README of glscope on GitHub: how to install it, its API and every option."
+              >
+                README
+              </a>{' '}
+              to use it in your own page.
             </>
           }
         />

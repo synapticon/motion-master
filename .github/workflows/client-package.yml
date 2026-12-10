@@ -197,7 +197,7 @@ jobs:
           node --input-type=module -e "
             import * as glscope from 'glscope'
             const exports = Object.keys(glscope).sort().join(',')
-            const expected = 'DEFAULT_KEYS,Glscope,darkTheme,fullTickFormat,lightTheme,siTickFormat'
+            const expected = 'DEFAULT_KEYS,Glscope,darkTheme,estimateMemory,fullTickFormat,lightTheme,siTickFormat'
             if (exports !== expected) {
               throw new Error('the package exports ' + exports)
             }

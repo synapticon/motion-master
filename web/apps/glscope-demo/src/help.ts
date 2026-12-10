@@ -294,7 +294,7 @@ export const RENDERING_HELP = {
   joins: {
     label: 'Joins',
     short: 'How two segments of a wide trace meet.',
-    long: 'Round gives each segment round ends, which closes the notch at a corner. None draws plain rectangles. With round joins, a trace colour with alpha below 1 looks darker at each join. A trace of width 1 has no joins.',
+    long: 'Round gives each segment round ends, which closes the notch at a corner. None draws plain rectangles. A join keeps the alpha of the trace colour, because the chart blends each pixel of a wide trace once. A trace of width 1 has no joins.',
   },
   maxPixelRatio: {
     label: 'Max pixel ratio',

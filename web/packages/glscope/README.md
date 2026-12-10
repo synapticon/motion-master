@@ -241,8 +241,9 @@ four bytes per pixel of the canvas each.
 | `joins`     | `'round'` | `'round'` gives each segment round ends, which closes the notch at a corner. `'none'` draws plain rectangles. |
 | `antialias` | on        | Smooths the edges of a wide line. A line of width 1 keeps the smoothing of the browser.                       |
 
-With `'round'`, two segments overlap where they meet. A trace colour with alpha below 1 then looks
-darker at each join.
+With `'round'`, two segments overlap where they meet. The cover image keeps the highest coverage
+there, so a join gets the same alpha as the rest of the line, also for a trace colour with alpha
+below 1.
 
 ## Pixel ratio
 

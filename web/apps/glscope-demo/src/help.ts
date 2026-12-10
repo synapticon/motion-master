@@ -271,6 +271,16 @@ export const GENERATOR_HELP = {
 
 /** The controls of the Rendering tab. */
 export const RENDERING_HELP = {
+  chartWidth: {
+    label: 'Chart width (CSS px)',
+    short: 'The width of the chart. Empty gives the chart the full width of the page.',
+    long: 'The handle at the bottom right corner of the chart sets the size too, and the field then shows the new width. A width below the smallest size of the chart or wider than the page is not applied.',
+  },
+  chartHeight: {
+    label: 'Chart height (CSS px)',
+    short: 'The height of the chart. Empty gives the chart its height from the page.',
+    long: 'The handle at the bottom right corner of the chart sets the size too, and the field then shows the new height. A height below the smallest size of the chart is not applied.',
+  },
   layout: {
     label: 'Layout',
     short: 'How the chart puts the traces into lanes.',
@@ -284,7 +294,7 @@ export const RENDERING_HELP = {
     label: 'Reduction',
     short:
       'Draws only the smallest and the largest value of each pixel column when many rows fall on it.',
-    long: 'The picture stays the same, and the GPU draws far fewer points. The reduction reads every visible row on the CPU in each draw, so with few rows per pixel column it costs more than it saves. Turn it off and watch the draw statistics to see what it saves.',
+    long: 'The picture stays the same, except that a gap inside one pixel column does not show, and the GPU draws far fewer points. The reduction does some work for each pixel column of each trace in each draw, so with few rows per pixel column it costs more than it saves. Turn it off and watch the draw statistics to see what it saves.',
   },
   reductionThreshold: {
     label: 'Reduce from (rows per pixel column)',

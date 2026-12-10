@@ -1,4 +1,5 @@
 import type { GlscopeJoins, GlscopeLayout } from 'glscope';
+import type { ChartSizeTexts } from '../App.tsx';
 import { CheckField, FieldGrid, Intro, NumberField, SelectField } from '../controls.tsx';
 import { RENDERING_HELP, TAB_HELP } from '../help.ts';
 import { LAYOUTS } from '../model.ts';
@@ -9,8 +10,14 @@ const JOIN_OPTIONS: [GlscopeJoins, string][] = [
   ['none', 'None'],
 ];
 
-/** The Rendering tab: the lanes, the reduction, the look of a wide line and the pixel ratio. */
+/**
+ * The Rendering tab: the size of the chart, the lanes, the reduction, the look of a wide line and
+ * the pixel ratio.
+ */
 export function RenderingPanel(props: {
+  chartSizeTexts: ChartSizeTexts;
+  onChartSizeChange: (field: keyof ChartSizeTexts, text: string) => void;
+  onChartSizeCommit: () => void;
   layout: GlscopeLayout;
   onLayoutChange: (layout: GlscopeLayout) => void;
   laneGapText: string;
@@ -32,6 +39,18 @@ export function RenderingPanel(props: {
     <>
       <Intro paragraphs={TAB_HELP.rendering.intro} />
       <FieldGrid>
+        <NumberField
+          help={RENDERING_HELP.chartWidth}
+          value={props.chartSizeTexts.width}
+          onChange={(text) => props.onChartSizeChange('width', text)}
+          onCommit={props.onChartSizeCommit}
+        />
+        <NumberField
+          help={RENDERING_HELP.chartHeight}
+          value={props.chartSizeTexts.height}
+          onChange={(text) => props.onChartSizeChange('height', text)}
+          onCommit={props.onChartSizeCommit}
+        />
         <SelectField
           help={RENDERING_HELP.layout}
           value={props.layout}

@@ -19,6 +19,12 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- The glscope demo has the fields "Chart width" and "Chart height" in the Rendering tab. They set
+  the size of the chart in CSS pixels, and they show the new size after a drag of the handle at the
+  bottom right corner. An empty field gives the chart its size from the page.
+
 ### Fixed
 
 - glscope leaves out a gap in a trace of width 1 in its shader, as it does for a wider trace. A

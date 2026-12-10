@@ -131,6 +131,62 @@ function ActionButton({
   );
 }
 
+/** The width and the height of the chart's container as typed, in CSS pixels. */
+export interface ChartSizeTexts {
+  width: string;
+  height: string;
+}
+
+/**
+ * Gives the size of the chart's container, the only child of the box, as texts for the fields.
+ *
+ * @param box The box around the chart.
+ * @returns The width and the height, rounded to whole CSS pixels.
+ */
+function containerSizeTexts(box: HTMLElement): ChartSizeTexts {
+  /** The box of the container. */
+  const rect = box.firstElementChild!.getBoundingClientRect();
+  return { width: String(Math.round(rect.width)), height: String(Math.round(rect.height)) };
+}
+
+/**
+ * Gives how much larger the box is than the chart's container in one direction: its borders and
+ * its padding, which holds the strip below the chart.
+ *
+ * @param box The box around the chart.
+ * @param field The direction.
+ * @returns The difference in CSS pixels.
+ */
+function boxExtra(box: HTMLElement, field: keyof ChartSizeTexts): number {
+  /** The computed style of the box. */
+  const style = getComputedStyle(box);
+  /** The sides of the direction. */
+  const sides = field === 'width' ? ['Left', 'Right'] : ['Top', 'Bottom'];
+  return sides.reduce(
+    (sum, side) =>
+      sum +
+      (parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) || 0) +
+      (parseFloat(style.getPropertyValue(`padding-${side.toLowerCase()}`)) || 0),
+    0,
+  );
+}
+
+/**
+ * Gives the width inside the padding of an element.
+ *
+ * @param element The element.
+ * @returns The width in CSS pixels.
+ */
+function contentWidth(element: HTMLElement): number {
+  /** The computed style of the element. */
+  const style = getComputedStyle(element);
+  return (
+    element.clientWidth -
+    (parseFloat(style.paddingLeft) || 0) -
+    (parseFloat(style.paddingRight) || 0)
+  );
+}
+
 /** The id of the tab button of a tab, which its panel names. */
 function tabId(tab: Tab): string {
   return `tab-${tab}`;
@@ -163,6 +219,13 @@ export default function App() {
   const [listTraces, setListTraces] = useState(() => demoTraces(shapeRef.current, false));
   const [traceError, setTraceError] = useState<string | null>(null);
   const [layout, setLayout] = useState<GlscopeLayout>('group');
+  // The size of the chart's container as typed, in CSS pixels. The fields show the real size, also
+  // after a drag of the handle or a change of the window.
+  const [chartSizeTexts, setChartSizeTexts] = useState<ChartSizeTexts>({ width: '', height: '' });
+  // The resizable box around the chart.
+  const chartBoxRef = useRef<HTMLDivElement>(null);
+  // Whether a size field is being edited. The size of the box then does not overwrite the fields.
+  const editingChartSizeRef = useRef(false);
   // The lane gap as typed, and the last valid gap.
   const [laneGapText, setLaneGapText] = useState('12');
   const [laneGap, setLaneGap] = useState(12);
@@ -600,6 +663,59 @@ export default function App() {
     }
   }
 
+  // The fields follow the size of the box, while nobody edits them.
+  useEffect(() => {
+    /** The box around the chart. */
+    const box = chartBoxRef.current!;
+    /** Writes the size of the chart's container into the fields. */
+    const observer = new ResizeObserver(() => {
+      if (!editingChartSizeRef.current) {
+        setChartSizeTexts(containerSizeTexts(box));
+      }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
+  /**
+   * Takes a typed width or height of the chart's container. The box gets that size plus its border
+   * and the strip below the chart. Empty gives the box back its size from the page. A size below
+   * the smallest size of the box, or wider than the page, is not applied.
+   */
+  function changeChartSize(field: keyof ChartSizeTexts, text: string) {
+    editingChartSizeRef.current = true;
+    setChartSizeTexts((texts) => ({ ...texts, [field]: text }));
+    /** The box around the chart. */
+    const box = chartBoxRef.current!;
+    if (text.trim() === '') {
+      box.style[field] = '';
+      return;
+    }
+    /** The typed size. */
+    const value = nonNegativeNumber(text);
+    if (value === undefined) {
+      return;
+    }
+    /** The size of the box for that size of the container. */
+    const outer = value + boxExtra(box, field);
+    /** The computed style of the box, for its smallest size. */
+    const style = getComputedStyle(box);
+    /** The smallest size of the box. */
+    const min = parseFloat(field === 'width' ? style.minWidth : style.minHeight) || 0;
+    /** The largest size of the box: the width of the page column, and no limit for the height. */
+    const max = field === 'width' ? contentWidth(box.parentElement!) : Infinity;
+    if (outer < min || outer > max) {
+      return;
+    }
+    box.style[field] = `${outer}px`;
+  }
+
+  /** Ends the edit of a size field, and shows the real size again. */
+  function commitChartSize() {
+    editingChartSizeRef.current = false;
+    setChartSizeTexts(containerSizeTexts(chartBoxRef.current!));
+  }
+
   function changeLaneGap(text: string) {
     setLaneGapText(text);
     const value = nonNegativeNumber(text);
@@ -870,6 +986,9 @@ export default function App() {
     ),
     rendering: () => (
       <RenderingPanel
+        chartSizeTexts={chartSizeTexts}
+        onChartSizeChange={changeChartSize}
+        onChartSizeCommit={commitChartSize}
         layout={layout}
         onLayoutChange={changeLayout}
         laneGapText={laneGapText}
@@ -1055,7 +1174,10 @@ export default function App() {
             leaves a strip free below the chart, because Safari gives a press on the handle to a
             child that covers it, and the chart would take it as a drag. The chart draws no focus
             outline, so the border turns red while the chart has the focus and takes the keys. */}
-        <div className="h-[480px] min-h-24 short:h-[80dvh] w-full min-w-48 resize overflow-hidden pb-[16px] border border-grey-700 focus-within:border-syn-red motion-safe:duration-300">
+        <div
+          ref={chartBoxRef}
+          className="h-[480px] min-h-24 short:h-[80dvh] w-full min-w-48 resize overflow-hidden pb-[16px] border border-grey-700 focus-within:border-syn-red motion-safe:duration-300"
+        >
           <GlscopeReact
             ref={scopeRef}
             className="h-full w-full"

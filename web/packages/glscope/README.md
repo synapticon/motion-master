@@ -15,17 +15,23 @@ data, for example the position, the velocity and the torque of eight servo drive
 
 The chart has these features:
 
-- Live data in a ring that keeps a fixed number of rows, or fixed data of any length.
-- Lanes: plot areas stacked from top to bottom, each with its own y axes.
-- Zoom and pan with the mouse wheel, a drag, a selection or the keyboard.
-- Scales with a fixed range or an auto range that follows the data.
-- A hover line with a label at each trace, and two measurement cursors, A and B.
-- Limits: a line at a value that the data must not pass, with a gradient on the outside.
-- A light theme and a dark theme, and every colour can be changed.
+- [Live data](#data) in a ring of fixed size, with pause and resume, or fixed data of any length.
+- [Reduction](#values-and-drawing): when many rows fall on one pixel column, the chart draws only
+  the smallest and the largest value.
+- [Lanes](#lanes): plot areas stacked from top to bottom, one per group, per scale or by name.
+- [Scales](#scales) with a fixed range or an auto range that follows the data.
+- Zoom and pan with the [mouse](#mouse) or the [keys](#keys).
+- A [hover line](#hover-and-cursors) with a label at each trace, and two measurement cursors, A
+  and B.
+- [Limits](#limits): a line at a value that the data must not pass, with a gradient on the side
+  beyond it.
+- [Traces of any width](#line-width), with round joins and smooth edges.
+- [Themes](#themes-formats-and-locale): a light theme and a dark theme. A page can change every
+  colour.
 - Numbers in the language of the browser, or in a language that the page sets, such as `de-DE`.
-- Lines of any width, with round joins and smooth edges.
+- [Draw statistics](#draw-statistics) and the memory that the chart holds.
 - Recovery from a lost WebGL context, with no data lost.
-- A React component, `GlscopeReact`, in `glscope/react`.
+- A [React component](#react), `GlscopeReact`, in `glscope/react`.
 
 ## Install
 

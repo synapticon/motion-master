@@ -81,6 +81,10 @@ without a height the container is 0 pixels high and the chart shows nothing:
 <div id="chart" style="height: 400px"></div>
 ```
 
+A `<div>` takes the full width of its parent, so it needs no width. A container that gets its width
+from its content needs one as well, for the same reason: a flex item in a row, an element with
+`display: inline-block`, or an element with `position: absolute`.
+
 The chart watches the size of its container. When the size changes, for example when the window
 gets wider, the chart resizes its canvases and draws again. The page does not need to call a method
 for this.

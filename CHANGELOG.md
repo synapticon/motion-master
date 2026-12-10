@@ -19,6 +19,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.139] - 2026-12-10
+
 ### Added
 
 - The glscope demo has the fields "Chart width" and "Chart height" in the Rendering tab. They set
@@ -32,7 +34,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 - glscope holds its cover images only while a trace is wide, and frees them when none is. A chart
   of plain lines saves 16 bytes per pixel of the canvas, about 10.7 MB for 2000 × 333 device pixels.
-  `estimateMemory` takes the new field `wideTraces` for this.
+  `estimateMemory` takes the new required field `wideTraces` for this, so a caller must now pass
+  it.
 - glscope shows an outline inside the chart while it has the focus from the keyboard, such as from
   the Tab key, in the theme colour `axisText`. A click shows none.
 
@@ -1630,7 +1633,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.138...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.139...HEAD
+[6.0.0-alpha.139]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.138...v6.0.0-alpha.139
 [6.0.0-alpha.138]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.137...v6.0.0-alpha.138
 [6.0.0-alpha.137]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.136...v6.0.0-alpha.137
 [6.0.0-alpha.136]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.135...v6.0.0-alpha.136

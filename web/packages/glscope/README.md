@@ -474,6 +474,9 @@ A limit is a value of one scale that the data must not pass, such as a software 
 chart draws a line at the value, a gradient that fades from the line to the outside, and a label at
 the right end of the line. The limits lie behind the traces.
 
+The chart only draws a limit. It does not check the data against it, and a limit does not count in
+an auto range or in Fit y, so a limit outside the data can lie outside the plot.
+
 ```ts
 limits: [
   { scale: 'position', value: 90_000, side: 'upper', label: 'Software position limit' },
@@ -485,26 +488,32 @@ limits: [
 | ------- | --------------------------------------------------------------------------------------------------- |
 | `scale` | The scale of the value.                                                                             |
 | `value` | The value.                                                                                          |
-| `side`  | `upper` when the outside is above the line, `lower` when it is below.                               |
-| `label` | The name in the label, before the value.                                                            |
+| `side`  | `'upper'` when the outside is above the line, `'lower'` when it is below.                           |
+| `label` | The name in the label, before the value. `hoverValueFormat` writes the value.                       |
 | `unit`  | The unit in the label. The unit of the traces on the scale when it is not set.                      |
 | `group` | Only lanes with a trace of this group draw the limit. Every lane with the scale when it is not set. |
 | `color` | A hex colour. The `limit` colour of the theme when it is not set.                                   |
 | `width` | The thickness of the line in CSS pixels, 2 by default.                                              |
+
+`setLimits` replaces the limits. A value that is not finite, a side other than `'upper'` or
+`'lower'`, a width not larger than 0, or a colour that is not a hex colour throws an error, and the
+limits stay as they were. A limit on a scale that no lane shows draws nothing.
 
 A label sits outside its line, or inside when the lane has no room outside. A label that would
 overlap another label moves to the left of it.
 
 A smooth fade at a low alpha shows bands, because a colour channel has only 256 steps. A grain of
 random alpha breaks the bands up. `limitGrain` sets its strength from 0 to 1, 0.6 by default.
-`limitFadeHeight` and `limitFadeAlpha` set the height and the strength of the gradient.
-`showLimits` hides and shows all limits.
+`limitFadeHeight` sets how far the gradient reaches outside the line, 48 CSS pixels by default, and
+`limitFadeAlpha` its strength at the line, 0.15 by default. `showLimits` hides and shows all limits,
+which stay set while they are hidden. Each of these options has a setter, such as `setLimitGrain`
+and `setShowLimits`.
 
-A lane can show traces of several groups, such as two drives, each with its own limits. A label
-then names the group of its limit, such as `Drive 2 · Software position limit 85,000 inc`.
-`limitGroups` sets when: `'auto'`, the default, names the group only in a lane that shows more than
-one group. `'always'` names it in every lane, and `'never'` in none. A limit without a group is
-never named.
+A lane can show traces of several groups, such as two drives, each with its own limits. A label then
+names the group of its limit, such as `Drive 2 · Software position limit 85,000 inc`. `limitGroups`
+sets when: `'auto'`, the default, names the group only in a lane that shows more than one group.
+`'always'` names it in every lane, and `'never'` in none. A limit without a group is never named.
+`setLimitGroups` changes it.
 
 ## Draw statistics
 

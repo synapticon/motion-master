@@ -296,6 +296,12 @@ export const RENDERING_HELP = {
     short: 'How two segments of a wide trace meet.',
     long: 'Round gives each segment round ends, which closes the notch at a corner. None draws plain rectangles. With round joins, a trace colour with alpha below 1 looks darker at each join. A trace of width 1 has no joins.',
   },
+  maxPixelRatio: {
+    label: 'Max pixel ratio',
+    short:
+      'The largest number of canvas pixels per CSS pixel that the chart draws at. Empty means no cap.',
+    long: 'A screen with a high pixel ratio, such as a phone, has many device pixels per CSS pixel, and the GPU fills each of them. A cap draws fewer pixels, and the browser scales the canvas up to its size on the page. Lines and text then turn a little softer, but keep their size. The info line above the chart shows the ratio that the chart draws at.',
+  },
   antialias: {
     label: 'Antialias',
     short: 'Smooths the edges of a wide trace.',
@@ -415,6 +421,11 @@ export const INFO_HELP = {
     label: 'Points drawn',
     short: 'The points that the GPU drew in the last draw, for all traces together.',
     long: 'The words after the number say how the last draw worked. "every row" means that the chart drew a point for each visible row of each trace. "min and max per pixel column" means that many rows fell on one pixel column, so the chart drew only the smallest and the largest value of each column. "Reduction" and "Reduce from" in the Rendering tab set when the chart does that.',
+  },
+  pixelRatio: {
+    label: 'Pixel ratio',
+    short: 'The canvas pixels per CSS pixel that the chart draws at.',
+    long: 'It is the pixel ratio of the screen, or "Max pixel ratio" in the Rendering tab when that is smaller.',
   },
   memory: {
     label: 'Memory',

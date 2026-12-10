@@ -244,6 +244,26 @@ four bytes per pixel of the canvas each.
 With `'round'`, two segments overlap where they meet. A trace colour with alpha below 1 then looks
 darker at each join.
 
+## Pixel ratio
+
+A screen has a pixel ratio: the number of device pixels per CSS pixel. It is about 1 on many
+desktop screens, 2 on many laptops, and 3 or more on many phones. The chart draws at that ratio,
+and the GPU fills every pixel. At a ratio of 3.5, a chart has about 12 times the pixels of the same
+chart at a ratio of 1.
+
+The option `maxPixelRatio` caps the ratio that the chart draws at. Above the cap, the canvases get
+fewer pixels, and the browser scales them up to their size on the page. Lines and text keep their
+size in CSS pixels, but turn a little softer. The mouse and touch positions still hit the right row
+and the right cursor.
+
+```ts
+const scope = new Glscope(container, { maxPixelRatio: 2 });
+scope.setMaxPixelRatio(Infinity); // no cap
+```
+
+The cover images of wide traces follow the canvas, so a cap also saves GPU memory. `dataInfo`
+reports the ratio that the chart draws at as `pixelRatio`.
+
 ## Lanes
 
 A lane is one plot area. The lanes stack from top to bottom and share the x axis. The option
@@ -479,6 +499,7 @@ valid. The chart then keeps the value it had.
 | `reductionThreshold` | 4 rows per pixel column      | `setReductionThreshold`                                      |
 | `joins`              | `'round'`                    | `setJoins`                                                   |
 | `antialias`          | on                           | `setAntialias`                                               |
+| `maxPixelRatio`      | no cap                       | `setMaxPixelRatio`                                           |
 | `yTickFormat`        | `siTickFormat`               | `setYTickFormat`                                             |
 | `xScale`             | 0.001                        | `setXScale`                                                  |
 | `xUnit`              | `s`                          | `setXUnit`                                                   |

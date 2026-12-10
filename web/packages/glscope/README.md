@@ -262,27 +262,30 @@ min/max pass and the buffer of the reduced points. The next draw that reduces bu
 ## Line width
 
 The field `width` of a trace sets the width of its line in CSS pixels, 1 by default. Any width
-larger than 0 is allowed, such as 1.5. Only a width of exactly 1 draws as a plain line. A plain line
-is 1 device pixel wide, whatever the [pixel ratio](#pixel-ratio). At a pixel ratio of 2 it is half a
-CSS pixel wide, as thin as a width of 0.5. WebGL draws a line only 1 pixel wide, so any other width,
-also one below 1, draws each segment as a rectangle of two triangles. One draw call draws every
-segment of a run of rows. Live data that wraps around the end of the ring is two runs, so it takes
-two draw calls. At every width, a segment with a gap at one end is not drawn (see
-[Gap](#data-terms)).
+larger than 0 is allowed, such as 1.5.
 
-The rectangles of a wide trace do not go onto the canvas directly. Each one writes how much of
-each pixel it covers into an image off the canvas, and that image keeps the highest coverage of
-each pixel. Then one pass lays the trace onto the canvas, so each pixel is blended once. Where
-segments overlap, which is most of the line when there are more rows than pixels, the edges stay
-as smooth as one segment and do not grow darker. Four traces share one such image, one per colour
-channel, and one pass lays up to 16 traces from four images onto the canvas. The four images cost
-four bytes per pixel of the canvas each, 16 bytes per pixel together. The chart holds them also
-when no trace is wide: about 10.7 MB for a canvas of 2000 × 333 device pixels.
+WebGL draws a line only 1 device pixel wide. So only a width of exactly 1 draws as a plain line, the
+fastest way. A plain line is 1 device pixel wide whatever the [pixel ratio](#pixel-ratio): at a
+pixel ratio of 2 it is half a CSS pixel wide, as thin as a width of 0.5. Any other width, also one
+below 1, draws each segment as a rectangle of two triangles.
 
-| Option      | Default   | Meaning                                                                                                       |
-| ----------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| `joins`     | `'round'` | `'round'` gives each segment round ends, which closes the notch at a corner. `'none'` draws plain rectangles. |
-| `antialias` | on        | Smooths the edges of a wide line. A line of width 1 keeps the smoothing of the browser.                       |
+One draw call draws every segment of a run of rows. Live data that wraps around the end of the ring
+is two runs, so it takes two draw calls. At every width, a segment with a gap at one end is not
+drawn (see [Gap](#data-terms)).
+
+The rectangles of a wide trace do not go onto the canvas directly. Each one writes how much of each
+pixel it covers into a cover image, an image off the canvas that keeps the highest coverage of each
+pixel. Then a pass lays the cover image onto the canvas, so each pixel is blended once. Where
+segments overlap, which is most of the line when there are more rows than pixels, the edges stay as
+smooth as one segment and do not grow darker. Four traces share one cover image, one per colour
+channel. The chart has four cover images, so one pass lays up to 16 wide traces onto the canvas.
+Each cover image costs four bytes per pixel of the canvas, 16 bytes per pixel together. The chart
+holds them also when no trace is wide: about 10.7 MB for a canvas of 2000 × 333 device pixels.
+
+| Option      | Default   | Meaning                                                                                                            |
+| ----------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
+| `joins`     | `'round'` | `'round'` gives each segment round ends, which closes the notch at a corner. `'none'` draws plain rectangles.      |
+| `antialias` | on        | Smooths the edges of a wide line. A line of width 1 keeps the antialiasing that the browser applies to the canvas. |
 
 With `'round'`, two segments overlap where they meet. The cover image keeps the highest coverage
 there, so a join gets the same alpha as the rest of the line, also for a trace colour with alpha

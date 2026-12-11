@@ -19,6 +19,29 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Added
+
+- The server answers more than one web app. `server.corsOrigins` in the config file is a list of
+  origins, and the default holds `https://motion-master.synapticon.com` and
+  `https://oblac-drives.synapticon.com`. Add the origin of a web app of your own to the list. `["*"]`
+  allows every origin. `tools/run.sh` takes a comma-separated `CORS_ORIGINS`. `tools/run-dev.sh` allows every origin, so the hosted web apps reach a development server, unless `CORS_ORIGINS` is set.
+
+### Changed
+
+- **Breaking:** `server.corsOrigin` is replaced by `server.corsOrigins`. A config file that still
+  has `server.corsOrigin` is refused at startup, with a message that names the new key.
+- **Breaking:** the variable `CORS_ORIGIN` of `tools/run.sh` is replaced by `CORS_ORIGINS`.
+- The `OPTIONS` preflight answers 204, not 200.
+
+### Security
+
+- A web page from an origin that is not in `server.corsOrigins` can no longer command a drive. A
+  browser sends a POST with a `text/plain` body or with no body without a preflight, so such a page
+  could change an AL state or release a brake, although it could not read the answer. The server now
+  refuses such a request with 403 before it runs, on the HTTP API and on the WebSocket. It also
+  refuses a GET with no origin from another site, such as one from an image tag. A program such as
+  curl, a Python script or a Node.js program sends no origin and is not affected.
+
 ## [6.0.0-alpha.140] - 2026-12-10
 
 ### Changed

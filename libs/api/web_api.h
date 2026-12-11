@@ -6,10 +6,12 @@
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "api/origin_policy.h"
 #include "api/router.h"
 
 namespace mm::node {
@@ -36,7 +38,7 @@ namespace mm::api {
 /// @brief The live collaborators a route plug-in needs, handed to it at registration time.
 ///
 /// A plug-in's @c RegisterRoutesFn receives this by const reference. The referenced objects
-/// (@c DeviceManager / @c MonitoringManager) and the storage backing @c corsOrigin all outlive the
+/// (@c DeviceManager / @c MonitoringManager) and the storage behind @c corsOrigins all outlive the
 /// running server, so a handler may safely capture the individual fields it needs — but it must
 /// **never capture the @c RouteContext itself**, which is a temporary that dies once registration
 /// returns. Capture the fields instead:
@@ -53,11 +55,12 @@ struct RouteContext {
   mm::node::DeviceManager& deviceManager;
   /// Monitoring registry (for monitoring-aware plug-ins).
   mm::node::MonitoringManager& monitoringManager;
-  /// Value to send in `Access-Control-Allow-Origin`; outlives run().
+  /// The entries of `server.corsOrigins`; outlive run().
   ///
-  /// Rarely needed now: a @c Router handler returns a @c Response and the framework writes the
-  /// header. It remains for a plug-in that hand-rolls a response on the loop thread.
-  std::string_view corsOrigin;
+  /// Rarely needed: a @c Router handler returns a @c Response, and the framework checks the origin
+  /// and writes the headers. It remains for a plug-in that hand-rolls a response on the loop
+  /// thread, which passes it to @c checkOrigin with the request's `Origin` and `Sec-Fetch-Site`.
+  std::span<const std::string> corsOrigins;
 };
 
 /// @brief A route plug-in: registers its routes on the HTTP app.
@@ -76,16 +79,23 @@ struct RouteContext {
 /// how it would come back.
 using RegisterRoutesFn = std::function<void(Router& router, const RouteContext& ctx)>;
 
-/// @brief Writes the `Access-Control-Allow-Origin` header and returns @p res for chaining.
+/// @brief Writes the CORS headers for @p allowOrigin and returns @p res for chaining.
+///
+/// @p allowOrigin is the one origin that matched the request, as @c OriginCheck::allowOrigin gives
+/// it: the header holds one origin, never a list. When it is empty, only `Vary: Origin` is written.
 ///
 /// The single home for the origin-policy header. sendJson/sendError/sendStatus emit it for the
 /// common JSON paths; call this directly for a hand-rolled response that can't use them — a raw
 /// octet-stream body, a text/yaml dump, or a bespoke status line — so the header name and policy
 /// live in exactly one place. Order-independent among headers; call before end().
 template <typename Res>
-Res* setCorsOrigin(Res* res, std::string_view corsOrigin) {
-  return res->writeHeader("Access-Control-Allow-Origin", corsOrigin)
-      ->writeHeader("Timing-Allow-Origin", corsOrigin);
+Res* setCorsOrigin(Res* res, std::string_view allowOrigin) {
+  res = res->writeHeader("Vary", "Origin");
+  if (allowOrigin.empty()) {
+    return res;
+  }
+  return res->writeHeader("Access-Control-Allow-Origin", allowOrigin)
+      ->writeHeader("Timing-Allow-Origin", allowOrigin);
 }
 
 /// @brief Attaches the time of a fieldbus operation to a response, as the metric `fieldbus` of the
@@ -110,8 +120,8 @@ Res* setFieldbusTime(Res* res, std::chrono::microseconds fieldbusTime) {
 /// garbage VISIBLE_STRING from a misbehaving device) is rendered with U+FFFD instead of throwing —
 /// an uncaught throw on the uWS loop terminates the whole server.
 template <typename Res>
-void sendJson(Res* res, std::string_view corsOrigin, const nlohmann::json& body) {
-  setCorsOrigin(res, corsOrigin)
+void sendJson(Res* res, std::string_view allowOrigin, const nlohmann::json& body) {
+  setCorsOrigin(res, allowOrigin)
       ->writeHeader("Content-Type", "application/json")
       ->end(body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
@@ -125,9 +135,9 @@ void sendJson(Res* res, std::string_view corsOrigin, const nlohmann::json& body)
 /// a non-200 status, or backpressure-aware streaming via @c tryEnd — drop to setCorsOrigin +
 /// writeHeader directly instead.
 template <typename Res>
-void sendBytes(Res* res, std::string_view corsOrigin, std::string_view contentType,
+void sendBytes(Res* res, std::string_view allowOrigin, std::string_view contentType,
                std::string_view body) {
-  setCorsOrigin(res, corsOrigin)->writeHeader("Content-Type", contentType)->end(body);
+  setCorsOrigin(res, allowOrigin)->writeHeader("Content-Type", contentType)->end(body);
 }
 
 /// @brief Writes a @p status response carrying a `{"error": message}` JSON body and the CORS
@@ -139,10 +149,10 @@ void sendBytes(Res* res, std::string_view corsOrigin, std::string_view contentTy
 /// is written after writeStatus() so uWS keeps the non-200 status (headers-before-status would
 /// force a default 200).
 template <typename Res>
-void sendError(Res* res, std::string_view status, std::string_view corsOrigin,
+void sendError(Res* res, std::string_view status, std::string_view allowOrigin,
                std::string_view message,
                std::optional<std::chrono::microseconds> fieldbusTime = std::nullopt) {
-  auto* r = setCorsOrigin(res->writeStatus(status), corsOrigin);
+  auto* r = setCorsOrigin(res->writeStatus(status), allowOrigin);
   if (fieldbusTime) {
     r = setFieldbusTime(r, *fieldbusTime);
   }
@@ -156,9 +166,9 @@ void sendError(Res* res, std::string_view status, std::string_view corsOrigin,
 /// does — an endpoint whose success case carries no body (a `204 No Content` delete) still spent
 /// time doing the work, and the client shows it the same way as for a body-bearing response.
 template <typename Res>
-void sendStatus(Res* res, std::string_view status, std::string_view corsOrigin,
+void sendStatus(Res* res, std::string_view status, std::string_view allowOrigin,
                 std::optional<std::chrono::microseconds> fieldbusTime = std::nullopt) {
-  auto* r = setCorsOrigin(res->writeStatus(status), corsOrigin);
+  auto* r = setCorsOrigin(res->writeStatus(status), allowOrigin);
   if (fieldbusTime) {
     r = setFieldbusTime(r, *fieldbusTime);
   }

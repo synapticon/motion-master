@@ -30,7 +30,16 @@
     "bindAddress": "127.0.0.1",
     "httpPort": 61447,
     "wsPort": 62281,
-    "corsOrigin": "https://motion-master.synapticon.com"
+    // The origins of the web apps that may use the API, as a browser writes them: a scheme, a host
+    // in lower case and an optional port, with no path and no trailing slash. A request from any
+    // other web page is refused with 403 before it runs, on the HTTP API and on the WebSocket. A
+    // program such as curl or a Python script sends no origin and is not affected. Add the origin
+    // of a web app of your own here, such as "http://localhost:5173". ["*"] allows every origin;
+    // use it only for development.
+    "corsOrigins": [
+      "https://motion-master.synapticon.com",
+      "https://oblac-drives.synapticon.com"
+    ]
   },
 
   // Fieldbus driver to initialise at startup.

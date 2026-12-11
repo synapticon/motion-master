@@ -228,7 +228,7 @@ Two tiers, both with a starter in `libs/example/`.
 **Tier 2 — HTTP route plug-in.** A plug-in lib registers its own paths
 (`/api/yourapp/...`, never `/api/*` or `/*`) via `HttpServer::addRoutes(fn)`, called from
 `main.cc` **before** `start()`. The transport glue is `libs/api/web_api.h` — `RouteContext`
-(references to `DeviceManager` and `MonitoringManager`, plus `corsOrigin`), `RegisterRoutesFn`,
+(references to `DeviceManager` and `MonitoringManager`, plus `corsOrigins`), `RegisterRoutesFn`,
 and the `sendJson`/`sendError`/`sendStatus` helpers. **That header is the only place that knows
 uWebSockets. Do not add HTTP or uWS to `mm::node`.** Keep domain logic in `*_logic.{h,cc}` (HTTP-agnostic and
 unit-testable) and formatting in `*_routes.cc`. A plug-in may spawn its own off-RT
@@ -692,8 +692,22 @@ threads. `server.bindAddress` (default `"127.0.0.1"`) is **validated non-empty**
 uWebSockets reads an empty host as every interface. The API is unauthenticated, so binding
 all interfaces must be spelled out, never fallen into.
 
-CORS allows `https://motion-master.synapticon.com`. The PWA connects to
-`https://local.motion-master.synapticon.com:61447` and `wss://…:62281`.
+`server.corsOrigins` lists the origins of the web apps that may use the API:
+`https://motion-master.synapticon.com` and `https://oblac-drives.synapticon.com` by default. The
+PWA connects to `https://local.motion-master.synapticon.com:61447` and `wss://…:62281`.
+
+**The server checks the origin of every request before it runs, and CORS headers alone are not
+the protection.** A browser sends a POST with a `text/plain` body or with no body without a
+preflight, and a GET from an image tag with no `Origin`, so a web page could release a brake
+while CORS hid only the answer. `mm::api::OriginPolicy` (`libs/api/origin_policy.h`) refuses a
+request with 403 when its `Origin` is not in the list, or when it has no `Origin` and its
+`Sec-Fetch-Site` is `cross-site` or `same-site`. The `Router` calls it on the loop thread before
+dispatch, the `OPTIONS` preflight and the WebSocket upgrade call it too. A route added through
+the `Router` is covered with no code of its own. curl, Python and Node.js send neither header, so a
+program is never refused. A program on the network is not stopped by this either; only
+authentication would stop it (#288). `Access-Control-Allow-Origin` holds one origin, so a
+response carries the one that matched, and every response carries `Vary: Origin`. See
+`NEXTGEN.md`, Session 2026-12-11.
 
 **One certificate carries both names**: `local.motion-master.synapticon.com` (loopback) and
 the `*.ip.motion-master.synapticon.com` wildcard (off-loopback; `192.168.1.50` is reached as

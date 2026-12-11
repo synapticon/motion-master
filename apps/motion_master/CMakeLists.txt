@@ -52,6 +52,7 @@ find_package(OpenSSL REQUIRED)
 target_link_libraries(
   motion_master
   PRIVATE mm::node
+          mm::api
           mm::capture
           mm::etg
           mm::example

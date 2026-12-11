@@ -5,9 +5,20 @@
 #include <string>
 #include <thread>
 
+#include "api/origin_policy.h"
+
 std::expected<Config, std::string> parseConfig(const nlohmann::json& doc) {
   if (!doc.is_object()) {
     return std::unexpected("top-level config must be a JSON object");
+  }
+
+  // An unknown key is ignored, so a file written for a server that took one origin would lose its
+  // origin with no word, and every web page would be refused.
+  if (const auto server = doc.find("server");
+      server != doc.end() && server->is_object() && server->contains("corsOrigin")) {
+    return std::unexpected(
+        "server.corsOrigin is replaced by server.corsOrigins, a list of origins: write "
+        "\"corsOrigins\": [\"https://motion-master.synapticon.com\"]");
   }
 
   Config config;
@@ -25,6 +36,10 @@ std::expected<Config, std::string> parseConfig(const nlohmann::json& doc) {
     return std::unexpected(
         "server.bindAddress must not be empty (use \"0.0.0.0\" to bind all "
         "interfaces)");
+  }
+
+  if (auto origins = mm::api::validateCorsOrigins(config.server.corsOrigins); !origins) {
+    return std::unexpected(origins.error());
   }
 
   static constexpr std::array kLevels{"trace", "debug",    "info", "warning",

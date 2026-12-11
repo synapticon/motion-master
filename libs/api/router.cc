@@ -38,7 +38,12 @@ namespace {
 /// Every response carries `Server-Timing` with the metric `server`, the time from @p received to
 /// now: the wait for a free worker, the handler, and the wait for the loop thread. A metric that
 /// the route set itself, such as `fieldbus`, joins it in the same header.
-void writeResponse(uWS::HttpResponse<true>* res, std::string_view corsOrigin, Response response,
+///
+/// @p allowOrigin is the `Access-Control-Allow-Origin` that @c OriginPolicy::check chose. When it
+/// is empty, the response carries neither that header nor `Timing-Allow-Origin`. Every response
+/// carries `Vary: Origin`, because the headers depend on the origin of the request, and a cache
+/// must not give one origin's response to another.
+void writeResponse(uWS::HttpResponse<true>* res, const std::string& allowOrigin, Response response,
                    std::chrono::steady_clock::time_point received) {
   const auto serverTime = std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - received);
@@ -57,15 +62,17 @@ void writeResponse(uWS::HttpResponse<true>* res, std::string_view corsOrigin, Re
   // what makes the move possible all the way from the handler that produced it.
   auto body = std::make_shared<std::string>(std::move(response.body));
   bool pending = false;
-  res->cork([res, corsOrigin, &response, &body, &pending, &timing, &exposed]() {
-    auto* r = res->writeStatus(response.status)
-                  ->writeHeader("Access-Control-Allow-Origin", corsOrigin)
-                  // Lets the allowed origin read the Server-Timing of a response in its Performance
-                  // API, and from the response itself.
-                  ->writeHeader("Timing-Allow-Origin", corsOrigin)
-                  ->writeHeader("Access-Control-Expose-Headers", exposed)
-                  ->writeHeader("Server-Timing", timing)
-                  ->writeHeader("Content-Type", response.contentType);
+  res->cork([res, &allowOrigin, &response, &body, &pending, &timing, &exposed]() {
+    auto* r = res->writeStatus(response.status)->writeHeader("Vary", "Origin");
+    if (!allowOrigin.empty()) {
+      r = r->writeHeader("Access-Control-Allow-Origin", allowOrigin)
+              // Lets the allowed origin read the Server-Timing of a response in its Performance
+              // API, and from the response itself.
+              ->writeHeader("Timing-Allow-Origin", allowOrigin);
+    }
+    r = r->writeHeader("Access-Control-Expose-Headers", exposed)
+            ->writeHeader("Server-Timing", timing)
+            ->writeHeader("Content-Type", response.contentType);
     for (const auto& [name, value] : response.headers) {
       if (name != "Server-Timing" && name != "Access-Control-Expose-Headers") {
         r = r->writeHeader(name, value);
@@ -233,18 +240,27 @@ void Router::add(std::string_view method, const std::string& pattern, Handler ha
   auto* loop = loop_;
   auto* pool = &pool_;
   const auto* stopping = &stopping_;
-  const std::string_view corsOrigin = corsOrigin_;
+  const auto* origins = &origins_;
 
   // Everything a handler could read is copied here, on the loop thread, because `req` dies when
   // this returns. Dispatch then happens either immediately or once the body is complete.
-  auto onRequest = [names, shared, loop, pool, stopping, corsOrigin, hasBody](
+  auto onRequest = [names, shared, loop, pool, stopping, origins, hasBody](
                        uWS::HttpResponse<true>* res, uWS::HttpRequest* req) {
+    auto origin = origins->check(req->getHeader("origin"), req->getHeader("sec-fetch-site"));
     // Refused rather than dispatched once shutdown starts, because a worker started now could
     // outlive the loop it would defer its response onto — see Router::stopping_. Answering here is
     // legal (and better than dropping the request) precisely because this runs on the loop thread,
     // which is the one thread allowed to touch a response.
     if (stopping->load(std::memory_order_relaxed)) {
-      writeResponse(res, corsOrigin, error("503 Service Unavailable", "server is shutting down"),
+      writeResponse(res, origin.allowOrigin,
+                    error("503 Service Unavailable", "server is shutting down"),
+                    std::chrono::steady_clock::now());
+      return;
+    }
+    // Refused here, on the loop thread, so the handler never runs. A body still on its way is
+    // read and dropped by uWS, because no onData handler takes it.
+    if (!origin.allowed) {
+      writeResponse(res, origin.allowOrigin, error("403 Forbidden", origin.reason),
                     std::chrono::steady_clock::now());
       return;
     }
@@ -272,7 +288,7 @@ void Router::add(std::string_view method, const std::string& pattern, Handler ha
     auto aborted = std::make_shared<std::atomic<bool>>(false);
     res->onAborted([aborted]() { aborted->store(true); });
 
-    auto dispatch = [shared, loop, pool, corsOrigin, res, aborted](
+    auto dispatch = [shared, loop, pool, allowOrigin = std::move(origin.allowOrigin), res, aborted](
                         std::string url,
                         std::vector<std::pair<std::string, std::string>> parameters,
                         std::string queryString,
@@ -281,17 +297,18 @@ void Router::add(std::string_view method, const std::string& pattern, Handler ha
       // The metric `server` starts when the request is complete, so it covers the wait for a free
       // worker but not the upload of the body.
       const auto received = std::chrono::steady_clock::now();
-      pool->detach_task([shared, loop, corsOrigin, res, aborted, received, url = std::move(url),
+      pool->detach_task([shared, loop, allowOrigin, res, aborted, received, url = std::move(url),
                          parameters = std::move(parameters), queryString = std::move(queryString),
                          headers = std::move(headers), body = std::move(body)]() mutable {
         const Request request(std::move(url), std::move(parameters), std::move(queryString),
                               std::move(headers), std::move(body));
         Response response = invokeHandler(*shared, request);
-        loop->defer([corsOrigin, res, aborted, received, response = std::move(response)]() mutable {
+        loop->defer([allowOrigin = std::move(allowOrigin), res, aborted, received,
+                     response = std::move(response)]() mutable {
           if (aborted->load()) {
             return;  // The connection is gone and res with it.
           }
-          writeResponse(res, corsOrigin, std::move(response), received);
+          writeResponse(res, allowOrigin, std::move(response), received);
         });
       });
       // After the push, so the request being dispatched counts itself.

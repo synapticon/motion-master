@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
                 return captureRunner.start(networkAdapter, maxSeconds);
               },
           .stopCapture = [&captureRunner]() { return captureRunner.stop(); },
-          .corsOrigin = opts.config.server.corsOrigin,
+          .corsOrigins = opts.config.server.corsOrigins,
       },
       deviceManager, monitoringManager, procedureRegistry, userCache};
   // Wire the example C++ route plug-in (/api/example/...) before start(): the composition root is
@@ -437,6 +437,7 @@ int main(int argc, char** argv) {
       .port = opts.config.server.wsPort,
       .certFile = opts.config.tls.certPath,
       .keyFile = opts.config.tls.keyPath,
+      .corsOrigins = opts.config.server.corsOrigins,
   }};
   if (!wsServer.start()) {
     spdlog::error("WebSocket server could not bind {}:{} — is another process using it?",

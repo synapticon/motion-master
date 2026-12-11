@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "api/origin_policy.h"
 #include "api/router.h"
 #include "api/web_api.h"
 #include "auto_tuning/status.h"  // Status (returned by the GET /api/auto-tuning callback)
@@ -162,8 +163,10 @@ class HttpServer {
     RunCaptureFn runCapture;      ///< Handler for `POST /api/captures`; runs the capture program.
     StartCaptureFn startCapture;  ///< Handler for `POST /api/captures/start`.
     StopCaptureFn stopCapture;    ///< Handler for `POST /api/captures/stop`.
-    /// Value sent in `Access-Control-Allow-Origin`. Defaults to the production PWA origin.
-    std::string corsOrigin{"https://motion-master.synapticon.com"};
+    /// The origins of the web apps that may use the API, `server.corsOrigins` of the configuration
+    /// file. A request from any other web page is refused with 403 before its handler runs.
+    std::vector<std::string> corsOrigins{"https://motion-master.synapticon.com",
+                                         "https://oblac-drives.synapticon.com"};
   };
 
   /// @brief Constructs the server with the given configuration.
@@ -212,6 +215,9 @@ class HttpServer {
   void run();
 
   Config config_;
+  /// Decides which requests may run. Built from @c Config::corsOrigins; the Router and the
+  /// preflight read it.
+  mm::api::OriginPolicy origins_;
   mm::node::DeviceManager& deviceManager_;
   mm::node::MonitoringManager& monitoringManager_;
   mm::node::ProcedureRegistry& procedureRegistry_;

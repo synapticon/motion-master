@@ -14,7 +14,9 @@ TEST(ConfigTest, EmptyObjectYieldsDefaults) {
   EXPECT_EQ(r->server.bindAddress, "127.0.0.1");
   EXPECT_EQ(r->server.httpPort, 61447);
   EXPECT_EQ(r->server.wsPort, 62281);
-  EXPECT_EQ(r->server.corsOrigin, "https://motion-master.synapticon.com");
+  EXPECT_EQ(r->server.corsOrigins,
+            (std::vector<std::string>{"https://motion-master.synapticon.com",
+                                      "https://oblac-drives.synapticon.com"}));
   EXPECT_EQ(r->logging.level, "info");
   // The file keeps its own, more verbose level on purpose — the console stays readable while the
   // file holds what a support request needs.
@@ -148,6 +150,37 @@ TEST(ConfigTest, EmptyBindAddressRejected) {
   // uWebSockets would read "" as every interface — binding an unauthenticated server to the whole
   // network must be spelled "0.0.0.0", never fallen into.
   EXPECT_FALSE(parseConfig(json::parse(R"({"server": {"bindAddress": ""}})")).has_value());
+}
+
+TEST(ConfigTest, CorsOriginsOverride) {
+  auto r = parseConfig(json::parse(R"({"server": {"corsOrigins": ["http://localhost:5173"]}})"));
+  ASSERT_TRUE(r.has_value()) << r.error();
+  EXPECT_EQ(r->server.corsOrigins, std::vector<std::string>{"http://localhost:5173"});
+}
+
+TEST(ConfigTest, AnyCorsOriginAccepted) {
+  auto r = parseConfig(json::parse(R"({"server": {"corsOrigins": ["*"]}})"));
+  ASSERT_TRUE(r.has_value()) << r.error();
+  EXPECT_EQ(r->server.corsOrigins, std::vector<std::string>{"*"});
+}
+
+TEST(ConfigTest, InvalidCorsOriginsRejected) {
+  for (const auto* text : {R"({"server": {"corsOrigins": []}})",
+                           R"({"server": {"corsOrigins": ["https://a.example/"]}})",
+                           R"({"server": {"corsOrigins": ["*", "https://a.example"]}})"}) {
+    auto r = parseConfig(json::parse(text));
+    ASSERT_FALSE(r.has_value()) << text;
+    EXPECT_NE(r.error().find("server.corsOrigins"), std::string::npos) << r.error();
+  }
+}
+
+// The loader ignores an unknown key, so without this a file written for the single origin would
+// lose its origin with no word.
+TEST(ConfigTest, SingleCorsOriginRejectedWithTheNewName) {
+  auto r = parseConfig(
+      json::parse(R"({"server": {"corsOrigin": "https://motion-master.synapticon.com"}})"));
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().find("server.corsOrigins"), std::string::npos) << r.error();
 }
 
 TEST(ConfigTest, InvalidLogLevelRejected) {

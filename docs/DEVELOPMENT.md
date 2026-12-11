@@ -42,7 +42,7 @@ Every script defaults to the **`x64-linux-debug`** preset (`CMAKE_BUILD_TYPE=Deb
 
 Use the release preset for anything timing-sensitive — a debug build is unoptimised, so its per-cycle task times are not representative of what the real-time loop achieves.
 
-For the inner development loop, `./tools/build-dev.sh` builds and stamps capabilities as it goes (`--no-setcap` skips the `sudo`), and `./tools/run-dev.sh` starts the result with CORS opened to the Vite dev server and debug-level logging — see [Running locally](#running-locally). Run `./tools/test.sh` separately when you want the test suite.
+For the inner development loop, `./tools/build-dev.sh` builds and stamps capabilities as it goes (`--no-setcap` skips the `sudo`), and `./tools/run-dev.sh` starts the result with every origin allowed and debug-level logging — see [Running locally](#running-locally). Run `./tools/test.sh` separately when you want the test suite.
 
 On Linux, `./tools/build.sh --setcap` runs `sudo setcap cap_sys_nice,cap_net_admin,cap_net_raw,cap_ipc_lock=eip` on the binary after linking — you will be prompted for your password. This is the same set the release packages apply, and it has to be re-run after every relink because the capabilities are attached to the file; see [Linux capabilities](INSTALLATION.md#linux-capabilities) for what each one grants. It also gives `motion-master-capture`, the frame capture program built beside the server, `cap_net_raw`.
 
@@ -99,24 +99,43 @@ curl https://local.motion-master.synapticon.com:61447/api/version
 curl -k https://localhost:61447/api/version
 ```
 
-### CORS
+### CORS and allowed origins
 
-The server sends `Access-Control-Allow-Origin: https://motion-master.synapticon.com` by default so the production PWA can reach a locally running backend. The origin is the `server.corsOrigin` config setting (there is no CLI flag). When developing the UI against a different origin (e.g. Vite dev server on `http://localhost:5173`), the easiest path is the `CORS_ORIGIN` env var, which `tools/run.sh` bakes into the config it generates:
+An origin is the scheme, host and port of the page that makes a request, such as `https://motion-master.synapticon.com`. The `server.corsOrigins` config setting lists the origins of the web apps that may use the API. The default list holds `https://motion-master.synapticon.com` and `https://oblac-drives.synapticon.com`, so both hosted web apps can reach a locally running server. There is no CLI flag.
+
+The server checks the origin of every request before the request runs, on the HTTP API and on the WebSocket upgrade:
+
+- A request whose `Origin` header is in the list runs. Its response carries that origin in `Access-Control-Allow-Origin`.
+- A request whose `Origin` is not in the list is refused with 403. That includes `Origin: null`, which a page opened from `file://` sends. Serve a web app over HTTP, even during development.
+- A request with no `Origin` runs, unless its `Sec-Fetch-Site` header says that it comes from another site. curl, Python and Node.js send neither header, so a script is never refused.
+
+The browser shows a refusal only as a CORS error. The server log names the refused origin, once per origin.
+
+When you develop a UI on another origin, such as the Vite dev server on `http://localhost:5173`, the easiest path is the `CORS_ORIGINS` env var. `tools/run.sh` writes it into the config it generates. It takes a comma-separated list:
 
 ```bash
 # Vite dev server
-CORS_ORIGIN=http://localhost:5173 ./tools/run.sh
+CORS_ORIGINS=http://localhost:5173 ./tools/run.sh
+
+# Vite dev server and the hosted Console
+CORS_ORIGINS=http://localhost:5173,https://motion-master.synapticon.com ./tools/run.sh
 
 # Allow any origin (development only — do not use in production)
-CORS_ORIGIN='*' ./tools/run.sh
+CORS_ORIGINS='*' ./tools/run.sh
 ```
 
-`./tools/run-dev.sh` is a shortcut for the first of those — it calls `run.sh` with `CORS_ORIGIN=http://localhost:5173` and `LOG_LEVEL=debug` already set.
+`./tools/run-dev.sh` is a shortcut for the last of those. It calls `run.sh` with `CORS_ORIGINS='*'` and `LOG_LEVEL=debug`, so the Vite dev server and both hosted web apps reach it. Every other web page open in the browser reaches it too, so use it only for development. A `CORS_ORIGINS` that you set yourself replaces `*`:
 
-Calling the binary directly, set it in your config file instead:
+```bash
+CORS_ORIGINS=http://localhost:5173 ./tools/run-dev.sh
+```
+
+`tools/run.sh` refuses the old variable `CORS_ORIGIN`, which took one origin, and names `CORS_ORIGINS`.
+
+When you call the binary directly, set the list in your config file instead. Write each origin as a browser writes it: lower case, with no path and no trailing slash, and with no port when the port is the default of the scheme.
 
 ```jsonc
-{ "server": { "corsOrigin": "http://localhost:5173" } }
+{ "server": { "corsOrigins": ["http://localhost:5173"] } }
 ```
 
 ## Web UI development
@@ -130,7 +149,7 @@ pnpm build              # regenerate the API client, then build the console
 pnpm generate-api       # regenerate the client from swagger.yml on its own
 ```
 
-Run the server alongside it with `./tools/run-dev.sh`, which sets the CORS origin to the Vite dev server for you. See [`web/README.md`](../web/README.md) for the package layout and the GitHub Pages deployment scheme.
+Run the server alongside it with `./tools/run-dev.sh`, which allows every origin, the Vite dev server included. See [`web/README.md`](../web/README.md) for the package layout and the GitHub Pages deployment scheme.
 
 The generated HTTP client (`web/packages/motion-master-client/src/generated/`) is **committed**, so regenerate and commit it whenever `swagger.yml` changes — the `api-client-drift` CI job fails on any diff.
 
@@ -198,7 +217,7 @@ The shell scripts target Linux and macOS, and all of them default to the `x64-li
 | `./tools/build.sh` | Build all targets (`--setcap` also stamps Linux capabilities, needs `sudo`) |
 | `./tools/build-dev.sh` | Build — the inner development loop; stamps capabilities by default (`--no-setcap` to skip the `sudo`) |
 | `./tools/run.sh` | Run the binary with the best available TLS cert (real cert if acme.sh is set up, self-signed otherwise) |
-| `./tools/run-dev.sh` | Run for UI development — CORS opened to the Vite dev server (`http://localhost:5173`) and debug-level logging |
+| `./tools/run-dev.sh` | Run for UI development — every origin allowed (`CORS_ORIGINS` narrows it) and debug-level logging |
 | `./tools/test.sh` | Run tests |
 | `./tools/format.sh` | Auto-format all sources with clang-format |
 | `./tools/lint.sh` | Run cpplint (`pip install cpplint` if missing) |

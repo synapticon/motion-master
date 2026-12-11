@@ -27,10 +27,11 @@ add_executable(
 # App headers are included unprefixed (e.g. "ring_log_sink.h"), matching main.cc.
 target_include_directories(mm_app_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-# mm::node brings the libs include path and nlohmann_json (used by monitoring_api). cert_info parses
-# PEM/X.509 via OpenSSL, the same library the server links for TLS.
-target_link_libraries(mm_app_tests PRIVATE mm::node mm::auto_tuning spdlog::spdlog OpenSSL::Crypto
-                                           GTest::gtest GTest::gtest_main)
+# mm::node brings the libs include path and nlohmann_json (used by monitoring_api). config checks
+# server.corsOrigins with mm::api. cert_info parses PEM/X.509 via OpenSSL, the same library the
+# server links for TLS.
+target_link_libraries(mm_app_tests PRIVATE mm::node mm::api mm::auto_tuning spdlog::spdlog
+                                           OpenSSL::Crypto GTest::gtest GTest::gtest_main)
 
 # mm::node calls MU_3SL where it exists, so the library must sit next to the test binary before test
 # discovery runs it.

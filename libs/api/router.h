@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "api/origin_policy.h"
+
 namespace mm::api {
 
 /// @file
@@ -342,19 +344,23 @@ Response invokeHandler(const Handler& handler, const Request& request);
 
 /// @brief Registers routes whose handlers run off the event loop.
 ///
-/// Holds no ownership: the app, loop, pool and CORS origin all outlive it, and it is used only
+/// Holds no ownership: the app, loop, pool and origin policy all outlive it, and it is used only
 /// during registration.
+///
+/// Every request passes @c OriginPolicy::check on the loop thread before it is dispatched. A
+/// refused request gets a 403 there, and its handler never runs.
 class Router {
  public:
-  /// @param app         The uWS app to register on.
-  /// @param loop        The app's loop; responses are written by deferring onto it.
-  /// @param pool        Workers the handlers run on. Must be drained before @p loop is closed.
-  /// @param stopping    Set once shutdown starts; while it is set, requests are answered 503
-  ///                    instead of being dispatched. See @c stopping_.
-  /// @param corsOrigin  Value for `Access-Control-Allow-Origin`; must outlive the server.
+  /// @param app       The uWS app to register on.
+  /// @param loop      The app's loop; responses are written by deferring onto it.
+  /// @param pool      Workers the handlers run on. Must be drained before @p loop is closed.
+  /// @param stopping  Set once shutdown starts; while it is set, requests are answered 503
+  ///                  instead of being dispatched. See @c stopping_.
+  /// @param origins   Decides which requests may run, and the `Access-Control-Allow-Origin` of
+  ///                  each response; must outlive the server.
   Router(uWS::SSLApp& app, uWS::Loop* loop, BS::light_thread_pool& pool,
-         const std::atomic<bool>& stopping, std::string_view corsOrigin)
-      : app_(app), loop_(loop), pool_(pool), stopping_(stopping), corsOrigin_(corsOrigin) {}
+         const std::atomic<bool>& stopping, const OriginPolicy& origins)
+      : app_(app), loop_(loop), pool_(pool), stopping_(stopping), origins_(origins) {}
 
   /// @brief Registers @p handler for GET @p pattern. Path parameters are `:name` as in uWS.
   void get(const std::string& pattern, Handler handler) {
@@ -391,7 +397,7 @@ class Router {
   /// waits for. Like @c aborted in @c add, it is serialised by the thread rather than protected by
   /// the atomic.
   const std::atomic<bool>& stopping_;
-  std::string_view corsOrigin_;
+  const OriginPolicy& origins_;
 };
 
 }  // namespace mm::api

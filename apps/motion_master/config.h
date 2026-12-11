@@ -29,7 +29,12 @@ struct ServerConfig {
   std::string bindAddress = "127.0.0.1";
   uint16_t httpPort = 61447;
   uint16_t wsPort = 62281;
-  std::string corsOrigin = "https://motion-master.synapticon.com";
+  /// The origins of the web apps that may use the API, written as a browser writes them:
+  /// `https://host` or `http://host:port`, with no path. A request from any other web page is
+  /// refused before it runs, on the HTTP server and on the WebSocket. A program such as curl sends
+  /// no origin and is not affected. `["*"]` allows every origin, for development.
+  std::vector<std::string> corsOrigins{"https://motion-master.synapticon.com",
+                                       "https://oblac-drives.synapticon.com"};
 };
 
 /// @brief @c "fieldbus.spoe" block — settings that apply only to the SPoE driver.
@@ -238,7 +243,7 @@ struct Config {
 };
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerConfig, bindAddress, httpPort, wsPort,
-                                                corsOrigin)
+                                                corsOrigins)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpoeConfig, mode, watchdogMs, port)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(FieldbusConfig, driver, networkAdapter, ipAddresses,
                                                 spoe, mailboxStatusFmmu)
@@ -261,10 +266,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Config, server, fieldbus, loggin
 
 /// @brief Deserialises a parsed JSONC document into a @c Config, applying defaults for absent keys.
 ///
-/// Pure: no file I/O, no process exit. Unknown keys are ignored (forward-compatible). nlohmann
-/// validates value *types*; this adds the enum and range checks it cannot (@c logging.level,
-/// @c fieldbus.driver; @c gameLoop.periodUs, @c recorder.capacity and @c autoTuning.port must
-/// be > 0).
+/// Pure: no file I/O, no process exit. Unknown keys are ignored (forward-compatible), except
+/// @c server.corsOrigin, which @c server.corsOrigins replaces and which is refused with a message
+/// that names the new key. nlohmann validates value *types*; this adds the enum and range checks it
+/// cannot (@c logging.level, @c fieldbus.driver, @c server.corsOrigins; @c gameLoop.periodUs,
+/// @c recorder.capacity and @c autoTuning.port must be > 0).
 ///
 /// @param doc A parsed JSON value (must be an object).
 /// @return The populated @c Config, or an error string on a wrong top-level type, a field type

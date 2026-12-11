@@ -8,7 +8,8 @@
 
 #include "monitoring_api.h"
 
-WebSocketServer::WebSocketServer(Config config) : config_(std::move(config)) {}
+WebSocketServer::WebSocketServer(Config config)
+    : config_(std::move(config)), origins_(config_.corsOrigins, "WebSocket") {}
 
 WebSocketServer::~WebSocketServer() {
   stop();
@@ -84,6 +85,19 @@ void WebSocketServer::run() {
   wsBehavior.close = [this](auto* ws, int /*code*/, std::string_view /*msg*/) {
     connections_.erase(ws);
     spdlog::debug("WebSocket disconnected, total: {}", connections_.size());
+  };
+  // A browser sends Origin with every upgrade, so a page on another origin is refused here, before
+  // a socket exists. A program such as Python websockets or the WebSocket of Node.js sends none.
+  // This replaces the default handler of uWS, so it upgrades the same way that one does.
+  wsBehavior.upgrade = [this](auto* res, auto* req, auto* context) {
+    const auto origin = origins_.check(req->getHeader("origin"), req->getHeader("sec-fetch-site"));
+    if (!origin.allowed) {
+      res->writeStatus("403 Forbidden")->end(origin.reason);
+      return;
+    }
+    res->template upgrade<WsData>({}, req->getHeader("sec-websocket-key"),
+                                  req->getHeader("sec-websocket-protocol"),
+                                  req->getHeader("sec-websocket-extensions"), context);
   };
   // Inbound control messages. Today: topic subscribe/unsubscribe (uWS removes the socket from all
   // its topics on close, so there is nothing to undo). Future inbound commands — notably staging

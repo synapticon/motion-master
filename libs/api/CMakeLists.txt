@@ -1,7 +1,7 @@
 # HTTP-transport glue: the Router (handlers that run off the event loop), RouteContext,
-# RegisterRoutesFn and the sendJson/Error/Status helpers. This is the only layer that knows about
-# uWebSockets; mm::node stays transport-agnostic.
-add_library(api STATIC router.cc)
+# RegisterRoutesFn, the sendJson/Error/Status helpers, and the origin check of every request. This
+# is the only layer that knows about uWebSockets; mm::node stays transport-agnostic.
+add_library(api STATIC origin_policy.cc router.cc)
 add_library(mm::api ALIAS api)
 
 target_include_directories(api PUBLIC ${CMAKE_SOURCE_DIR}/libs)

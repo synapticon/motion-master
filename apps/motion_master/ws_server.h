@@ -8,6 +8,9 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <vector>
+
+#include "api/origin_policy.h"
 
 /// @brief WebSocket server — the single bidirectional connection between the PWA and the backend.
 ///
@@ -38,6 +41,10 @@ class WebSocketServer {
     uint16_t port = 62281;  ///< TCP port to listen on (TLS).
     std::string certFile;   ///< Path to the TLS certificate (PEM).
     std::string keyFile;    ///< Path to the TLS private key (PEM).
+    /// The origins of the web apps that may connect, `server.corsOrigins` of the configuration
+    /// file. The upgrade of a connection from any other web page is refused with 403.
+    std::vector<std::string> corsOrigins{"https://motion-master.synapticon.com",
+                                         "https://oblac-drives.synapticon.com"};
   };
 
   /// @brief Constructs the server with the given configuration (copied internally).
@@ -79,6 +86,8 @@ class WebSocketServer {
   void run();
 
   Config config_;
+  /// Decides which connections may open. Read on the loop thread, at each upgrade.
+  mm::api::OriginPolicy origins_;
   std::atomic<bool> running_{false};
   std::thread thread_;
   std::atomic<uWS::Loop*> loop_{nullptr};

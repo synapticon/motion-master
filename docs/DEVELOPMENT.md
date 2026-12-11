@@ -111,20 +111,26 @@ The server checks the origin of every request before the request runs, on the HT
 
 The browser shows a refusal only as a CORS error. The server log names the refused origin, once per origin.
 
-When you develop a UI on another origin, such as the Vite dev server on `http://localhost:5173`, the easiest path is the `CORS_ORIGIN` env var. `tools/run.sh` writes it into the config it generates. It takes a comma-separated list:
+When you develop a UI on another origin, such as the Vite dev server on `http://localhost:5173`, the easiest path is the `CORS_ORIGINS` env var. `tools/run.sh` writes it into the config it generates. It takes a comma-separated list:
 
 ```bash
 # Vite dev server
-CORS_ORIGIN=http://localhost:5173 ./tools/run.sh
+CORS_ORIGINS=http://localhost:5173 ./tools/run.sh
 
 # Vite dev server and the hosted Console
-CORS_ORIGIN=http://localhost:5173,https://motion-master.synapticon.com ./tools/run.sh
+CORS_ORIGINS=http://localhost:5173,https://motion-master.synapticon.com ./tools/run.sh
 
 # Allow any origin (development only — do not use in production)
-CORS_ORIGIN='*' ./tools/run.sh
+CORS_ORIGINS='*' ./tools/run.sh
 ```
 
-`./tools/run-dev.sh` is a shortcut for the first of those. It calls `run.sh` with `CORS_ORIGIN=http://localhost:5173` and `LOG_LEVEL=debug` already set.
+`./tools/run-dev.sh` is a shortcut for the first of those. It calls `run.sh` with `CORS_ORIGINS=http://localhost:5173` and `LOG_LEVEL=debug`. A `CORS_ORIGINS` that you set yourself replaces its list, so the hosted web apps can reach a development server too:
+
+```bash
+CORS_ORIGINS=http://localhost:5173,https://motion-master.synapticon.com,https://oblac-drives.synapticon.com ./tools/run-dev.sh
+```
+
+`tools/run.sh` refuses the old variable `CORS_ORIGIN`, which took one origin, and names `CORS_ORIGINS`.
 
 When you call the binary directly, set the list in your config file instead. Write each origin as a browser writes it: lower case, with no path and no trailing slash, and with no port when the port is the default of the scheme.
 

@@ -5,7 +5,13 @@ preset="${1:-x64-linux-debug}"
 binary="build/${preset}/apps/motion_master/motion-master"
 # A comma-separated list of origins, such as "http://localhost:5173,https://motion-master.synapticon.com",
 # or "*". Unset, the server's own default list applies.
-cors_origins="${CORS_ORIGIN:-}"
+cors_origins="${CORS_ORIGINS:-}"
+# The variable took one origin under its old name. Refuse it rather than ignore it, so the origin is
+# not lost with no word.
+if [[ -n "${CORS_ORIGIN:-}" ]]; then
+    echo "CORS_ORIGIN is replaced by CORS_ORIGINS, a comma-separated list of origins" >&2
+    exit 1
+fi
 log_level="${LOG_LEVEL:-info}"
 
 if [[ ! -x "$binary" ]]; then

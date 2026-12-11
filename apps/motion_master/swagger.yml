@@ -143,8 +143,22 @@ info:
     to `127.0.0.1:62281`, reached at `https://local.motion-master.synapticon.com:61447`
     and `wss://local.motion-master.synapticon.com:62281` (a DNS record that resolves
     to localhost), with a real, publicly-trusted TLS certificate bundled in every
-    release. CORS allows the single origin
-    `https://motion-master.synapticon.com`, the hosted progressive web app.
+    release.
+
+    `server.corsOrigins` in the config file lists the origins of the web apps that
+    may use the API: `https://motion-master.synapticon.com` and
+    `https://oblac-drives.synapticon.com` by default, or `["*"]` for every origin. A
+    response to a listed origin carries that origin in `Access-Control-Allow-Origin`
+    and `Timing-Allow-Origin`, and every response carries `Vary: Origin`.
+
+    The server checks the origin of every request before the request runs, on the
+    HTTP API and on the WebSocket upgrade. CORS alone would not stop a web page,
+    because a browser still sends a request that needs no preflight, such as a POST
+    with a `text/plain` body or a GET from an image tag. So a request is refused with
+    **403** when its `Origin` is not in the list, `null` included, or when it has no
+    `Origin` and its `Sec-Fetch-Site` is `cross-site` or `same-site`. A program such
+    as curl, Python or Node.js sends neither header and is not affected. The
+    `OPTIONS` preflight takes the same decision and answers 204 or 403.
 
     A server that should be reachable from another machine sets `server.bindAddress`
     to `0.0.0.0` in its config file and is then addressed as
@@ -317,7 +331,7 @@ paths:
                 type: object
                 additionalProperties: true
                 example:
-                  server: { bindAddress: "127.0.0.1", httpPort: 61447, wsPort: 62281, corsOrigin: "https://motion-master.synapticon.com" }
+                  server: { bindAddress: "127.0.0.1", httpPort: 61447, wsPort: 62281, corsOrigins: ["https://motion-master.synapticon.com", "https://oblac-drives.synapticon.com"] }
                   fieldbus: { driver: "", networkAdapter: "", mailboxStatusFmmu: false }
                   logging: { level: "info", file: { enabled: true, level: "debug", directory: "", maxSizeMb: 10, maxFiles: 5 } }
                   tls: { certPath: "", keyPath: "", autoUpdate: true }

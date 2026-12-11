@@ -67,7 +67,8 @@ classDiagram
         <<HttpServer::Config — settings + callbacks>>
         +string bindAddress, certFile, keyFile
         +uint16 port
-        +string version, startedConfig, corsOrigin
+        +string version, startedConfig
+        +vector~string~ corsOrigins
         +initDeviceManager «fn»
         +getLog «fn»
         +refreshCert «fn»
@@ -121,7 +122,7 @@ classDiagram
         <<mm::api>>
         +DeviceManager& deviceManager
         +MonitoringManager& monitoringManager
-        +string_view corsOrigin
+        +span~const string~ corsOrigins
     }
     class RoutePlugin {
         <<mm::example — copy-me>>
@@ -505,7 +506,7 @@ header-only) is the **only** layer that depends on uWebSockets besides the app i
 `mm::node` stays transport-agnostic. It carries three things:
 
 - **`RouteContext`** — an aggregate of references (`DeviceManager&`, `MonitoringManager&`) plus
-  `corsOrigin`. Handed to a plug-in *by const ref at registration time*; every referenced object
+  `corsOrigins`, the list of allowed origins. Handed to a plug-in *by const ref at registration time*; every referenced object
   outlives the running server, but the `RouteContext` itself is a temporary, so a handler must
   capture the individual fields it needs, never the context.
 - **`RegisterRoutesFn = function<void(uWS::SSLApp&, const RouteContext&)>`** — the plug-in

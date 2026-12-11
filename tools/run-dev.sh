@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run Motion Master for local UI development: CORS open to the Vite dev server
-# (http://localhost:5173) and debug-level logging. Extra args are forwarded.
+# Run Motion Master for local UI development: the Vite dev server (http://localhost:5173) is the
+# allowed origin, and logging is at debug level. Extra args are forwarded.
 # CORS origin and log level are passed via env vars — run.sh bakes them into a generated
 # config file, since there are no CLI flags for these settings.
 # Debug, not trace: the background ParameterRefresher polls SDOs continuously, and its

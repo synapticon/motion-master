@@ -65,6 +65,8 @@ This cert is completely independent of Synapticon's existing `*.synapticon.com` 
 
 Motion Master sets `Access-Control-Allow-Origin: https://motion-master.synapticon.com` on all responses. This prevents any other website from making browser-based requests to the local API. CORS is a browser-enforced mechanism — it does not block non-browser clients (curl, local scripts, other processes).
 
+> **Replaced by Session 2026-12-11 — The origin of every request is checked (#287).** CORS headers hide a response from another website, but they do not stop the request. A browser sends a POST with a `text/plain` body or with no body without a preflight, so the claim above was wrong: any website could command a drive. The server now keeps a list of allowed origins and refuses every other request before it runs.
+
 ### PWA connectivity
 
 The PWA at `https://motion-master.synapticon.com` connects to:
@@ -5429,3 +5431,72 @@ into the old value. The process data uses that size. With 0, the padding has no 
 **What this does not cover.** A firmware that uses a non-zero padding size from power-on and still
 aborts the read. The map is then short in the same way. The fix of #5862 removes both cases, because
 the drive then reports the size it uses.
+
+## Session 2026-12-11 — The origin of every request is checked (#287)
+
+**The trigger.** A second web app, served from `https://oblac-drives.synapticon.com`, must reach the
+server, and `server.corsOrigin` held one origin. `Access-Control-Allow-Origin` holds one origin or
+`*`, never a list, so a list in the config file means the server compares the request's `Origin`
+with the list and sends back the one that matched.
+
+**What the work found.** CORS was not protecting the drives. Measured with Chrome 159 against
+6.0.0-alpha.140, from an origin that was not allowed: a POST to `/api/devices/state` with a
+`text/plain` body of `{"state": 99}` reached the handler and got 400 "invalid state", so the body
+was parsed. A POST to `/api/devices/999/brake/release` with no body got 404 "no device at that bus
+position", so the handler ran. Neither needed a preflight. Only a POST with
+`Content-Type: application/json` was stopped, at its preflight. No route checks `Content-Type`, so
+any website could command an AL state or release a brake. It could not read the answer, and it did
+not need to.
+
+**The decision: check the origin on the server, before the request runs.** Two other fixes were
+weighed and rejected:
+
+- **Refuse every body that is not `application/json`.** It forces a preflight, and then CORS
+  protects. But each route with no body, such as brake release, scan and reset, would need the
+  clients to send a content type they do not need, and a GET from an image tag would stay open.
+- **`*` and nothing else.** Then the preflight passes for every website, and any page in any tab can
+  enable a drive. The API has no authentication, so the origin check is the only barrier between a
+  web page and the motors.
+
+A browser sends `Origin` with every request that is not a plain GET or HEAD. For a plain GET from a
+tag or a link it sends no `Origin`, but it sends `Sec-Fetch-Site`, which is `cross-site` or
+`same-site` for such a request. A program sends neither. Measured on 2026-12-11: Node.js 22 sends
+neither with `fetch()` or `WebSocket`, and Python `requests` and `websockets` 15 send neither. So
+one rule covers every case: an `Origin` must be in the list, and a request without one is refused
+only when `Sec-Fetch-Site` names another site. curl and the clients are not affected, and no client
+changed.
+
+**`same-site` is refused too.** Every host under `synapticon.com` is the same site, including the
+company website. The two web apps are not affected, because `fetch()` sends `Origin`, which the
+list decides.
+
+**Where it runs.** `mm::api::OriginPolicy` holds the list and the log of refusals.
+`mm::api::checkOrigin` is the pure decision under it. The `Router` calls the check on the loop
+thread, from the request before it is snapshotted, and answers a refusal there with 403, so a
+handler never sees the request. A body that is still arriving is dropped by uWS, because no `onData`
+handler takes it. The `OPTIONS` preflight and the WebSocket upgrade call the same check. The HTTP
+index page at `/` is not checked: it is static and touches nothing.
+
+**The WebSocket is checked, although it is read-only.** It accepts only subscribe and unsubscribe,
+but it streams monitoring data and notifications to whoever opens it, and a browser sends `Origin`
+with every upgrade.
+
+**The list is held to the form a browser writes.** An entry is compared exactly, so an entry with
+upper case, a path, a trailing slash or a default port would never match, and every page would be
+refused with no hint. `validateCorsOrigins` refuses such an entry at startup instead. `"*"` must be
+the only entry. A config file that still has `server.corsOrigin` is refused with a message that
+names the new key, because the loader ignores an unknown key, and the old key would otherwise be
+lost with no word.
+
+**A refusal is logged once per origin, and at most 32 origins.** A browser shows a refusal only as
+a CORS error. The log line names the origin and `server.corsOrigins`, which is how a user who builds
+a web app on a domain of their own finds the fix. The bound keeps a page that sends a new origin
+with every request from filling the log.
+
+**What this does not cover.** A program on the network, when `server.bindAddress` is off loopback.
+It sends no `Origin`, so it looks the same as the operator's own script. Only a secret tells them
+apart, and that is #288. A browser released before about 2023 sends no `Sec-Fetch-Site`, so from
+such a browser a GET from a tag still runs.
+
+**Preflight status.** The preflight wrote its headers before `writeStatus`, so uWS answered 200, not
+204. It now writes the status first.

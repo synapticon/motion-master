@@ -148,7 +148,7 @@ Every setting lives in a JSONC config file — comments are allowed, all keys ar
 
 | Block | What it covers |
 | --- | --- |
-| `server` | `httpPort` (61447), `wsPort` (62281), `corsOrigin` |
+| `server` | `bindAddress` (`127.0.0.1`), `httpPort` (61447), `wsPort` (62281), and `corsOrigins`: the origins of the web apps that may use the API. The default holds `https://motion-master.synapticon.com` and `https://oblac-drives.synapticon.com`. A request from any other web page is refused with 403. A program such as curl sends no origin and is not affected |
 | `fieldbus` | `driver` + `networkAdapter` to initialise at startup — omit the block to wait for `POST /api/init` instead. Also `mailboxStatusFmmu`, which must stay `false` on TI PRU-ICSS ESCs |
 | `logging` | `level` for the console and `GET /api/log` (`trace` … `critical` \| `off`, default `info`), and `file` — the rotating log file that outlives the process: `enabled`, its own `level` (default `debug`, so the terminal stays readable while the file keeps the detail), `directory` (default: a `logs` subdirectory of the user-cache root, so it is downloadable from the Console), `maxSizeMb` and `maxFiles` |
 | `gameLoop` | `periodUs` — the real-time cycle period (1000 = 1 ms; the Windows release ships 4000) |

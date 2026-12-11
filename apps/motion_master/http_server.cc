@@ -521,6 +521,7 @@ HttpServer::HttpServer(Config config, mm::node::DeviceManager& deviceManager,
                        mm::node::ProcedureRegistry& procedureRegistry,
                        mm::core::UserCache& userCache)
     : config_(std::move(config)),
+      origins_(config_.corsOrigins, "HTTP"),
       deviceManager_(deviceManager),
       monitoringManager_(monitoringManager),
       procedureRegistry_(procedureRegistry),
@@ -623,7 +624,7 @@ void HttpServer::run() {
   // Routes registered through the Router run their handlers on the worker pool rather than on this
   // loop, so a device operation that takes seconds cannot stall every other request. New routes go
   // here; the chained registration below is the pre-Router shape and is being migrated onto this.
-  mm::api::Router router(app, loop_.load(), pool_, stopping_, config_.corsOrigin);
+  mm::api::Router router(app, loop_.load(), pool_, stopping_, origins_);
 
   // The Console polls this continuously for the sidebar's AL-state badge, and it takes the driver's
   // control-plane lock — so on the loop thread it stalled every request behind it for the length of
@@ -2607,24 +2608,33 @@ void HttpServer::run() {
 
   // Let registered plug-in modules add their own routes (e.g. /api/example/...) on top of the
   // built-in ones, before the CORS preflight and catch-all 404 are wired below.
-  mm::api::RouteContext routeContext{deviceManager_, monitoringManager_, config_.corsOrigin};
+  mm::api::RouteContext routeContext{deviceManager_, monitoringManager_, origins_.allowed()};
   for (const auto& module : routeModules_) {
     module(router, routeContext);
   }
 
+  // The preflight takes the same decision as the request it asks about. A refused one gets 403 with
+  // no CORS headers, and the browser then never sends the request. The status goes first, because
+  // uWS writes 200 when a header comes before writeStatus.
   app.options("/api/*",
-              [this](auto* res, auto* /*req*/) {
-                setCorsOrigin(res, config_.corsOrigin)
+              [this](auto* res, auto* req) {
+                const auto origin =
+                    origins_.check(req->getHeader("origin"), req->getHeader("sec-fetch-site"));
+                if (!origin.allowed) {
+                  setCorsOrigin(res->writeStatus("403 Forbidden"), origin.allowOrigin)->end();
+                  return;
+                }
+                setCorsOrigin(res->writeStatus("204 No Content"), origin.allowOrigin)
                     ->writeHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
                     ->writeHeader("Access-Control-Allow-Headers", "Content-Type")
                     // Let the browser cache this preflight so mutating requests (PUT/POST/DELETE
                     // with a JSON body) don't pay an extra OPTIONS round-trip on every call. The
                     // CORS policy here is static for the process lifetime, so a long max-age is
                     // safe; 600 s is the effective ceiling browsers honour (Chromium caps at 600,
-                    // Firefox at 86400) — the min of the two keeps behaviour consistent.
+                    // Firefox at 86400) — the min of the two keeps behaviour consistent. The cache
+                    // is per origin, which Vary: Origin states.
                     ->writeHeader("Access-Control-Max-Age", "600")
-                    ->writeStatus("204 No Content")
-                    ->end();
+                    ->endWithoutBody();
               })
       .listen(config_.bindAddress, config_.port, LIBUS_LISTEN_EXCLUSIVE_PORT,
               [this](auto* token) {

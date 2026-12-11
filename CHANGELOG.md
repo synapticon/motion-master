@@ -24,7 +24,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - The server answers more than one web app. `server.corsOrigins` in the config file is a list of
   origins, and the default holds `https://motion-master.synapticon.com` and
   `https://oblac-drives.synapticon.com`. Add the origin of a web app of your own to the list. `["*"]`
-  allows every origin. `tools/run.sh` takes a comma-separated `CORS_ORIGINS`, and `tools/run-dev.sh` uses it when it is set.
+  allows every origin. `tools/run.sh` takes a comma-separated `CORS_ORIGINS`. `tools/run-dev.sh` allows every origin, so the hosted web apps reach a development server, unless `CORS_ORIGINS` is set.
 
 ### Changed
 

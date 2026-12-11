@@ -82,6 +82,8 @@ CORS covers the primary threat (other websites controlling drives via the browse
 
 If added: Motion Master generates a random token on first install and persists it in the user config directory (`%APPDATA%\MotionMaster\token` on Windows, `~/.config/motion-master/token` on Linux). A system tray "Open Web UI" action opens the browser to `https://motion-master.synapticon.com/?token=<token>`. The PWA stores the token in `localStorage` and sends it as `Authorization: Bearer <token>` on all requests. Subsequent visits read the token from `localStorage` automatically.
 
+> **Replaced by issue #288 — API tokens with roles.** One token for the whole server is not enough, because a token will one day stand for a user with its own level of access. #288 plans a set of named tokens, each with a role (`admin` or `full`), an optional expiry and a time of last use. The server stores only their hashes. An `admin` manages them in the Console, and anyone on the server machine manages them with the `motion-master token` subcommand. Authentication is off by default, and when it is on it applies on loopback too. The WebSocket stays open, because it accepts only subscribe and unsubscribe. Read #288 for the design. The single token, the tray action and the token in the query string above are not built.
+
 ---
 
 ## Session 2026-05-16 — Class diagram, device hierarchy, naming

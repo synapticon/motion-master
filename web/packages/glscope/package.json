@@ -1,6 +1,6 @@
 {
   "name": "glscope",
-  "version": "6.0.0-alpha.141",
+  "version": "6.0.0-alpha.142",
   "description": "A WebGL2 time-series chart for the browser, for live and recorded data.",
   "keywords": [
     "webgl",

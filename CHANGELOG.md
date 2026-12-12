@@ -19,6 +19,8 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+## [6.0.0-alpha.142] - 2026-12-12
+
 ### Changed
 
 - **Every release has a container image on Docker Hub.** Each version is published as
@@ -1671,7 +1673,8 @@ this point — see the git history for the pre-alpha.18 commits.)
 
 - Clean shutdown (Ctrl+C exits even with a client connected); object-dictionary names no longer corrupted; slaves with terminal AL status codes are dropped during a transition; refresh no longer re-scans and resets slaves to INIT.
 
-[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.141...HEAD
+[Unreleased]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.142...HEAD
+[6.0.0-alpha.142]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.141...v6.0.0-alpha.142
 [6.0.0-alpha.141]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.140...v6.0.0-alpha.141
 [6.0.0-alpha.140]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.139...v6.0.0-alpha.140
 [6.0.0-alpha.139]: https://github.com/synapticon/motion-master/compare/v6.0.0-alpha.138...v6.0.0-alpha.139

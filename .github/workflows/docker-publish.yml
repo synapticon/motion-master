@@ -1,8 +1,8 @@
 name: Docker image
 
 # Publishes synapticon/motion-master:<version> to Docker Hub for linux/amd64 and linux/arm64, built
-# from the tag v<version>. Started by hand for the versions that get an image, or called from
-# release.yml for every release (see the commented job there).
+# from the tag v<version>. release.yml calls it for every release. Start it by hand to build an
+# image for a release that has none.
 #
 # Each architecture builds on its own native runner, because the vcpkg build under QEMU takes hours,
 # and pushes its image by digest with no tag. The last job joins the two digests into one manifest

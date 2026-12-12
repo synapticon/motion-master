@@ -20,7 +20,7 @@ Design documents (the Mermaid diagrams render natively on GitHub):
 
 ## Installation
 
-Release packages are on the [Releases](../../releases) page: a tarball, a `.deb` and an `.rpm` for Linux x86-64 and aarch64, a zip for Windows x64, and a tarball for macOS on Apple Silicon. Selected versions are on Docker Hub as well, as `synapticon/motion-master`, for amd64 and arm64. See [Docker](#docker) under Usage for the run command.
+Release packages are on the [Releases](../../releases) page: a tarball, a `.deb` and an `.rpm` for Linux x86-64 and aarch64, a zip for Windows x64, and a tarball for macOS on Apple Silicon. Releases are on Docker Hub as well, as `synapticon/motion-master`, for amd64 and arm64. See [Docker](#docker) under Usage for the run command.
 
 [Installing Motion Master](docs/INSTALLATION.md) covers each of those paths. Read it for the steps on your platform, for the [auto-tuning](docs/INSTALLATION.md#auto-tuning) executable that every install path downloads, and for the [capabilities](docs/INSTALLATION.md#linux-capabilities) the binary needs on Linux.
 
@@ -64,7 +64,7 @@ The server also serves its own OpenAPI spec at `GET /api/swagger.yml` — the co
 
 ### Docker
 
-Selected versions are on [Docker Hub](https://hub.docker.com/r/synapticon/motion-master/tags) as `synapticon/motion-master`, for `linux/amd64` and `linux/arm64`. One tag covers both architectures, and Docker picks the image for the host. The tag is the bare version, with no `v`. There is no `latest` tag, so name the version in every command. The example below runs `6.0.0-alpha.95`:
+Releases are on [Docker Hub](https://hub.docker.com/r/synapticon/motion-master/tags) as `synapticon/motion-master`, for `linux/amd64` and `linux/arm64`. One tag covers both architectures, and Docker picks the image for the host. The tag is the bare version, with no `v`. There is no `latest` tag, so name the version in every command. The example below runs `6.0.0-alpha.95`:
 
 ```bash
 docker run --rm --network host \

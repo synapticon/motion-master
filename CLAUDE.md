@@ -132,7 +132,8 @@ More workflows:
   and rpm for both Linux architectures, a Windows zip, a macOS tar.gz). Packages install
   to `/opt/motion-master/`. Certs are marked as config files so an upgrade never
   overwrites them. Two more jobs publish the clients, to npm and to PyPI, both with trusted
-  publishing and no stored token.
+  publishing and no stored token. The job `docker-image` calls `docker-publish.yml`, which
+  publishes `synapticon/motion-master:<version>` to Docker Hub for amd64 and arm64.
 - **`lint.yml`** — clang-format, cpplint, cppcheck, the API client drift check, Prettier and
   ESLint for the TypeScript and JavaScript files, and the Python client example.
 - **`client-package.yml`** — packs `@synapticon/motion-master-client`, installs the tarball in

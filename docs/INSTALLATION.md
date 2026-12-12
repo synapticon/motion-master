@@ -147,7 +147,7 @@ Two macOS specifics, both covered by the bundled `SETUP.md`:
 
 ## Docker
 
-Motion Master also runs as a container image. Selected versions are published as `synapticon/motion-master` on Docker Hub for `linux/amd64` and `linux/arm64`. See [Run from a registry](#run-from-a-registry) for the pull command. Building the image yourself is covered under [Development → Docker image](DEVELOPMENT.md#docker-image). This section covers running an image, built locally or pulled.
+Motion Master also runs as a container image. Releases are published as `synapticon/motion-master` on Docker Hub for `linux/amd64` and `linux/arm64`. See [Run from a registry](#run-from-a-registry) for the pull command. Building the image yourself is covered under [Development → Docker image](DEVELOPMENT.md#docker-image). This section covers running an image, built locally or pulled.
 
 `--network host` is required on all `docker run` commands — the server binds to `127.0.0.1` and Docker's port forwarding never reaches the loopback interface.
 
@@ -225,13 +225,13 @@ docker run --rm --network host \
 
 ### Run from a registry
 
-Selected versions are published as `synapticon/motion-master` on Docker Hub for `linux/amd64` and `linux/arm64`. One tag covers both, and Docker picks the image for the host. The tag is the bare version, with no `v`:
+Releases are published as `synapticon/motion-master` on Docker Hub for `linux/amd64` and `linux/arm64`. One tag covers both, and Docker picks the image for the host. The tag is the bare version, with no `v`:
 
 ```bash
 docker pull synapticon/motion-master:<version>
 ```
 
-Name the version in every command, for example `6.0.0-alpha.95`. Not every release has an image. The [tags page](https://hub.docker.com/r/synapticon/motion-master/tags) on Docker Hub lists the versions that have one. There is no `latest` tag for this software, so `docker pull synapticon/motion-master` with no tag does not give you this software.
+Name the version in every command, for example `6.0.0-alpha.95`. Every release from `6.0.0-alpha.142` on has an image. An earlier release has one only when it was built by hand. The [tags page](https://hub.docker.com/r/synapticon/motion-master/tags) on Docker Hub lists the versions that have one. There is no `latest` tag for this software, so `docker pull synapticon/motion-master` with no tag does not give you this software.
 
 The arm64 image has no MU_3SL library, because iC-Haus builds that library for x86_64 only. The iC-MU calibration is not available in that image.
 

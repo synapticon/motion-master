@@ -19,6 +19,12 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Changed
+
+- **Every release has a container image on Docker Hub.** Each version is published as
+  `synapticon/motion-master:<version>` for `linux/amd64` and `linux/arm64`, starting with this
+  release. There is still no `latest` tag, so name the version to run it.
+
 ## [6.0.0-alpha.141] - 2026-12-11
 
 ### Added

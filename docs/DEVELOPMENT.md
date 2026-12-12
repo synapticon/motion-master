@@ -168,7 +168,7 @@ The build fetches the current `cert.pem`/`key.pem` from the rolling `tls-cert` r
 
 ### Publishing to Docker Hub
 
-`docker-publish.yml` publishes the image for one released version. It is started by hand, because the pre-release versions follow each other fast and not every one needs an image. `release.yml` holds a commented job that calls it for every release. Two jobs build the image: one on an `ubuntu-24.04` runner for `linux/amd64`, and one on an `ubuntu-24.04-arm` runner for `linux/arm64`. Each architecture builds on a native runner because a vcpkg build under emulation takes hours. Each job pushes its image by digest, starts it, and reads `GET /api/version` from it. A third job joins the two digests into one manifest with `docker buildx imagetools create` and tags it `synapticon/motion-master:<version>`, the bare version with no `v`.
+`docker-publish.yml` publishes the image for one released version. `release.yml` calls it for every release. Start it by hand to build an image for a release that has none. Two jobs build the image: one on an `ubuntu-24.04` runner for `linux/amd64`, and one on an `ubuntu-24.04-arm` runner for `linux/arm64`. Each architecture builds on a native runner because a vcpkg build under emulation takes hours. Each job pushes its image by digest, starts it, and reads `GET /api/version` from it. A third job joins the two digests into one manifest with `docker buildx imagetools create` and tags it `synapticon/motion-master:<version>`, the bare version with no `v`.
 
 Start it from the Actions page, or from a shell. The tag `v<version>` must exist, because the workflow checks that tag out:
 

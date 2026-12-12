@@ -442,10 +442,13 @@ jobs:
     needs: [linux-x64, linux-arm64, windows, macos]
     runs-on: ubuntu-24.04
     steps:
-      - name: Download all artifacts
+      # Only the four build artifacts go into the release. The docker-image job adds artifacts of its
+      # own to this run, and an empty digest file among them fails the upload.
+      - name: Download the build artifacts
         uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: '{linux-x64,linux-arm64,windows,macos}'
           merge-multiple: true
 
       - name: Create GitHub Release

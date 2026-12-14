@@ -577,7 +577,8 @@ paths:
       description: >
         Downloads a fresh certificate and key from the rolling release, validates
         the pair (parses, CN matches, not expired, key matches cert), and atomically
-        installs them next to the binary. The new certificate only takes effect after
+        replaces the certificate and key files that the server uses, wherever they are. The new
+        certificate only takes effect after
         a restart (the TLS listener loads the certificate once at startup), indicated
         by `restartRequired` in the response. Use the still-valid proactive case; an
         already-expired certificate is healed by the binary at startup instead.

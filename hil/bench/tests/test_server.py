@@ -5,6 +5,7 @@ from __future__ import annotations
 import semver
 import yaml
 
+import api_coverage
 from bench import Bench
 
 
@@ -27,3 +28,18 @@ def test_get_version_answers_the_version_of_the_spec(bench: Bench, record_proper
     # The route reads no device, so it reports the time of the server and nothing else.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"version {body['version']}")
+
+
+def test_get_swagger_yml_answers_the_spec_of_the_server(bench: Bench, record_property):
+    response = bench.client.call("getSwaggerYml", check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "text/yaml; charset=utf-8"
+    # A browser shows the spec in the tab and does not download it.
+    assert response.headers["Content-Disposition"] == "inline"
+    spec = yaml.safe_load(response.text)
+    assert spec["openapi"] == "3.1.0"
+    operation_ids = api_coverage.operation_ids_of(spec)
+    # The spec is built into the binary, so the route reads no device.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    record_property("message", f"{len(response.content)} bytes, {len(operation_ids)} operations")

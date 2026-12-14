@@ -12,6 +12,8 @@ import requests
 
 from motion_master_client import MotionMasterClient
 
+import api_coverage
+
 _HERE = Path(__file__).resolve().parent
 
 
@@ -104,6 +106,7 @@ class Bench:
             ws_url=ws_url,
             verify=False,
             fieldbus={"driver": "soem", "networkAdapter": description.network_adapter},
+            spec_copy=api_coverage.SERVED_SPEC,
         )
 
     @classmethod

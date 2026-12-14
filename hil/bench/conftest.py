@@ -22,8 +22,13 @@ CAPTURES = Path(__file__).resolve().parent / "captures"
 
 log = logging.getLogger(__name__)
 
+# The list needs the spec of the server, and only the client of the bench fetches it.
+_NO_SERVER_SPEC = "No test reached the server, so the run has no API coverage."
+
 
 def pytest_configure(config: pytest.Config) -> None:
+    # A copy from an earlier run would give the list the operations of another server.
+    api_coverage.SERVED_SPEC.unlink(missing_ok=True)
     api_coverage.install()
 
 
@@ -156,6 +161,9 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     append_to_job_summary(test_results_markdown(_results))
     if session.config.option.collectonly:
         return
+    if not api_coverage.SERVED_SPEC.exists():
+        append_to_job_summary(_NO_SERVER_SPEC + "\n\n")
+        return
     all_ids = api_coverage.operation_ids()
     append_to_job_summary(
         api_coverage.coverage_markdown(
@@ -169,9 +177,12 @@ def pytest_terminal_summary(
 ) -> None:
     if config.option.collectonly:
         return
+    terminalreporter.section("API coverage")
+    if not api_coverage.SERVED_SPEC.exists():
+        terminalreporter.write_line(_NO_SERVER_SPEC)
+        return
     all_ids = api_coverage.operation_ids()
     missing = [i for i in all_ids if i not in api_coverage.called_by_tests]
-    terminalreporter.section("API coverage")
     terminalreporter.write_line(
         f"{len(all_ids) - len(missing)} of {len(all_ids)} operations are called by a test."
     )

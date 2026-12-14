@@ -2595,14 +2595,10 @@ void HttpServer::run() {
             "<!DOCTYPE html><html><head><title>Motion Master API</title></head>"
             "<body><h1>Motion Master API</h1>"
             "<p>This is the Motion Master local API server. "
-            "For documentation and the web interface, visit "
-            "<a href=\"https://synapticon.github.io/motion-master/\">"
-            "https://synapticon.github.io/motion-master/</a>.</p>"
-            "<ul>"
-            "<li><a href=\"/api/swagger.yml\">API specification (swagger.yml)</a></li>"
-            "<li><a href=\"/api/log\">Log</a></li>"
-            "<li><a href=\"/api/registers\">ESC registers</a></li>"
-            "</ul>"
+            "For the documentation and the web interface, visit "
+            "<a href=\"https://motion-master.synapticon.com/\">motion-master.synapticon.com</a>. "
+            "The <a href=\"/api/swagger.yml\">API specification</a> "
+            "and the <a href=\"/api/log\">log</a> of this server are available too.</p>"
             "</body></html>");
   });
 

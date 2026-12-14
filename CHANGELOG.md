@@ -22,6 +22,7 @@ the HTTP/WebSocket API may break between any two alphas.
 ### Changed
 
 - `GET /api/network-adapters` takes `wiredOnly=true`, which lists only the wired hardware adapters that a bus can run on, without the loopback, Wi-Fi, bridges and tunnels. Each entry carries `wired`, the same decision. On macOS, Wi-Fi still counts as wired. The network adapter lists of the Console have a "Wired only" checkbox, which is on by default.
+- `POST /api/init` with the SOEM driver and no `networkAdapter` answers 400, not 500. A config file with the SOEM driver and no network adapter is refused when the server starts, with a message that names `fieldbus.networkAdapter`.
 - `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
 
 ### Fixed

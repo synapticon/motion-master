@@ -515,7 +515,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Constructs the requested fieldbus driver and makes it available for subsequent calls to /api/scan. The body is the `fieldbus` block of the config file, and the same rules check it. The driver defaults to SOEM when omitted. SOEM opens the network adapter. It has no network adapter auto-detect: a network adapter must be supplied, otherwise init fails. SPoE connects to each drive at scan time. It needs `ipAddresses`, one address per drive, and the list order is the position order.
+   * @description Constructs the requested fieldbus driver and makes it available for subsequent calls to /api/scan. The body is the `fieldbus` block of the config file, and the same rules check it. The driver defaults to SOEM when omitted. SOEM opens the network adapter. It has no network adapter auto-detect, so a request without `networkAdapter` answers 400. SPoE connects to each drive at scan time. It needs `ipAddresses`, one address per drive, and the list order is the position order.
    *
    * @name Init
    * @summary Initialise the fieldbus driver
@@ -530,7 +530,7 @@ export class Api<
        */
       driver?: "soem" | "spoe";
       /**
-       * SOEM only. Name or MAC address of the network adapter. Required for SOEM — there is no auto-detect, so an empty value makes init fail.
+       * SOEM only. Name or MAC address of the network adapter. Required for SOEM, because there is no auto-detect. A request without it answers 400.
        * @example "eth0"
        */
       networkAdapter?: string;

@@ -704,12 +704,8 @@ void HttpServer::run() {
     return mm::api::json(nlohmann::json{{"version", config_.version}});
   });
 
-  router.get("/api/config", [this](const mm::api::Request&) {
-    // Pre-serialized at startup; parsed back so the response carries the JSON content type.
-    return mm::api::json(config_.startedConfig.empty()
-                             ? nlohmann::json::object()
-                             : nlohmann::json::parse(config_.startedConfig));
-  });
+  router.get("/api/config",
+             [this](const mm::api::Request&) { return mm::api::json(config_.startedConfig); });
 
   router.get("/api/system-info", [](const mm::api::Request&) {
     return mm::api::json(nlohmann::json(mm::core::collectSystemInfo()));

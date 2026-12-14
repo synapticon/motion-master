@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -282,3 +283,13 @@ std::expected<Config, std::string> parseConfig(const nlohmann::json& doc);
 /// An empty @c driver passes, because it means "do not init". For @c "spoe" it needs at least one
 /// address, a known @c mode, a @c watchdogMs of at least 50 and a nonzero @c port.
 std::expected<void, std::string> validateFieldbusConfig(const FieldbusConfig& fieldbus);
+
+/// @brief Returns @p config with each directory that it leaves empty set to the directory in use.
+///
+/// An empty directory means a subdirectory of @p userCacheRoot, so that moving
+/// @c userCache.directory moves everything Motion Master writes. The server resolves them once at
+/// start, so every part of it, and @c GET @c /api/config, reads the directory that is in use.
+///
+/// @param config         The configuration that @c parseConfig returned.
+/// @param userCacheRoot  @c userCache.directory, or the standard cache directory when it is empty.
+Config withResolvedDirectories(Config config, const std::filesystem::path& userCacheRoot);

@@ -547,9 +547,19 @@ export default function ConnectionPage() {
                 )}
 
                 {startedConfig && (
-                  <pre className="text-xs font-mono bg-grey-50 border border-grey-200 p-3 overflow-x-auto whitespace-pre">
-                    {JSON.stringify(startedConfig, null, 2)}
-                  </pre>
+                  <>
+                    <p className="text-sm">
+                      Config file:{' '}
+                      {startedConfig.file === null ? (
+                        <span className="text-grey-600">none, the built-in defaults</span>
+                      ) : (
+                        <span className="font-mono">{startedConfig.file}</span>
+                      )}
+                    </p>
+                    <pre className="text-xs font-mono bg-grey-50 border border-grey-200 p-3 overflow-x-auto whitespace-pre">
+                      {JSON.stringify(startedConfig.config, null, 2)}
+                    </pre>
+                  </>
                 )}
               </div>
             </section>

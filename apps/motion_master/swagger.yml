@@ -315,30 +315,33 @@ paths:
     get:
       summary: Get the configuration Motion Master was started with
       description: >
-        The effective configuration after merging the JSONC config file (if any) over the built-in
-        defaults — the same `Config` the server booted with. The config file is either the one passed
-        via `--config` or a `motion-master.jsonc` auto-discovered next to the executable (`--config`
-        wins). Read-only; changing it requires editing the config file and restarting. The shape
-        mirrors the config file (server, fieldbus, logging, tls, gameLoop, recorder, parameterCache,
-        parameters).
+        The config file that the server read at start, and the configuration that it started with:
+        the built-in defaults with the config file laid over them. The file is the one that
+        `--config` names, else a `motion-master.jsonc` beside the executable, else none.
+        `config` has the shape of the config file, and `motion-master.example.jsonc` documents every
+        key. For a directory that the file leaves empty, `config` gives the directory in use, such
+        as `logging.file.directory` under `userCache.directory`. `tls` gives the certificate files
+        that the server found. Read-only: a change needs an edit of the config file and a restart.
+        A setting that changes at runtime, such as the period of `PUT /api/game-loop`, keeps its
+        value from the start here.
       operationId: getStartedConfig
       responses:
         "200":
-          description: The started configuration
+          description: The config file and the configuration that the server started with.
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
-                example:
-                  server: { bindAddress: "127.0.0.1", httpPort: 61447, wsPort: 62281, corsOrigins: ["https://motion-master.synapticon.com", "https://oblac-drives.synapticon.com"] }
-                  fieldbus: { driver: "", networkAdapter: "", mailboxStatusFmmu: false }
-                  logging: { level: "info", file: { enabled: true, level: "debug", directory: "", maxSizeMb: 10, maxFiles: 5 } }
-                  tls: { certPath: "", keyPath: "", autoUpdate: true }
-                  gameLoop: { periodUs: 1000 }
-                  recorder: { capacity: 300000, dumpDir: "" }
-                  parameterCache: { enabled: true, cacheAllVendors: false, directory: "" }
-                  parameters: { readObjectDictionaryOnPreop: true, useCompleteAccess: true }
+                required: [file, config]
+                properties:
+                  file:
+                    type: string
+                    nullable: true
+                    description: The path of the config file that the server read, or null when it read none.
+                  config:
+                    type: object
+                    additionalProperties: true
+                    description: The configuration, in the shape of the config file.
   /api/system-info:
     get:
       summary: Get host OS and hardware information

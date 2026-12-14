@@ -145,8 +145,9 @@ class HttpServer {
     std::string certFile;   ///< Path to the TLS certificate (PEM).
     std::string keyFile;    ///< Path to the TLS private key (PEM).
     std::string version;    ///< Application version string served at `GET /api/version`.
-    std::string
-        startedConfig;  ///< Serialized JSON of the boot config; served at `GET /api/config`.
+    /// The body of `GET /api/config`: the config file that was read, or null, and the
+    /// configuration that the server started with.
+    nlohmann::json startedConfig = nlohmann::json::object();
     InitDeviceManagerFn
         initDeviceManager;      ///< Handler for `POST /api/init`; required for API-driven init.
     GetLogFn getLog;            ///< Handler for `GET /api/log`; returns buffered log entries.

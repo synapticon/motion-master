@@ -169,14 +169,22 @@ export class Api<
       ...params,
     });
   /**
-   * @description The effective configuration after merging the JSONC config file (if any) over the built-in defaults — the same `Config` the server booted with. The config file is either the one passed via `--config` or a `motion-master.jsonc` auto-discovered next to the executable (`--config` wins). Read-only; changing it requires editing the config file and restarting. The shape mirrors the config file (server, fieldbus, logging, tls, gameLoop, recorder, parameterCache, parameters).
+   * @description The config file that the server read at start, and the configuration that it started with: the built-in defaults with the config file laid over them. The file is the one that `--config` names, else a `motion-master.jsonc` beside the executable, else none. `config` has the shape of the config file, and `motion-master.example.jsonc` documents every key. For a directory that the file leaves empty, `config` gives the directory in use, such as `logging.file.directory` under `userCache.directory`. `tls` gives the certificate files that the server found. Read-only: a change needs an edit of the config file and a restart. A setting that changes at runtime, such as the period of `PUT /api/game-loop`, keeps its value from the start here.
    *
    * @name GetStartedConfig
    * @summary Get the configuration Motion Master was started with
    * @request GET:/api/config
    */
   getStartedConfig = (params: RequestParams = {}) =>
-    this.request<Record<string, any>, any>({
+    this.request<
+      {
+        /** The path of the config file that the server read, or null when it read none. */
+        file: string | null;
+        /** The configuration, in the shape of the config file. */
+        config: Record<string, any>;
+      },
+      any
+    >({
       path: `/api/config`,
       method: "GET",
       format: "json",

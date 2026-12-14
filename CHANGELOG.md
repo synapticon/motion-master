@@ -19,6 +19,10 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Changed
+
+- `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
+
 ### Fixed
 
 - The page at `/` of the server links to the documentation at `motion-master.synapticon.com`, and no longer links to `/api/registers`, which does not exist.

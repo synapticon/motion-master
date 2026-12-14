@@ -170,3 +170,18 @@ def test_get_cert_answers_the_certificate_file(bench: Bench, record_property):
     # The route reads a file and no device, so it reports the time of the server and nothing else.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{cert['issuer']}, {cert['daysRemaining']} days left")
+
+
+def test_refresh_cert_installs_the_certificate_of_the_release(bench: Bench, record_property):
+    # It downloads from GitHub and overwrites the certificate files of the server. That is safe
+    # here, because the server runs in a container that the next run builds again.
+    response = bench.client.call("refreshCert", check=False)
+    after = bench.client.call("getCert").json()
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["restartRequired"] is True, body
+    assert body["expired"] is False, body
+    # The answer describes the file that the refresh installed, which getCert now reads too.
+    assert body["notAfter"] == after["notAfter"], (body["notAfter"], after["notAfter"])
+    record_property("message", f"installed, {body['daysRemaining']} days left")

@@ -120,7 +120,7 @@ export default function EthernetDiscovery({ onAdd }: { onAdd: (addresses: string
                 : 'Select a network adapter'}
             </option>
             {(networkAdaptersQuery.data?.data ?? []).map((a) => (
-              <option key={a.macLinux} value={a.name}>
+              <option key={a.name} value={a.name}>
                 {a.description || a.name} ({a.macLinux}){a.wired ? ' · wired' : ''}
               </option>
             ))}

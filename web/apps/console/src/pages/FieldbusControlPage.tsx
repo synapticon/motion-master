@@ -456,7 +456,7 @@ export default function FieldbusControlPage() {
                       networkAdaptersQuery.data.data.length > 0 && (
                         <ul className="border border-grey-200 divide-y divide-grey-100 mt-2">
                           {networkAdaptersQuery.data.data.map((a) => (
-                            <li key={a.macLinux}>
+                            <li key={a.name}>
                               <button
                                 onClick={() => setNetworkAdapter(a.name)}
                                 className="w-full text-left px-3 py-2 text-xs hover:bg-grey-50 transition-colors"

@@ -19,6 +19,11 @@ the HTTP/WebSocket API may break between any two alphas.
 
 ## [Unreleased]
 
+### Changed
+
+- `GET /api/network-adapters` takes `wiredOnly=true`, which lists only the wired hardware adapters that a bus can run on, without the loopback, Wi-Fi, bridges and tunnels. Each entry carries `wired`, the same decision. On macOS, Wi-Fi still counts as wired. The network adapter lists of the Console have a "Wired only" checkbox, which is on by default.
+- `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
+
 ### Fixed
 
 - The page at `/` of the server links to the documentation at `motion-master.synapticon.com`, and no longer links to `/api/registers`, which does not exist.

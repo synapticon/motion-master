@@ -16,7 +16,10 @@ from pathlib import Path
 import yaml
 from motion_master_client import MotionMasterClient
 
-SPEC = Path(__file__).resolve().parents[2] / "apps" / "motion_master" / "swagger.yml"
+# The client of the bench writes here the spec that the server sends. The list counts the
+# operations of the server under test, which is a released image when the run names a version, and
+# then differs from the spec in the checkout.
+SERVED_SPEC = Path(__file__).resolve().parent / "served-swagger.yml"
 TESTS = Path(__file__).resolve().parent / "tests"
 
 _HTTP_METHODS = {"get", "put", "post", "delete", "patch", "head", "options"}
@@ -42,9 +45,13 @@ def install() -> None:
     MotionMasterClient.call = call
 
 
-def operation_ids(spec: Path = SPEC) -> list[str]:
-    """Return every operationId of the spec, in the order of the spec."""
-    document = yaml.safe_load(spec.read_text(encoding="utf-8"))
+def operation_ids(spec: Path = SERVED_SPEC) -> list[str]:
+    """Return every operationId of the spec file, in the order of the spec."""
+    return operation_ids_of(yaml.safe_load(spec.read_text(encoding="utf-8")))
+
+
+def operation_ids_of(document: dict) -> list[str]:
+    """Return every operationId of a parsed spec, in the order of the spec."""
     ids = []
     for item in document.get("paths", {}).values():
         for method, operation in item.items():
@@ -60,7 +67,7 @@ def coverage_markdown(all_ids: list[str], by_tests: set[str], by_helpers: set[st
     lines = [
         "## API coverage",
         "",
-        f"{len(all_ids) - len(missing)} of {len(all_ids)} operations of `swagger.yml` are called"
+        f"{len(all_ids) - len(missing)} of {len(all_ids)} operations of the server are called"
         " by a test.",
         "",
     ]

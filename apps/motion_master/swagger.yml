@@ -184,6 +184,20 @@ paths:
     get:
       summary: List the network adapters of the host
       operationId: getNetworkAdapters
+      parameters:
+        - name: wiredOnly
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            When `true`, list only the wired network adapters that are hardware, the ones a bus can
+            run on. This leaves out the loopback, Wi-Fi, bridges, tunnels and other virtual
+            adapters. On Linux, an adapter is wired when `/sys/class/net/<name>` gives type 1
+            (Ethernet), a `device` link and no `wireless` entry. On Windows, it is wired when its
+            type is Ethernet and Windows reports it as a hardware interface. On macOS, Wi-Fi counts
+            as wired, because its link layer reports Ethernet.
       responses:
         "200":
           description: Array of network adapters available on the host machine
@@ -193,7 +207,7 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [macLinux, macWindows, name, description]
+                  required: [macLinux, macWindows, name, description, wired]
                   properties:
                     macLinux:
                       type: string
@@ -215,6 +229,13 @@ paths:
                         Linux and macOS, where the interface name is the identification. Clients
                         must fall back to `name` when it is empty.
                       example: "Realtek USB GbE Family Controller"
+                    wired:
+                      type: boolean
+                      description: >
+                        True for a wired network adapter that is hardware, the kind a bus can run
+                        on. `wiredOnly=true` lists only these. The rule for each operating system is
+                        in the description of `wiredOnly`.
+                      example: true
   /api/ethernet/discovery:
     get:
       summary: Find the drives on a network adapter
@@ -315,30 +336,33 @@ paths:
     get:
       summary: Get the configuration Motion Master was started with
       description: >
-        The effective configuration after merging the JSONC config file (if any) over the built-in
-        defaults — the same `Config` the server booted with. The config file is either the one passed
-        via `--config` or a `motion-master.jsonc` auto-discovered next to the executable (`--config`
-        wins). Read-only; changing it requires editing the config file and restarting. The shape
-        mirrors the config file (server, fieldbus, logging, tls, gameLoop, recorder, parameterCache,
-        parameters).
+        The config file that the server read at start, and the configuration that it started with:
+        the built-in defaults with the config file laid over them. The file is the one that
+        `--config` names, else a `motion-master.jsonc` beside the executable, else none.
+        `config` has the shape of the config file, and `motion-master.example.jsonc` documents every
+        key. For a directory that the file leaves empty, `config` gives the directory in use, such
+        as `logging.file.directory` under `userCache.directory`. `tls` gives the certificate files
+        that the server found. Read-only: a change needs an edit of the config file and a restart.
+        A setting that changes at runtime, such as the period of `PUT /api/game-loop`, keeps its
+        value from the start here.
       operationId: getStartedConfig
       responses:
         "200":
-          description: The started configuration
+          description: The config file and the configuration that the server started with.
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
-                example:
-                  server: { bindAddress: "127.0.0.1", httpPort: 61447, wsPort: 62281, corsOrigins: ["https://motion-master.synapticon.com", "https://oblac-drives.synapticon.com"] }
-                  fieldbus: { driver: "", networkAdapter: "", mailboxStatusFmmu: false }
-                  logging: { level: "info", file: { enabled: true, level: "debug", directory: "", maxSizeMb: 10, maxFiles: 5 } }
-                  tls: { certPath: "", keyPath: "", autoUpdate: true }
-                  gameLoop: { periodUs: 1000 }
-                  recorder: { capacity: 300000, dumpDir: "" }
-                  parameterCache: { enabled: true, cacheAllVendors: false, directory: "" }
-                  parameters: { readObjectDictionaryOnPreop: true, useCompleteAccess: true }
+                required: [file, config]
+                properties:
+                  file:
+                    type: string
+                    nullable: true
+                    description: The path of the config file that the server read, or null when it read none.
+                  config:
+                    type: object
+                    additionalProperties: true
+                    description: The configuration, in the shape of the config file.
   /api/system-info:
     get:
       summary: Get host OS and hardware information
@@ -423,8 +447,10 @@ paths:
     get:
       summary: Get the TLS certificate validity window
       description: >
-        Reports the validity window and identity of the certificate the server
-        is currently serving. `expiresSoon` trips within 7 days of `notAfter`,
+        Reports the validity window and identity of the certificate file of the server. The
+        server loads that file when it starts, so after `POST /api/cert/refresh` this answer
+        describes the new file while the server serves the old certificate until it restarts.
+        `expiresSoon` trips within 7 days of `notAfter`,
         so the PWA can prompt the user to refresh. Note that an already-expired
         certificate blocks the browser from reaching this endpoint at all; the
         binary self-heals an expired/missing certificate at startup (fetching
@@ -443,11 +469,13 @@ paths:
                     path,
                     subject,
                     issuer,
+                    dnsNames,
                     notBefore,
                     notAfter,
                     daysRemaining,
                     expired,
                     expiresSoon,
+                    chain,
                   ]
                 properties:
                   path:
@@ -549,7 +577,8 @@ paths:
       description: >
         Downloads a fresh certificate and key from the rolling release, validates
         the pair (parses, CN matches, not expired, key matches cert), and atomically
-        installs them next to the binary. The new certificate only takes effect after
+        replaces the certificate and key files that the server uses, wherever they are. The new
+        certificate only takes effect after
         a restart (the TLS listener loads the certificate once at startup), indicated
         by `restartRequired` in the response. Use the still-valid proactive case; an
         already-expired certificate is healed by the binary at startup instead.
@@ -978,7 +1007,10 @@ paths:
       operationId: getLog
       description: >
         Returns the most recent in-memory log lines as plain text, one entry per line.
-        The ring buffer holds up to 100 000 entries (~10 MB).
+        The ring buffer holds up to 100 000 entries, and a full one answers with several MB,
+        depending on the length of the lines. It holds the lines at `logging.level` of the
+        configuration and above, so at the default `info` it holds no `debug` lines. The log file
+        has its own level, `logging.file.level`, which is `debug` by default.
       responses:
         "200":
           description: Log output as plain text, one entry per line

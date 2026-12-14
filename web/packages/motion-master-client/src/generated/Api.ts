@@ -73,7 +73,16 @@ export class Api<
    * @summary List the network adapters of the host
    * @request GET:/api/network-adapters
    */
-  getNetworkAdapters = (params: RequestParams = {}) =>
+  getNetworkAdapters = (
+    query?: {
+      /**
+       * When `true`, list only the wired network adapters that are hardware, the ones a bus can run on. This leaves out the loopback, Wi-Fi, bridges, tunnels and other virtual adapters. On Linux, an adapter is wired when `/sys/class/net/<name>` gives type 1 (Ethernet), a `device` link and no `wireless` entry. On Windows, it is wired when its type is Ethernet and Windows reports it as a hardware interface. On macOS, Wi-Fi counts as wired, because its link layer reports Ethernet.
+       * @default false
+       */
+      wiredOnly?: boolean;
+    },
+    params: RequestParams = {},
+  ) =>
     this.request<
       {
         /**
@@ -96,11 +105,17 @@ export class Api<
          * @example "Realtek USB GbE Family Controller"
          */
         description: string;
+        /**
+         * True for a wired network adapter that is hardware, the kind a bus can run on. `wiredOnly=true` lists only these. The rule for each operating system is in the description of `wiredOnly`.
+         * @example true
+         */
+        wired: boolean;
       }[],
       any
     >({
       path: `/api/network-adapters`,
       method: "GET",
+      query: query,
       format: "json",
       ...params,
     });
@@ -169,14 +184,22 @@ export class Api<
       ...params,
     });
   /**
-   * @description The effective configuration after merging the JSONC config file (if any) over the built-in defaults — the same `Config` the server booted with. The config file is either the one passed via `--config` or a `motion-master.jsonc` auto-discovered next to the executable (`--config` wins). Read-only; changing it requires editing the config file and restarting. The shape mirrors the config file (server, fieldbus, logging, tls, gameLoop, recorder, parameterCache, parameters).
+   * @description The config file that the server read at start, and the configuration that it started with: the built-in defaults with the config file laid over them. The file is the one that `--config` names, else a `motion-master.jsonc` beside the executable, else none. `config` has the shape of the config file, and `motion-master.example.jsonc` documents every key. For a directory that the file leaves empty, `config` gives the directory in use, such as `logging.file.directory` under `userCache.directory`. `tls` gives the certificate files that the server found. Read-only: a change needs an edit of the config file and a restart. A setting that changes at runtime, such as the period of `PUT /api/game-loop`, keeps its value from the start here.
    *
    * @name GetStartedConfig
    * @summary Get the configuration Motion Master was started with
    * @request GET:/api/config
    */
   getStartedConfig = (params: RequestParams = {}) =>
-    this.request<Record<string, any>, any>({
+    this.request<
+      {
+        /** The path of the config file that the server read, or null when it read none. */
+        file: string | null;
+        /** The configuration, in the shape of the config file. */
+        config: Record<string, any>;
+      },
+      any
+    >({
       path: `/api/config`,
       method: "GET",
       format: "json",
@@ -259,7 +282,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reports the validity window and identity of the certificate the server is currently serving. `expiresSoon` trips within 7 days of `notAfter`, so the PWA can prompt the user to refresh. Note that an already-expired certificate blocks the browser from reaching this endpoint at all; the binary self-heals an expired/missing certificate at startup (fetching from the rolling release) and exposes `motion-master update-cert` for manual refresh. Returns 500 if the certificate file cannot be read or parsed.
+   * @description Reports the validity window and identity of the certificate file of the server. The server loads that file when it starts, so after `POST /api/cert/refresh` this answer describes the new file while the server serves the old certificate until it restarts. `expiresSoon` trips within 7 days of `notAfter`, so the PWA can prompt the user to refresh. Note that an already-expired certificate blocks the browser from reaching this endpoint at all; the binary self-heals an expired/missing certificate at startup (fetching from the rolling release) and exposes `motion-master update-cert` for manual refresh. Returns 500 if the certificate file cannot be read or parsed.
    *
    * @name GetCert
    * @summary Get the TLS certificate validity window
@@ -282,7 +305,7 @@ export class Api<
          * The certificate's subjectAltName DNS entries — the hostnames it is valid for, and what a browser actually checks (the CN is legacy and ignored). The bundled certificate covers both the loopback name and the `*.ip.…` wildcard used by off-loopback deployments, so one file serves either. Empty for a certificate with no SAN extension.
          * @example ["local.motion-master.synapticon.com","*.ip.motion-master.synapticon.com"]
          */
-        dnsNames?: string[];
+        dnsNames: string[];
         /**
          * Issuer common name (CN).
          * @example "R10"
@@ -316,7 +339,7 @@ export class Api<
          */
         expiresSoon: boolean;
         /** Every certificate present in the served PEM file, leaf first, in chain order (leaf → intermediate(s)). A fullchain PEM usually stops at the intermediate — the root lives in the OS trust store and is not transmitted — but the last entry's `issuer` still names that root. */
-        chain?: {
+        chain: {
           /**
            * Subject common name (CN) of this certificate.
            * @example "local.motion-master.synapticon.com"
@@ -353,7 +376,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Downloads a fresh certificate and key from the rolling release, validates the pair (parses, CN matches, not expired, key matches cert), and atomically installs them next to the binary. The new certificate only takes effect after a restart (the TLS listener loads the certificate once at startup), indicated by `restartRequired` in the response. Use the still-valid proactive case; an already-expired certificate is healed by the binary at startup instead.
+   * @description Downloads a fresh certificate and key from the rolling release, validates the pair (parses, CN matches, not expired, key matches cert), and atomically replaces the certificate and key files that the server uses, wherever they are. The new certificate only takes effect after a restart (the TLS listener loads the certificate once at startup), indicated by `restartRequired` in the response. Use the still-valid proactive case; an already-expired certificate is healed by the binary at startup instead.
    *
    * @name RefreshCert
    * @summary Fetch and install a fresh TLS certificate
@@ -659,7 +682,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the most recent in-memory log lines as plain text, one entry per line. The ring buffer holds up to 100 000 entries (~10 MB).
+   * @description Returns the most recent in-memory log lines as plain text, one entry per line. The ring buffer holds up to 100 000 entries, and a full one answers with several MB, depending on the length of the lines. It holds the lines at `logging.level` of the configuration and above, so at the default `info` it holds no `debug` lines. The log file has its own level, `logging.file.level`, which is `debug` by default.
    *
    * @name GetLog
    * @summary Get recent log output

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -243,4 +244,23 @@ TEST(ConfigTest, JsoncCommentsAreParsed) {
   auto r = parseConfig(doc);
   ASSERT_TRUE(r.has_value()) << r.error();
   EXPECT_EQ(r->server.httpPort, 1234);
+}
+
+TEST(ConfigTest, EmptyDirectoriesResolveUnderTheUserCache) {
+  auto r = parseConfig(json::object());
+  ASSERT_TRUE(r.has_value()) << r.error();
+  const std::filesystem::path root{"/cache/motion-master"};
+  const auto config = withResolvedDirectories(*r, root);
+  EXPECT_EQ(config.userCache.directory, root.string());
+  EXPECT_EQ(config.logging.file.directory, (root / "logs").string());
+  EXPECT_EQ(config.parameterCache.directory, (root / "parameters").string());
+  EXPECT_EQ(config.esiCache.directory, (root / "esis").string());
+  EXPECT_EQ(config.recorder.dumpDir, (root / "dumps").string());
+}
+
+TEST(ConfigTest, ADirectoryOfTheFileIsKept) {
+  auto r = parseConfig(json::parse(R"({"recorder": {"dumpDir": "/data/dumps"}})"));
+  ASSERT_TRUE(r.has_value()) << r.error();
+  const auto config = withResolvedDirectories(*r, "/cache/motion-master");
+  EXPECT_EQ(config.recorder.dumpDir, "/data/dumps");
 }

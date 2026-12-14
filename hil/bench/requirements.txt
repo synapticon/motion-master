@@ -1,2 +1,3 @@
 -r ../../clients/python/requirements.txt
 pytest>=8
+semver>=3

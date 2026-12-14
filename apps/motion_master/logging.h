@@ -35,12 +35,11 @@ LogSinks installLogSinks();
 /// @brief Applies the configured levels and adds the rotating file sink.
 ///
 /// @param sinks          What @c installLogSinks returned.
-/// @param config         The @c "logging" block of the configuration file.
-/// @param userCacheRoot  Root the default @c logs directory hangs off.
+/// @param config         The @c "logging" block of the configuration, with its directory resolved
+///                       by @c withResolvedDirectories.
 /// @return The active log file, or an empty path when logging to a file is off or the file could
 ///         not be opened. An unwritable directory is a reason to run without a log file, not a
 ///         reason not to run, so this never fails.
-std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingConfig& config,
-                                         const std::filesystem::path& userCacheRoot);
+std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingConfig& config);
 
 }  // namespace mm

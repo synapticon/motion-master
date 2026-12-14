@@ -12,6 +12,8 @@ import requests
 
 from motion_master_client import MotionMasterClient
 
+import api_coverage
+
 _HERE = Path(__file__).resolve().parent
 
 
@@ -98,12 +100,14 @@ class Bench:
 
     def __init__(self, description: BenchDescription, http_url: str, ws_url: str):
         self.description = description
+        self.http_url = http_url
         self.psu = Psu(description.psu_host, description.psu_off_seconds)
         self.client = MotionMasterClient(
             http_url,
             ws_url=ws_url,
             verify=False,
             fieldbus={"driver": "soem", "networkAdapter": description.network_adapter},
+            spec_copy=api_coverage.SERVED_SPEC,
         )
 
     @classmethod

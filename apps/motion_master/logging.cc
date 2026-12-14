@@ -21,8 +21,7 @@ LogSinks installLogSinks() {
   return sinks;
 }
 
-std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingConfig& config,
-                                         const std::filesystem::path& userCacheRoot) {
+std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingConfig& config) {
   // The console and the ring share the configured level; the file keeps its own, so the terminal
   // can stay readable while the file holds the detail a support request needs. The logger gates
   // before any sink does, so it has to run at whichever of the two is more verbose — otherwise the
@@ -34,10 +33,7 @@ std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingCon
   std::filesystem::path logFile;
   if (config.file.enabled) {
     const auto& fileConfig = config.file;
-    const std::filesystem::path logDir = fileConfig.directory.empty()
-                                             ? userCacheRoot / "logs"
-                                             : std::filesystem::path{fileConfig.directory};
-    logFile = logDir / "motion-master.log";
+    logFile = std::filesystem::path(fileConfig.directory) / "motion-master.log";
     // spdlog signals a sink it cannot open by throwing, which is the one place this codebase has to
     // catch rather than return — and it must not be fatal: a read-only or unwritable directory is a
     // reason to run without a log file, not a reason not to run. The console and GET /api/log are
@@ -52,7 +48,7 @@ std::filesystem::path applyLoggingConfig(const LogSinks& sinks, const LoggingCon
       loggerLevel = std::min(loggerLevel, fileLevel);
     } catch (const spdlog::spdlog_ex& e) {
       logFile.clear();
-      spdlog::warn("Log file disabled — could not open {}: {}", (logDir).string(), e.what());
+      spdlog::warn("Log file disabled — could not open {}: {}", fileConfig.directory, e.what());
     }
   }
   spdlog::set_level(loggerLevel);

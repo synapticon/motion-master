@@ -125,3 +125,17 @@ std::expected<void, std::string> validateFieldbusConfig(const FieldbusConfig& fi
   }
   return {};
 }
+
+Config withResolvedDirectories(Config config, const std::filesystem::path& userCacheRoot) {
+  const auto resolve = [&userCacheRoot](std::string& directory, const char* subdirectory) {
+    if (directory.empty()) {
+      directory = (userCacheRoot / subdirectory).string();
+    }
+  };
+  config.userCache.directory = userCacheRoot.string();
+  resolve(config.logging.file.directory, "logs");
+  resolve(config.parameterCache.directory, "parameters");
+  resolve(config.esiCache.directory, "esis");
+  resolve(config.recorder.dumpDir, "dumps");
+  return config;
+}

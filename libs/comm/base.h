@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
@@ -27,11 +28,16 @@ struct NetworkAdapter {
   /// (SOEM fills its own description with the interface name there, so it carries nothing
   /// extra) — so a consumer must treat this as optional and fall back to @c name.
   std::string description;
+  /// True for an Ethernet adapter that is hardware: not a loopback, not Wi-Fi, not a bridge, a
+  /// tunnel or another virtual adapter. A bus runs only on such an adapter. On macOS, Wi-Fi counts
+  /// as wired, because the link layer reports it as Ethernet. @c GET @c /api/network-adapters
+  /// filters on it with @c wiredOnly.
+  bool wired = false;
 };
 
 /// @brief Serialises a NetworkAdapter to JSON.
 ///
-/// Produces an object with keys @c macLinux, @c macWindows, @c name, @c description.
+/// Produces an object with keys @c macLinux, @c macWindows, @c name, @c description, @c wired.
 /// Participates in nlohmann ADL so that @c nlohmann::json(networkAdapters) serialises a
 /// @c std::vector<NetworkAdapter> automatically.
 /// @param j  Output JSON value.
@@ -98,6 +104,14 @@ std::optional<std::array<uint8_t, 6>> parseMac(const std::string& s);
 ///       interface name required by a fieldbus driver.  Do not call in a
 ///       tight loop — OS network adapter enumeration is slow.
 std::vector<NetworkAdapter> enumerateNetworkAdapters();
+
+/// @brief Returns whether the Linux network adapter at @p sysfsDirectory is wired hardware.
+///
+/// @p sysfsDirectory is the adapter's directory under @c /sys/class/net. The adapter is wired when
+/// its @c type is 1 (Ethernet), it has a @c device link (hardware, not a bridge or a @c veth), and
+/// it has no @c wireless or @c phy80211 entry (not Wi-Fi). A loopback has type 772 and a tunnel
+/// such as Tailscale has type 65534.
+bool isWiredLinuxAdapter(const std::filesystem::path& sysfsDirectory);
 
 /// @brief Resolves a network adapter specifier to a fully populated @c NetworkAdapter.
 ///

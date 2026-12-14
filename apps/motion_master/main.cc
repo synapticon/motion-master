@@ -78,9 +78,10 @@ int main(int argc, char** argv) {
       opts.config.userCache.directory.empty()
           ? mm::core::userCacheDir()
           : std::filesystem::path{opts.config.userCache.directory};
+  // Once, so that every part of the server and GET /api/config read the directory in use.
+  opts.config = withResolvedDirectories(std::move(opts.config), userCacheRoot);
 
-  const std::filesystem::path logFile =
-      mm::applyLoggingConfig(logSinks, opts.config.logging, userCacheRoot);
+  const std::filesystem::path logFile = mm::applyLoggingConfig(logSinks, opts.config.logging);
 
   spdlog::info("Motion Master v{}", mm::core::kVersion);
 #ifdef MM_HAVE_MU_3SL
@@ -114,28 +115,19 @@ int main(int argc, char** argv) {
   // the ports), independent of whether/when a driver is initialised — so apply it at startup, not
   // from init(). This keeps the cache directory correct for the management API and every device's
   // parameter load from the get-go.
-  // Its directory is derived from the shared root for the same reason the recorder's dump
-  // directory is: moving `userCache.directory` has to move everything Motion Master writes, or the
-  // /api/user-cache listing stops being the whole picture. An explicit `parameterCache.directory`
-  // still wins.
   deviceManager.configureParameterCache(
       {.cacheAllVendors = opts.config.parameterCache.cacheAllVendors,
-       .directory = opts.config.parameterCache.directory.empty()
-                        ? (userCacheRoot / "parameters").string()
-                        : opts.config.parameterCache.directory,
+       .directory = opts.config.parameterCache.directory,
        .enabled = opts.config.parameterCache.enabled});
-  deviceManager.configureEsiCache({.enabled = opts.config.esiCache.enabled,
-                                   .directory = opts.config.esiCache.directory.empty()
-                                                    ? (userCacheRoot / "esis").string()
-                                                    : opts.config.esiCache.directory});
+  deviceManager.configureEsiCache(
+      {.enabled = opts.config.esiCache.enabled, .directory = opts.config.esiCache.directory});
 
   // Runtime tuning for DeviceManager::init, derived once from the config and shared by both the
   // eager startup init below and the POST /api/init callback.
   const mm::node::DeviceManagerConfig deviceManagerConfig{
       .readObjectDictionaryOnPreop = opts.config.parameters.readObjectDictionaryOnPreop,
       .useCompleteAccess = opts.config.parameters.useCompleteAccess,
-      .recorderDumpDir = opts.config.recorder.dumpDir.empty() ? (userCacheRoot / "dumps").string()
-                                                              : opts.config.recorder.dumpDir,
+      .recorderDumpDir = opts.config.recorder.dumpDir,
       .recorderCapacity = opts.config.recorder.capacity};
 
   // The MAC of the network adapter the bus runs on, which an ENI export writes as the source
@@ -355,7 +347,9 @@ int main(int argc, char** argv) {
           .certFile = opts.config.tls.certPath,
           .keyFile = opts.config.tls.keyPath,
           .version = std::string{mm::core::kVersion},
-          .startedConfig = nlohmann::json(opts.config).dump(),
+          .startedConfig = {{"file", opts.configPath.empty() ? nlohmann::json(nullptr)
+                                                             : nlohmann::json(opts.configPath)},
+                            {"config", opts.config}},
           .initDeviceManager = initDeviceManager,
           .getLog = [ringSink = logSinks.ring]() { return ringSink->entries(); },
           .refreshCert = [certFile = opts.config.tls.certPath, keyFile = opts.config.tls.keyPath,

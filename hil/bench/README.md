@@ -142,13 +142,14 @@ for it. The report compares the product name, and the id, the version and the se
 
 ## API coverage
 
-After the last test, the run lists every operation of `apps/motion_master/swagger.yml` that no test
-called. A test covers an operation only when it calls it itself with `client.call(operation_id,
-...)`. A helper of the client, such as `client.reset()`, raises on every error status and does not
-check the documented answers of the route, so a call through a helper does not count. The list marks
-the operations that only a helper called. `api_coverage.py` records the calls. The terminal shows
-the count and the names, and in GitHub Actions the run writes the list as a table to the job
-summary.
+After the last test, the run lists every operation of the server that no test called. The list comes
+from the spec that the server sends, not from the spec in the checkout, because a run that names a
+version tests a released image. A test covers an operation only when it calls it itself with
+`client.call(operation_id, ...)`. A helper of the client, such as `client.reset()`, raises on every
+error status and does not check the documented answers of the route, so a call through a helper does
+not count. The list marks the operations that only a helper called. `api_coverage.py` records the
+calls. The terminal shows the count and the names, and in GitHub Actions the run writes the list as
+a table to the job summary.
 
 ## The report file
 

@@ -15,7 +15,7 @@
 # Header-only is right when the blob has ONE consumer (as swagger.yml does — only http_server.cc):
 # the byte array is then parsed by the compiler exactly once, and deleting the declaration header is
 # a clean win. It stops being right once the same blob is #included by many translation units — the
-# linker still keeps one copy of the data, but every including TU re-parses the whole (here 135 KB)
+# linker still keeps one copy of the data, but every including TU re-parses the whole
 # array, so compile time scales with the number of includers. At that point emit a `.cc` that
 # DEFINES the blob and a small header that only `extern`-DECLARES the view (`extern const
 # std::string_view mm::<VAR>;`), add the `.cc` to the target's sources, and the array is parsed in

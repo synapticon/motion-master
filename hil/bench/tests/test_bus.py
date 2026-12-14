@@ -48,6 +48,31 @@ def test_init_refuses_a_body_that_breaks_a_rule(bench: Bench, record_property):
     record_property("message", f"{len(bodies)} bodies answered 400")
 
 
+def test_scan_status_needs_a_driver(bench: Bench, record_property):
+    bench.client.reset()
+
+    response = bench.client.call("getScanStatus", check=False)
+
+    assert response.status_code == 409, response.text
+    assert "POST /api/init" in response.json()["error"], response.text
+    record_property("message", "without a driver the scan status answered 409")
+
+
+def test_scan_status_after_a_scan_needs_no_scan(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.scan()
+
+    response = bench.client.call("getScanStatus", check=False)
+
+    assert response.status_code == 200, response.text
+    count = len(bench.description.devices)
+    expected = {"required": False, "devicesOnWire": count, "devicesScanned": count}
+    assert response.json() == {**expected, "unreachable": []}
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    record_property("message", f"{count} devices on the wire, {count} scanned, no scan required")
+
+
 def test_scan_finds_the_devices_in_bus_order(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()

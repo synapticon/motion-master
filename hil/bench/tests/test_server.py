@@ -120,3 +120,32 @@ def test_get_log_answers_the_lines_in_memory(bench: Bench, record_property):
     # The route reads no device, so it reports the time of the server and nothing else.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{len(lines)} lines, {len(response.content)} bytes")
+
+
+def test_get_network_adapters_lists_the_adapter_of_the_bus(bench: Bench, record_property):
+    response = bench.client.call("getNetworkAdapters", check=False)
+    wired = bench.client.call("getNetworkAdapters", query={"wiredOnly": "true"}, check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "application/json"
+    adapters = response.json()
+    for adapter in adapters:
+        assert sorted(adapter) == ["description", "macLinux", "macWindows", "name", "wired"]
+        assert type(adapter["wired"]) is bool, adapter
+        texts = [adapter[k] for k in ["description", "macLinux", "macWindows", "name"]]
+        assert all(type(text) is str for text in texts), adapter
+        assert re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", adapter["macLinux"]), adapter
+        assert adapter["macWindows"] == adapter["macLinux"].replace(":", "-"), adapter
+    names = [adapter["name"] for adapter in adapters]
+    assert bench.description.network_adapter in names, names
+    # The route reads no device, so it reports the time of the server and nothing else.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+
+    # The bus runs on a wired hardware adapter, so the filter keeps it and drops the loopback.
+    assert wired.status_code == 200, wired.text
+    wired_names = [adapter["name"] for adapter in wired.json()]
+    assert bench.description.network_adapter in wired_names, wired_names
+    assert "lo" not in wired_names, wired_names
+    # The filter keeps exactly the adapters that the full list marks as wired.
+    assert wired_names == [adapter["name"] for adapter in adapters if adapter["wired"]]
+    record_property("message", f"{len(names)} adapters, wired: {', '.join(wired_names)}")

@@ -621,9 +621,9 @@ void HttpServer::run() {
   }};
   app_.store(&app);
 
-  // Routes registered through the Router run their handlers on the worker pool rather than on this
-  // loop, so a device operation that takes seconds cannot stall every other request. New routes go
-  // here; the chained registration below is the pre-Router shape and is being migrated onto this.
+  // Every route goes through the Router, which runs its handler on the worker pool rather than on
+  // this loop, so a device operation that takes seconds cannot stall every other request. Only the
+  // CORS preflight below is registered on `app` directly.
   mm::api::Router router(app, loop_.load(), pool_, stopping_, origins_);
 
   // The Console polls this continuously for the sidebar's AL-state badge, and it takes the driver's
@@ -2584,26 +2584,25 @@ void HttpServer::run() {
     return mm::api::statusOnly(*removed ? "204 No Content" : "404 Not Found");
   });
 
-  // ── end of Router registrations ─────────────────────────────────────────────────────────────
-
-  // Register the built-in routes as a statement on `app` (not moved), then hand `app` to any
-  // registered plug-in modules so they can add their own routes, then finish with the CORS
-  // preflight, the catch-all 404, and listen(). All three phases operate on the same `app` object.
-  app.get("/", [](auto* res, auto* /*req*/) {
-    res->writeHeader("Content-Type", "text/html; charset=utf-8")
-        ->end(
-            "<!DOCTYPE html><html><head><title>Motion Master API</title></head>"
-            "<body><h1>Motion Master API</h1>"
-            "<p>This is the Motion Master local API server. "
-            "For the documentation and the web interface, visit "
-            "<a href=\"https://motion-master.synapticon.com/\">motion-master.synapticon.com</a>. "
-            "The <a href=\"/api/swagger.yml\">API specification</a> "
-            "and the <a href=\"/api/log\">log</a> of this server are available too.</p>"
-            "</body></html>");
+  // A landing page for a person who opens the address of the server in a browser. It is not part
+  // of the API, so swagger.yml does not list it. It goes through the Router so that it takes the
+  // origin check like every other route.
+  router.get("/", [](const mm::api::Request&) {
+    return mm::api::bytes(
+        "text/html; charset=utf-8",
+        "<!DOCTYPE html><html><head><title>Motion Master API</title></head>"
+        "<body><h1>Motion Master API</h1>"
+        "<p>This is the Motion Master local API server. "
+        "For the documentation and the web interface, visit "
+        "<a href=\"https://motion-master.synapticon.com/\">motion-master.synapticon.com</a>. "
+        "The <a href=\"/api/swagger.yml\">API specification</a> "
+        "and the <a href=\"/api/log\">log</a> of this server are available too.</p>"
+        "</body></html>");
   });
 
   // Let registered plug-in modules add their own routes (e.g. /api/example/...) on top of the
-  // built-in ones, before the CORS preflight and catch-all 404 are wired below.
+  // built-in ones. A path that no route matches gets the 404 of uWebSockets, an HTML page with no
+  // CORS headers.
   mm::api::RouteContext routeContext{deviceManager_, monitoringManager_, origins_.allowed()};
   for (const auto& module : routeModules_) {
     module(router, routeContext);

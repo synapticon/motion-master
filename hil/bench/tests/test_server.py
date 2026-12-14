@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import semver
@@ -149,3 +150,23 @@ def test_get_network_adapters_lists_the_adapter_of_the_bus(bench: Bench, record_
     # The filter keeps exactly the adapters that the full list marks as wired.
     assert wired_names == [adapter["name"] for adapter in adapters if adapter["wired"]]
     record_property("message", f"{len(names)} adapters, wired: {', '.join(wired_names)}")
+
+
+def test_get_cert_answers_the_certificate_file(bench: Bench, record_property):
+    response = bench.client.call("getCert", check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "application/json"
+    cert = response.json()
+    required = ["path", "subject", "issuer", "dnsNames", "notBefore", "notAfter"]
+    required += ["daysRemaining", "expired", "expiresSoon", "chain"]
+    assert sorted(cert) == sorted(required), cert
+    assert datetime.fromisoformat(cert["notBefore"]) < datetime.fromisoformat(cert["notAfter"])
+    # The server heals an expired certificate at start, so it never runs with one.
+    assert cert["expired"] is False, cert
+    # Every certificate that the image can use carries this name, the self-signed one too.
+    assert "local.motion-master.synapticon.com" in cert["dnsNames"], cert["dnsNames"]
+    assert cert["chain"] and cert["chain"][0]["subject"] == cert["subject"], cert["chain"]
+    # The route reads a file and no device, so it reports the time of the server and nothing else.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    record_property("message", f"{cert['issuer']}, {cert['daysRemaining']} days left")

@@ -225,6 +225,35 @@ jobs:
           print("write_csv() and print_table() give the rows as expected")
           PY
 
+      # The Python client finds an operation by its operationId, and the coverage list of the bench
+      # counts the operations by it. An operation without one is out of reach of the client and out
+      # of the list, and a duplicate hides the other operation of the same name.
+      - name: Check that every operation in swagger.yml has its own operationId
+        run: |
+          python - <<'PY'
+          import collections, pathlib
+          import yaml
+
+          methods = {"get", "put", "post", "delete", "patch", "head", "options"}
+          spec = yaml.safe_load(pathlib.Path("apps/motion_master/swagger.yml").read_text())
+          ids, missing = [], []
+          for path, item in spec["paths"].items():
+              for method, op in item.items():
+                  if method not in methods:
+                      continue
+                  if "operationId" in op:
+                      ids.append(op["operationId"])
+                  else:
+                      missing.append(f"{method.upper()} {path}")
+
+          duplicates = sorted(i for i, n in collections.Counter(ids).items() if n > 1)
+          if missing:
+              raise SystemExit(f"::error::operations without an operationId: {missing}")
+          if duplicates:
+              raise SystemExit(f"::error::operationIds used more than once: {duplicates}")
+          print(f"{len(ids)} operations, each with its own operationId")
+          PY
+
       # Guard against swagger drift: every operationId the client and the
       # examples call must still exist in swagger.yml (mirrors the
       # api-client-drift job for the generated TS client). The client's own

@@ -140,6 +140,16 @@ Where a device does not match its folder, the report names the difference. The r
 for it. The report compares the product name, and the id, the version and the serial number in
 `.hardware_description`.
 
+## API coverage
+
+After the last test, the run lists every operation of `apps/motion_master/swagger.yml` that no test
+called. A test covers an operation only when it calls it itself with `client.call(operation_id,
+...)`. A helper of the client, such as `client.reset()`, raises on every error status and does not
+check the documented answers of the route, so a call through a helper does not count. The list marks
+the operations that only a helper called. `api_coverage.py` records the calls. The terminal shows
+the count and the names, and in GitHub Actions the run writes the list as a table to the job
+summary.
+
 ## The report file
 
 With `--junitxml=report.xml`, pytest writes a JUnit XML report. JUnit XML is the test report format
@@ -251,8 +261,8 @@ needs. When the tests end, it uploads `report.xml`, the report file, `server.log
 server, the process-data dumps when the input `process-data-dumps` is on, and the packet captures
 when the input `packet-captures` is on.
 
-The run page shows two tables below the job graph, in the job summary: the bench report, and one
-row for each test with its result and its message.
+The run page shows three tables below the job graph, in the job summary: the bench report, one
+row for each test with its result and its message, and the operations that no test called.
 
 Only one run uses the bench at a time. A second run waits.
 

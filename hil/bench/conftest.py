@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from motion_master_client import MMPD_FLAG_INCOMPLETE_START, AlState, mmpd_flags
 
+import api_coverage
 from bench import Bench
 from firmware import DEFAULT_FOLDER, install_firmware
 from report import append_to_job_summary, test_results_markdown, write_bench_report
@@ -20,6 +21,10 @@ DUMPS = Path(__file__).resolve().parent / "dumps"
 CAPTURES = Path(__file__).resolve().parent / "captures"
 
 log = logging.getLogger(__name__)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    api_coverage.install()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -149,6 +154,29 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     append_to_job_summary(test_results_markdown(_results))
+    if session.config.option.collectonly:
+        return
+    all_ids = api_coverage.operation_ids()
+    append_to_job_summary(
+        api_coverage.coverage_markdown(
+            all_ids, api_coverage.called_by_tests, api_coverage.called_by_helpers
+        )
+    )
+
+
+def pytest_terminal_summary(
+    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+) -> None:
+    if config.option.collectonly:
+        return
+    all_ids = api_coverage.operation_ids()
+    missing = [i for i in all_ids if i not in api_coverage.called_by_tests]
+    terminalreporter.section("API coverage")
+    terminalreporter.write_line(
+        f"{len(all_ids) - len(missing)} of {len(all_ids)} operations are called by a test."
+    )
+    if missing:
+        terminalreporter.write_line("Not called by a test: " + ", ".join(missing))
 
 
 def _message(report: pytest.TestReport) -> str:

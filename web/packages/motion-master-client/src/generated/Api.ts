@@ -667,7 +667,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the most recent in-memory log lines as plain text, one entry per line. The ring buffer holds up to 100 000 entries (~10 MB).
+   * @description Returns the most recent in-memory log lines as plain text, one entry per line. The ring buffer holds up to 100 000 entries, and a full one answers with several MB, depending on the length of the lines. It holds the lines at `logging.level` of the configuration and above, so at the default `info` it holds no `debug` lines. The log file has its own level, `logging.file.level`, which is `debug` by default.
    *
    * @name GetLog
    * @summary Get recent log output

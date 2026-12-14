@@ -447,8 +447,10 @@ paths:
     get:
       summary: Get the TLS certificate validity window
       description: >
-        Reports the validity window and identity of the certificate the server
-        is currently serving. `expiresSoon` trips within 7 days of `notAfter`,
+        Reports the validity window and identity of the certificate file of the server. The
+        server loads that file when it starts, so after `POST /api/cert/refresh` this answer
+        describes the new file while the server serves the old certificate until it restarts.
+        `expiresSoon` trips within 7 days of `notAfter`,
         so the PWA can prompt the user to refresh. Note that an already-expired
         certificate blocks the browser from reaching this endpoint at all; the
         binary self-heals an expired/missing certificate at startup (fetching
@@ -467,11 +469,13 @@ paths:
                     path,
                     subject,
                     issuer,
+                    dnsNames,
                     notBefore,
                     notAfter,
                     daysRemaining,
                     expired,
                     expiresSoon,
+                    chain,
                   ]
                 properties:
                   path:

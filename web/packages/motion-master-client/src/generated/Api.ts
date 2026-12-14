@@ -282,7 +282,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reports the validity window and identity of the certificate the server is currently serving. `expiresSoon` trips within 7 days of `notAfter`, so the PWA can prompt the user to refresh. Note that an already-expired certificate blocks the browser from reaching this endpoint at all; the binary self-heals an expired/missing certificate at startup (fetching from the rolling release) and exposes `motion-master update-cert` for manual refresh. Returns 500 if the certificate file cannot be read or parsed.
+   * @description Reports the validity window and identity of the certificate file of the server. The server loads that file when it starts, so after `POST /api/cert/refresh` this answer describes the new file while the server serves the old certificate until it restarts. `expiresSoon` trips within 7 days of `notAfter`, so the PWA can prompt the user to refresh. Note that an already-expired certificate blocks the browser from reaching this endpoint at all; the binary self-heals an expired/missing certificate at startup (fetching from the rolling release) and exposes `motion-master update-cert` for manual refresh. Returns 500 if the certificate file cannot be read or parsed.
    *
    * @name GetCert
    * @summary Get the TLS certificate validity window
@@ -305,7 +305,7 @@ export class Api<
          * The certificate's subjectAltName DNS entries — the hostnames it is valid for, and what a browser actually checks (the CN is legacy and ignored). The bundled certificate covers both the loopback name and the `*.ip.…` wildcard used by off-loopback deployments, so one file serves either. Empty for a certificate with no SAN extension.
          * @example ["local.motion-master.synapticon.com","*.ip.motion-master.synapticon.com"]
          */
-        dnsNames?: string[];
+        dnsNames: string[];
         /**
          * Issuer common name (CN).
          * @example "R10"
@@ -339,7 +339,7 @@ export class Api<
          */
         expiresSoon: boolean;
         /** Every certificate present in the served PEM file, leaf first, in chain order (leaf → intermediate(s)). A fullchain PEM usually stops at the intermediate — the root lives in the OS trust store and is not transmitted — but the last entry's `issuer` still names that root. */
-        chain?: {
+        chain: {
           /**
            * Subject common name (CN) of this certificate.
            * @example "local.motion-master.synapticon.com"

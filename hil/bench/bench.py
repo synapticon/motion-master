@@ -100,6 +100,7 @@ class Bench:
 
     def __init__(self, description: BenchDescription, http_url: str, ws_url: str):
         self.description = description
+        self.http_url = http_url
         self.psu = Psu(description.psu_host, description.psu_off_seconds)
         self.client = MotionMasterClient(
             http_url,

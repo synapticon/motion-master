@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import semver
 import yaml
 
@@ -43,3 +45,29 @@ def test_get_swagger_yml_answers_the_spec_of_the_server(bench: Bench, record_pro
     # The spec is built into the binary, so the route reads no device.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{len(response.content)} bytes, {len(operation_ids)} operations")
+
+
+def test_get_started_config_answers_the_configuration_in_use(bench: Bench, record_property):
+    response = bench.client.call("getStartedConfig", check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "application/json"
+    body = response.json()
+    assert sorted(body) == ["config", "file"], body
+    assert body["file"] is None or isinstance(body["file"], str), body["file"]
+    config = body["config"]
+    # The test reached the server on this port, so the server must report it.
+    assert config["server"]["httpPort"] == urlsplit(bench.http_url).port
+    assert config["server"]["bindAddress"] != ""
+    # The server reports the directory in use, never the empty value that means the default.
+    directories = {
+        "userCache.directory": config["userCache"]["directory"],
+        "logging.file.directory": config["logging"]["file"]["directory"],
+        "parameterCache.directory": config["parameterCache"]["directory"],
+        "esiCache.directory": config["esiCache"]["directory"],
+        "recorder.dumpDir": config["recorder"]["dumpDir"],
+    }
+    assert "" not in directories.values(), directories
+    # The route reads no device, so it reports the time of the server and nothing else.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    record_property("message", f"file {body['file']}, cache {directories['userCache.directory']}")

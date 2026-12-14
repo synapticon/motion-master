@@ -662,8 +662,10 @@ void HttpServer::run() {
   // route means no per-endpoint judgement about whether it is "cheap enough" to run on the loop,
   // and no way for one to quietly acquire a blocking call later.
   router.get("/api/swagger.yml", [](const mm::api::Request&) {
-    // Embedded at build time (swagger_spec.h). text/yaml renders inline in a browser; a client
-    // fetches it to resolve the running server's exact API contract.
+    // Embedded at build time (swagger_spec.h). A client fetches it to resolve the API of the
+    // running server. The registered type is application/yaml (RFC 9512), but Chrome downloads a
+    // file of that type even with Content-Disposition: inline. A person who opens this address
+    // wants to read the spec, and Chrome shows text/yaml in the tab. No client reads the type.
     auto response = mm::api::bytes("text/yaml; charset=utf-8", std::string(mm::kSwaggerYml));
     response.headers.emplace_back("Content-Disposition", "inline");
     return response;

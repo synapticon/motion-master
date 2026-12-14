@@ -161,6 +161,11 @@ class Bench:
         )
 
 
+def server_timing_metrics(header: str) -> list[str]:
+    """Return the metric names of a Server-Timing header, such as ["server"]."""
+    return [entry.split(";")[0].strip() for entry in header.split(",") if entry.strip()]
+
+
 def switch_off() -> None:
     """Switch the drives off, with no server.
 

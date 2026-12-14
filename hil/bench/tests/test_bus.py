@@ -6,7 +6,7 @@ import time
 
 from motion_master_client import AlState
 
-from bench import Bench
+from bench import Bench, server_timing_metrics
 
 
 def _found(names: list[str]) -> str:
@@ -21,8 +21,31 @@ def test_init_opens_the_driver_once(bench: Bench, record_property):
     second = bench.client.call("init", body=body, check=False)
 
     assert first.status_code == 200, first.text
+    assert first.json() == {"ok": True}
+    assert "fieldbus" in server_timing_metrics(first.headers["Server-Timing"])
     assert second.status_code == 409, second.text
+    assert "reset" in second.json()["error"], second.text
     record_property("message", "the first init answered 200, the second 409")
+
+
+def test_init_refuses_a_body_that_breaks_a_rule(bench: Bench, record_property):
+    bench.client.reset()
+    bodies = {
+        "not an object": ["soem"],
+        "unknown driver": {"driver": "igh"},
+        "soem without a network adapter": {"driver": "soem"},
+        "spoe without an address": {"driver": "spoe"},
+    }
+
+    answers = {name: bench.client.call("init", body=b, check=False) for name, b in bodies.items()}
+
+    for name, response in answers.items():
+        assert response.status_code == 400, (name, response.text)
+        assert response.json()["error"], (name, response.text)
+    # A refused body opens no driver, so the next init with a good body succeeds.
+    body = {"driver": "soem", "networkAdapter": bench.description.network_adapter}
+    assert bench.client.call("init", body=body, check=False).status_code == 200
+    record_property("message", f"{len(bodies)} bodies answered 400")
 
 
 def test_scan_finds_the_devices_in_bus_order(bench: Bench, record_property):

@@ -79,6 +79,15 @@ std::string statusLine(int code) {
 
 // Answers 409 on a route that needs an EtherCAT Slave Controller when the transport has none, as
 // SPoE does. The route then says why, rather than passing on a driver error as a 500.
+// A route that needs the bus refuses before it runs when no driver is open. That is the caller's
+// order of calls, not a fault of the server, so it is a 409 like the other refusals here.
+std::optional<mm::api::Response> driverUnavailable(const mm::node::DeviceManager& deviceManager) {
+  if (deviceManager.initialised()) {
+    return std::nullopt;
+  }
+  return mm::api::error("409 Conflict", "no driver is open — call POST /api/init first");
+}
+
 std::optional<mm::api::Response> escUnavailable(const mm::node::DeviceManager& deviceManager) {
   if (deviceManager.supportsEsc()) {
     return std::nullopt;
@@ -630,6 +639,9 @@ void HttpServer::run() {
   // control-plane lock — so on the loop thread it stalled every request behind it for the length of
   // a firmware transfer.
   router.get("/api/devices/state", [this](const mm::api::Request& req) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     auto positions = parsePositions(req);
     if (!positions) {
       return mm::api::badRequest(positions.error());
@@ -833,6 +845,9 @@ void HttpServer::run() {
 
   // ── Bus-level reads and the game loop ───────────────────────────────────────────────────────
   router.get("/api/devices/diagnostics", [this](const mm::api::Request& req) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     if (auto refused = escUnavailable(deviceManager_); refused) {
       return *refused;
     }
@@ -848,6 +863,9 @@ void HttpServer::run() {
   });
 
   router.get("/api/dc-sync", [this](const mm::api::Request& req) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     if (auto refused = escUnavailable(deviceManager_); refused) {
       return *refused;
     }
@@ -2225,10 +2243,16 @@ void HttpServer::run() {
   // Reads the bus, under the driver's control-plane lock, so it runs off the loop like the state
   // poll the Console sends beside it.
   router.get("/api/scan", [this](const mm::api::Request&) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     return mm::api::timed([this] { return deviceManager_.scanStatus(); });
   });
 
   router.post("/api/scan", [this](const mm::api::Request&) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     return mm::api::timedResponse([&]() -> mm::api::Response {
       auto slaves = deviceManager_.scan();
       if (!slaves) {
@@ -2345,6 +2369,9 @@ void HttpServer::run() {
   // One legal AL transition. An illegal one is the caller's mistake, so it is a 409, and nothing
   // was commanded.
   router.post("/api/devices/state", [this](const mm::api::Request& req) -> mm::api::Response {
+    if (auto refused = driverUnavailable(deviceManager_); refused) {
+      return *refused;
+    }
     auto request = parseStateRequest(req, deviceManager_);
     if (!request) {
       return request.error();
@@ -2365,6 +2392,9 @@ void HttpServer::run() {
   // The walk from the state each device is in, one legal AL transition at a time.
   router.post("/api/devices/state/transition",
               [this](const mm::api::Request& req) -> mm::api::Response {
+                if (auto refused = driverUnavailable(deviceManager_); refused) {
+                  return *refused;
+                }
                 auto request = parseStateRequest(req, deviceManager_);
                 if (!request) {
                   return request.error();
@@ -2381,6 +2411,9 @@ void HttpServer::run() {
 
   router.post(
       "/api/devices/state/restart", [this](const mm::api::Request& req) -> mm::api::Response {
+        if (auto refused = driverUnavailable(deviceManager_); refused) {
+          return *refused;
+        }
         // The body is optional: no body restarts every device to OP.
         nlohmann::json body = nlohmann::json::object();
         if (!req.body().empty()) {

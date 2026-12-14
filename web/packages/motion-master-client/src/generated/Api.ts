@@ -619,13 +619,17 @@ export class Api<
          */
         unreachable: number[];
       },
-      {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/scan`,
       method: "GET",
@@ -648,13 +652,17 @@ export class Api<
          */
         slaves: number;
       },
-      {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "FPRD slave 1: wkc=0"
+           */
+          error: string;
+        }
     >({
       path: `/api/scan`,
       method: "POST",
@@ -2471,13 +2479,18 @@ export class Api<
          */
         reachability: "answering" | "addressLost" | "notAnswering";
       }[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "FPRD slave 1: wkc=0"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/state`,
       method: "GET",

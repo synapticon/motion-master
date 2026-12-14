@@ -921,8 +921,10 @@ paths:
                       Positions whose `reachability` is not `answering`, in position order.
                       `GET /api/devices/state` tells why for each one.
                     example: [2]
+        "409":
+          $ref: "#/components/responses/NoDriver"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
     post:
       summary: Scan the bus for slaves
       operationId: scan
@@ -975,6 +977,8 @@ paths:
                     type: integer
                     description: Number of slaves discovered on the bus (0 if empty/unpowered)
                     example: 3
+        "409":
+          $ref: "#/components/responses/NoDriver"
         "500":
           $ref: "#/components/responses/DriverError"
   /api/reset:
@@ -3993,6 +3997,7 @@ paths:
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
             over it. SPoE answers this way.
+            Or no driver is open, and the answer says to call `POST /api/init` first.
           content:
             application/json:
               schema:
@@ -4049,6 +4054,7 @@ paths:
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
             over it. SPoE answers this way.
+            Or no driver is open, and the answer says to call `POST /api/init` first.
           content:
             application/json:
               schema:
@@ -4408,6 +4414,8 @@ paths:
           description: A `positions` value is not a valid integer
         "404":
           description: A listed position names no device
+        "409":
+          $ref: "#/components/responses/NoDriver"
         "500":
           $ref: "#/components/responses/DriverError"
 
@@ -4544,6 +4552,7 @@ paths:
             device was commanded. Or the fieldbus driver refuses every state change: with SPoE in
             Monitor mode, the PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to
             change it from Motion Master.
+            Or no driver is open, and the answer says to call `POST /api/init` first.
           content:
             application/json:
               schema:
@@ -4694,6 +4703,7 @@ paths:
             The fieldbus driver refuses every state change. With SPoE in Monitor mode, the
             PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to change it from
             Motion Master.
+            Or no driver is open, and the answer says to call `POST /api/init` first.
           content:
             application/json:
               schema:
@@ -4843,6 +4853,7 @@ paths:
             The fieldbus driver refuses every state change. With SPoE in Monitor mode, the
             PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to change it from
             Motion Master.
+            Or no driver is open, and the answer says to call `POST /api/init` first.
           content:
             application/json:
               schema:
@@ -9881,6 +9892,18 @@ components:
                 type: string
                 description: Human-readable error message from the driver
                 example: "FPRD slave 1: wkc=0"
+    NoDriver:
+      description: >
+        No driver is open, so there is no bus to read or to command. Call `POST /api/init` first.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: string
+                example: "no driver is open — call POST /api/init first"
     DriverErrorTimed:
       description: >
         Fieldbus driver returned an error. Same body as `DriverError`, but carries the

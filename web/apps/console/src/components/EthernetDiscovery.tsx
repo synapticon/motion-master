@@ -36,11 +36,12 @@ export default function EthernetDiscovery({ onAdd }: { onAdd: (addresses: string
   const [durationMs, setDurationMs] = useState(String(DEFAULT_DURATION_MS));
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
+  const [wiredOnly, setWiredOnly] = useState(true);
   const networkAdaptersQuery = useQuery({
     // Its own key, so the network adapter list of the SOEM driver stays closed until its button
     // reads it.
-    queryKey: ['network-adapters', 'ethernet-discovery'],
-    queryFn: () => api.getNetworkAdapters(),
+    queryKey: ['network-adapters', 'ethernet-discovery', wiredOnly],
+    queryFn: () => api.getNetworkAdapters({ wiredOnly }),
   });
 
   const discovery = useMutation({
@@ -120,10 +121,14 @@ export default function EthernetDiscovery({ onAdd }: { onAdd: (addresses: string
             </option>
             {(networkAdaptersQuery.data?.data ?? []).map((a) => (
               <option key={a.macLinux} value={a.name}>
-                {a.description || a.name} ({a.macLinux})
+                {a.description || a.name} ({a.macLinux}){a.wired ? ' · wired' : ''}
               </option>
             ))}
           </select>
+          <label className="inline-flex items-center gap-2 text-xs text-grey-700 cursor-pointer mt-2">
+            <Checkbox checked={wiredOnly} onChange={setWiredOnly} />
+            Wired only: leave out the loopback, Wi-Fi and virtual adapters
+          </label>
         </div>
         <div>
           <label className={labelCls}>Discovery time (ms)</label>

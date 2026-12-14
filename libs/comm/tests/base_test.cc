@@ -3,12 +3,73 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "comm/fieldbus_driver.h"
 
 namespace mm::comm {
 namespace {
+
+// ---------------------------------------------------------------------------
+// isWiredLinuxAdapter
+// ---------------------------------------------------------------------------
+
+// A directory shaped like /sys/class/net/<name>, with a type and the entries the check looks for.
+class FakeSysfsDirectory {
+ public:
+  explicit FakeSysfsDirectory(int type)
+      : directory_(std::filesystem::temp_directory_path() /
+                   ("mm-sysfs-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)))) {
+    std::filesystem::create_directories(directory_);
+    std::ofstream(directory_ / "type") << type << "\n";
+  }
+  ~FakeSysfsDirectory() { std::filesystem::remove_all(directory_); }
+  FakeSysfsDirectory(const FakeSysfsDirectory&) = delete;
+  FakeSysfsDirectory& operator=(const FakeSysfsDirectory&) = delete;
+
+  FakeSysfsDirectory& with(const char* entry) {
+    std::filesystem::create_directories(directory_ / entry);
+    return *this;
+  }
+  const std::filesystem::path& directory() const { return directory_; }
+
+ private:
+  std::filesystem::path directory_;
+};
+
+TEST(IsWiredLinuxAdapterTest, AnEthernetDeviceIsWired) {
+  FakeSysfsDirectory adapter{1};
+  adapter.with("device");
+  EXPECT_TRUE(isWiredLinuxAdapter(adapter.directory()));
+}
+
+TEST(IsWiredLinuxAdapterTest, WiFiIsNotWired) {
+  FakeSysfsDirectory wireless{1};
+  wireless.with("device").with("wireless");
+  EXPECT_FALSE(isWiredLinuxAdapter(wireless.directory()));
+  FakeSysfsDirectory phy{1};
+  phy.with("device").with("phy80211");
+  EXPECT_FALSE(isWiredLinuxAdapter(phy.directory()));
+}
+
+TEST(IsWiredLinuxAdapterTest, AnEthernetAdapterWithNoDeviceIsVirtual) {
+  // A bridge such as docker0, or a veth.
+  FakeSysfsDirectory bridge{1};
+  EXPECT_FALSE(isWiredLinuxAdapter(bridge.directory()));
+}
+
+TEST(IsWiredLinuxAdapterTest, ALoopbackOrATunnelIsNotWired) {
+  FakeSysfsDirectory loopback{772};
+  EXPECT_FALSE(isWiredLinuxAdapter(loopback.directory()));
+  FakeSysfsDirectory tunnel{65534};
+  EXPECT_FALSE(isWiredLinuxAdapter(tunnel.directory()));
+}
+
+TEST(IsWiredLinuxAdapterTest, AMissingDirectoryIsNotWired) {
+  EXPECT_FALSE(isWiredLinuxAdapter("/nonexistent/mm-sysfs"));
+}
 
 // ---------------------------------------------------------------------------
 // isMacAddress

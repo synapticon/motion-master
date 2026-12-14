@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import PageHeader from '../components/PageHeader';
+import Checkbox from '../components/Checkbox';
 import ControlExplainer from '../components/ControlExplainer';
 import EthernetDiscovery from '../components/EthernetDiscovery';
 import { RequestTiming, requestTiming, type RequestTimingValue } from '../components/RequestTiming';
@@ -213,10 +214,14 @@ export default function FieldbusControlPage() {
     enabled: hasScanned,
   });
 
+  // The list stays closed until its button reads it. After that, a change of the checkbox reads it
+  // again.
+  const [wiredOnly, setWiredOnly] = useState(true);
+  const [networkAdaptersRequested, setNetworkAdaptersRequested] = useState(false);
   const networkAdaptersQuery = useQuery({
-    queryKey: ['network-adapters'],
-    queryFn: () => api.getNetworkAdapters(),
-    enabled: false,
+    queryKey: ['network-adapters', wiredOnly],
+    queryFn: () => api.getNetworkAdapters({ wiredOnly }),
+    enabled: networkAdaptersRequested,
   });
 
   const transitionMutation = useMutation({
@@ -427,12 +432,22 @@ export default function FieldbusControlPage() {
                       className={inputCls}
                     />
                     <button
-                      onClick={() => networkAdaptersQuery.refetch()}
+                      onClick={() => {
+                        if (networkAdaptersRequested) {
+                          void networkAdaptersQuery.refetch();
+                        } else {
+                          setNetworkAdaptersRequested(true);
+                        }
+                      }}
                       disabled={networkAdaptersQuery.isFetching}
                       className={`${btnOutline} w-full mt-2`}
                     >
                       {networkAdaptersQuery.isFetching ? 'Reading…' : 'Read Network Adapters'}
                     </button>
+                    <label className="inline-flex items-center gap-2 text-xs text-grey-700 cursor-pointer mt-2">
+                      <Checkbox checked={wiredOnly} onChange={setWiredOnly} />
+                      Wired only: leave out the loopback, Wi-Fi and virtual adapters
+                    </label>
                     {networkAdaptersQuery.isSuccess &&
                       networkAdaptersQuery.data.data.length === 0 && (
                         <p className="text-xs text-grey-600 mt-2">No network adapters found.</p>
@@ -448,6 +463,7 @@ export default function FieldbusControlPage() {
                               >
                                 <span>{a.description || a.name}</span>
                                 <span className="text-grey-500 ml-2 font-mono">{a.macLinux}</span>
+                                {a.wired && <span className="text-grey-500 ml-2">wired</span>}
                                 {a.description && (
                                   <span className="block text-grey-500 font-mono">{a.name}</span>
                                 )}

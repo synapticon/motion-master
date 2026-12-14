@@ -184,6 +184,20 @@ paths:
     get:
       summary: List the network adapters of the host
       operationId: getNetworkAdapters
+      parameters:
+        - name: wiredOnly
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            When `true`, list only the wired network adapters that are hardware, the ones a bus can
+            run on. This leaves out the loopback, Wi-Fi, bridges, tunnels and other virtual
+            adapters. On Linux, an adapter is wired when `/sys/class/net/<name>` gives type 1
+            (Ethernet), a `device` link and no `wireless` entry. On Windows, it is wired when its
+            type is Ethernet and Windows reports it as a hardware interface. On macOS, Wi-Fi counts
+            as wired, because its link layer reports Ethernet.
       responses:
         "200":
           description: Array of network adapters available on the host machine
@@ -193,7 +207,7 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [macLinux, macWindows, name, description]
+                  required: [macLinux, macWindows, name, description, wired]
                   properties:
                     macLinux:
                       type: string
@@ -215,6 +229,13 @@ paths:
                         Linux and macOS, where the interface name is the identification. Clients
                         must fall back to `name` when it is empty.
                       example: "Realtek USB GbE Family Controller"
+                    wired:
+                      type: boolean
+                      description: >
+                        True for a wired network adapter that is hardware, the kind a bus can run
+                        on. `wiredOnly=true` lists only these. The rule for each operating system is
+                        in the description of `wiredOnly`.
+                      example: true
   /api/ethernet/discovery:
     get:
       summary: Find the drives on a network adapter

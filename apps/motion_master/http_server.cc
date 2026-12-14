@@ -671,8 +671,12 @@ void HttpServer::run() {
     return response;
   });
 
-  router.get("/api/network-adapters", [](const mm::api::Request&) {
-    return mm::api::json(nlohmann::json(mm::comm::enumerateNetworkAdapters()));
+  router.get("/api/network-adapters", [](const mm::api::Request& req) {
+    auto networkAdapters = mm::comm::enumerateNetworkAdapters();
+    if (req.query("wiredOnly") == "true") {
+      std::erase_if(networkAdapters, [](const mm::comm::NetworkAdapter& a) { return !a.wired; });
+    }
+    return mm::api::json(nlohmann::json(networkAdapters));
   });
 
   // Waits for the whole discovery time, up to a minute, on a pool thread. It opens no connection to

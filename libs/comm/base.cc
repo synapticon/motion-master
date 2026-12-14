@@ -6,6 +6,8 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <regex>
@@ -33,6 +35,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <net/if_dl.h>
+#include <net/if_types.h>
 #include <netinet/in.h>
 #include <soem/soem.h>
 #include <sys/socket.h>
@@ -52,12 +55,22 @@
 
 namespace mm::comm {
 
+bool isWiredLinuxAdapter(const std::filesystem::path& sysfsDirectory) {
+  std::ifstream typeFile(sysfsDirectory / "type");
+  int type = 0;
+  if (!(typeFile >> type) || type != 1) {
+    return false;
+  }
+  std::error_code ec;
+  return std::filesystem::exists(sysfsDirectory / "device", ec) &&
+         !std::filesystem::exists(sysfsDirectory / "wireless", ec) &&
+         !std::filesystem::exists(sysfsDirectory / "phy80211", ec);
+}
+
 void to_json(nlohmann::json& j, const NetworkAdapter& a) {
   j = nlohmann::json{
-      {"macLinux", a.macLinux},
-      {"macWindows", a.macWindows},
-      {"name", a.name},
-      {"description", a.description},
+      {"macLinux", a.macLinux},       {"macWindows", a.macWindows}, {"name", a.name},
+      {"description", a.description}, {"wired", a.wired},
   };
 }
 
@@ -167,10 +180,20 @@ std::vector<NetworkAdapter> enumerateNetworkAdapters() {
         // Description, not FriendlyName: the former names the hardware ("Realtek USB GbE Family
         // Controller"), which is what identifies a network adapter in a fault report, while the
         // latter is whatever the user called the connection ("Ethernet 2").
+        // Ethernet and a hardware interface: Wi-Fi, loopback and tunnels have another IfType, and a
+        // virtual Ethernet adapter, such as one of Hyper-V or a VPN, is not a hardware interface.
+        bool wired = false;
+        if (pCurrAddresses->IfType == IF_TYPE_ETHERNET_CSMACD) {
+          MIB_IF_ROW2 row{};
+          row.InterfaceLuid = pCurrAddresses->Luid;
+          wired = GetIfEntry2(&row) == NO_ERROR &&
+                  row.InterfaceAndOperStatusFlags.HardwareInterface != FALSE;
+        }
         networkAdapters.push_back({.macLinux = mac,
                                    .macWindows = normalizeMac(mac, '-'),
                                    .name = name,
-                                   .description = toUtf8(pCurrAddresses->Description)});
+                                   .description = toUtf8(pCurrAddresses->Description),
+                                   .wired = wired});
         pCurrAddresses = pCurrAddresses->Next;
       }
     }
@@ -197,10 +220,13 @@ std::vector<NetworkAdapter> enumerateNetworkAdapters() {
       snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", hw[0], hw[1], hw[2], hw[3], hw[4],
                hw[5]);
       // No description: the interface name is the identification here (see NetworkAdapter).
+      // Wi-Fi reports IFT_ETHER too, and telling it apart needs SystemConfiguration, so it counts
+      // as wired here. A bridge has IFT_BRIDGE.
       networkAdapters.push_back({.macLinux = mac,
                                  .macWindows = normalizeMac(mac, '-'),
                                  .name = ifa->ifa_name,
-                                 .description = {}});
+                                 .description = {},
+                                 .wired = sdl->sdl_type == IFT_ETHER});
     }
     freeifaddrs(ifaddr);
   }
@@ -229,10 +255,12 @@ std::vector<NetworkAdapter> enumerateNetworkAdapters() {
     snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", hw[0], hw[1], hw[2], hw[3], hw[4],
              hw[5]);
     // SOEM fills adapter->desc with the interface name on Linux, so it would only repeat `name`.
-    networkAdapters.push_back({.macLinux = mac,
-                               .macWindows = normalizeMac(mac, '-'),
-                               .name = adapter->name,
-                               .description = {}});
+    networkAdapters.push_back(
+        {.macLinux = mac,
+         .macWindows = normalizeMac(mac, '-'),
+         .name = adapter->name,
+         .description = {},
+         .wired = isWiredLinuxAdapter(std::filesystem::path("/sys/class/net") / adapter->name)});
 
     adapter = adapter->next;
   }

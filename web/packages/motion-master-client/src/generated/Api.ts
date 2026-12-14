@@ -73,7 +73,16 @@ export class Api<
    * @summary List the network adapters of the host
    * @request GET:/api/network-adapters
    */
-  getNetworkAdapters = (params: RequestParams = {}) =>
+  getNetworkAdapters = (
+    query?: {
+      /**
+       * When `true`, list only the wired network adapters that are hardware, the ones a bus can run on. This leaves out the loopback, Wi-Fi, bridges, tunnels and other virtual adapters. On Linux, an adapter is wired when `/sys/class/net/<name>` gives type 1 (Ethernet), a `device` link and no `wireless` entry. On Windows, it is wired when its type is Ethernet and Windows reports it as a hardware interface. On macOS, Wi-Fi counts as wired, because its link layer reports Ethernet.
+       * @default false
+       */
+      wiredOnly?: boolean;
+    },
+    params: RequestParams = {},
+  ) =>
     this.request<
       {
         /**
@@ -96,11 +105,17 @@ export class Api<
          * @example "Realtek USB GbE Family Controller"
          */
         description: string;
+        /**
+         * True for a wired network adapter that is hardware, the kind a bus can run on. `wiredOnly=true` lists only these. The rule for each operating system is in the description of `wiredOnly`.
+         * @example true
+         */
+        wired: boolean;
       }[],
       any
     >({
       path: `/api/network-adapters`,
       method: "GET",
+      query: query,
       format: "json",
       ...params,
     });

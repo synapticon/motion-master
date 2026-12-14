@@ -99,7 +99,7 @@
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
       gap: 1px;
       width: 100%;
-      max-width: 680px;
+      max-width: 800px;
       background: #434343;
       border: 1px solid #434343;
     }
@@ -155,10 +155,29 @@
       line-height: 1.4;
     }
 
+    .more {
+      margin-top: 1.25rem;
+      width: 100%;
+      max-width: 800px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.5rem 1.5rem;
+      font-size: 0.8125rem;
+      color: #656565;
+    }
+
+    .more a {
+      color: #00849b;
+      text-decoration: none;
+    }
+
+    .more a:hover { color: #fafafa; }
+
     .notice {
       margin-top: 3rem;
       width: 100%;
-      max-width: 800px;
+      max-width: 920px;
       display: flex;
       flex-direction: column;
       gap: 0.75rem;
@@ -166,6 +185,7 @@
 
     .notice-row {
       display: flex;
+      justify-content: center;
       align-items: flex-start;
       gap: 0.625rem;
       font-size: 0.875rem;
@@ -221,7 +241,7 @@
         </svg>
       </div>
       <span class="card-title">Launch App</span>
-      <span class="card-desc">Connect to a running Motion Master instance and control your drives</span>
+      <span class="card-desc">Connect to a running Motion Master and control your drives</span>
     </a>
 
     <a class="card card--secondary" href="/docs">
@@ -232,7 +252,7 @@
         </svg>
       </div>
       <span class="card-title">Documentation</span>
-      <span class="card-desc">C++ API reference generated from source</span>
+      <span class="card-desc">C++ API reference generated from source code</span>
     </a>
 
     <a class="card card--secondary" href="/apps/console/reference/api-docs">
@@ -245,6 +265,11 @@
       <span class="card-title">API Reference</span>
       <span class="card-desc">OpenAPI / Swagger specification for the HTTP API</span>
     </a>
+  </div>
+
+  <div class="more">
+    <span><a href="https://oblac-drives.synapticon.com/">OBLAC Drives</a> &mdash; next-generation commissioning software for SOMANET servo drives</span>
+    <span><a href="/apps/glscope-demo/">glscope demo</a> &mdash; a WebGL2 chart for live and recorded time-series data</span>
   </div>
 
   <div class="notice">

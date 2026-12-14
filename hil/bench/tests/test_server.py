@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 import semver
@@ -9,6 +10,10 @@ import yaml
 
 import api_coverage
 from bench import Bench
+
+
+# The pattern of the log: "[2026-12-14 14:56:08.175] [info] message".
+_LOG_LINE = re.compile(r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\] \[[a-z]+\] ")
 
 
 def _server_timing_metrics(header: str) -> list[str]:
@@ -99,3 +104,19 @@ def test_get_system_info_answers_every_field_of_the_spec(bench: Bench, record_pr
     # The route reads no device, so it reports the time of the server and nothing else.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{body['osName']}, {body['cpuCores']} cores")
+
+
+def test_get_log_answers_the_lines_in_memory(bench: Bench, record_property):
+    response = bench.client.call("getLog", check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
+    # The bench fixture resets the server, which logs, so the log is never empty here.
+    lines = response.text.splitlines()
+    assert lines, "the log is empty"
+    # A message can hold a line break, so only the first line is sure to start with the pattern.
+    assert _LOG_LINE.match(lines[0]), lines[0]
+    assert response.text.endswith("\n")
+    # The route reads no device, so it reports the time of the server and nothing else.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    record_property("message", f"{len(lines)} lines, {len(response.content)} bytes")

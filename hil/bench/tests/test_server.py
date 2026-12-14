@@ -71,3 +71,31 @@ def test_get_started_config_answers_the_configuration_in_use(bench: Bench, recor
     # The route reads no device, so it reports the time of the server and nothing else.
     assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"file {body['file']}, cache {directories['userCache.directory']}")
+
+
+def test_get_system_info_answers_every_field_of_the_spec(bench: Bench, record_property):
+    response = bench.client.call("getSystemInfo", check=False)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Content-Type"] == "application/json"
+    body = response.json()
+    strings = [
+        "osName",
+        "kernel",
+        "architecture",
+        "hostname",
+        "cpuModel",
+        "container",
+        "dockerVersion",
+    ]
+    numbers = ["cpuCores", "totalMemoryBytes", "diskTotalBytes", "diskFreeBytes"]
+    assert sorted(body) == sorted(strings + numbers), body
+    for name in strings:
+        assert type(body[name]) is str, (name, body[name])
+    for name in numbers:
+        assert type(body[name]) is int, (name, body[name])
+    # Every host has a processor, so a count of 0 means the server could not read it.
+    assert body["cpuCores"] > 0
+    # The route reads no device, so it reports the time of the server and nothing else.
+    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    record_property("message", f"{body['osName']}, {body['cpuCores']} cores")

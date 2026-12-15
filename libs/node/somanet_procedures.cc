@@ -666,7 +666,7 @@ std::expected<void, std::string> writeFileWithRetry(DeviceManager& deviceManager
     // writing to a device that moved.
     const auto device = deviceManager.deviceAt(devicePosition);
     if (!device) {
-      return std::unexpected(std::format("device {} not found", devicePosition));
+      return std::unexpected(deviceNotFound(devicePosition).error());
     }
     const std::expected<void, FoeError> written = device->writeFile(filename, content);
     if (written) {

@@ -434,7 +434,7 @@ export class Api<
     this.request<
       Device,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -874,7 +874,7 @@ export class Api<
       DeviceParameter[],
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -906,7 +906,7 @@ export class Api<
       DeviceParameter[],
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -933,7 +933,7 @@ export class Api<
     this.request<
       DeviceParameter[],
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1049,7 +1049,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1095,7 +1095,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1131,7 +1131,7 @@ export class Api<
       ProcessDataWatchdog,
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1174,7 +1174,7 @@ export class Api<
       ProcessDataWatchdog,
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1207,7 +1207,7 @@ export class Api<
       PdoMapping,
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1239,7 +1239,7 @@ export class Api<
       PdoMapping,
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1268,7 +1268,7 @@ export class Api<
     this.request<
       Cia402Status,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1288,7 +1288,7 @@ export class Api<
     this.request<
       OperationModes,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1320,7 +1320,7 @@ export class Api<
     this.request<
       Cia402Status,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1357,7 +1357,7 @@ export class Api<
     this.request<
       Cia402Status,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1389,7 +1389,7 @@ export class Api<
     this.request<
       Cia402Status,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1426,7 +1426,7 @@ export class Api<
     this.request<
       void,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1468,7 +1468,7 @@ export class Api<
         value: number;
       },
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1489,7 +1489,7 @@ export class Api<
     this.request<
       ProcedureListing[],
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1565,7 +1565,7 @@ export class Api<
     this.request<
       Encoders,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1585,7 +1585,7 @@ export class Api<
     this.request<
       BrakeState,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1615,7 +1615,7 @@ export class Api<
     this.request<
       HrdRecording,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1648,7 +1648,7 @@ export class Api<
     this.request<
       BrakeState,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1681,7 +1681,7 @@ export class Api<
     this.request<
       BrakeState,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1714,7 +1714,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1757,7 +1757,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -1786,7 +1786,7 @@ export class Api<
     this.request<
       DeviceFile[],
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1809,7 +1809,7 @@ export class Api<
     this.request<
       HardwareDescription,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1870,7 +1870,7 @@ export class Api<
     this.request<
       ConfigFileView,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1894,7 +1894,7 @@ export class Api<
     this.request<
       FullFirmwareDescriptors,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1924,7 +1924,7 @@ export class Api<
     this.request<
       FirmwareCompatibility,
       void | {
-        /** @example "no device at that bus position" */
+        /** @example "no device at bus position 9" */
         error: string;
       }
     >({
@@ -1982,7 +1982,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2019,7 +2019,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2047,7 +2047,7 @@ export class Api<
       SlaveInformationInterface,
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2085,7 +2085,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2351,7 +2351,7 @@ export class Api<
       DeviceDiagnostics[],
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2392,7 +2392,7 @@ export class Api<
       DcSyncStatus[],
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2599,7 +2599,7 @@ export class Api<
       }[],
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2696,7 +2696,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2794,7 +2794,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {
@@ -2898,7 +2898,7 @@ export class Api<
       },
       | void
       | {
-          /** @example "no device at that bus position" */
+          /** @example "no device at bus position 9" */
           error: string;
         }
       | {

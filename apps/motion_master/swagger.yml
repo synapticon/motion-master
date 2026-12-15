@@ -5665,7 +5665,7 @@ components:
         error:
           type: string
           description: Why the request failed
-          example: "no device at that bus position"
+          example: "no device at bus position 9"
     Device:
       type: object
       required:
@@ -9857,7 +9857,7 @@ components:
             properties:
               error:
                 type: string
-                example: "no device at that bus position"
+                example: "no device at bus position 9"
     NoDriver:
       description: >
         No driver is open, so there is no bus to read or to command. Call `POST /api/init` first.

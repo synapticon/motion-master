@@ -303,7 +303,7 @@ class DeviceHandle {
 /// One wording, so every surface answers the same way. Converts to any
 /// @c std::expected<T, std::string>.
 inline std::unexpected<std::string> deviceNotFound(uint16_t slavePosition) {
-  return std::unexpected(std::format("device {} not found", slavePosition));
+  return std::unexpected(std::format("no device at bus position {}", slavePosition));
 }
 
 /// @brief Why reading or writing one parameter by its address failed.

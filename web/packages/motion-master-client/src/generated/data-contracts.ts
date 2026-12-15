@@ -15,7 +15,7 @@ type UtilRequiredKeys<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
 export interface ErrorBody {
   /**
    * Why the request failed
-   * @example "no device at that bus position"
+   * @example "no device at bus position 9"
    */
   error: string;
 }

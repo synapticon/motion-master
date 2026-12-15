@@ -98,6 +98,11 @@ std::optional<mm::api::Response> escUnavailable(const mm::node::DeviceManager& d
                         "it (SPoE)");
 }
 
+// The 404 of every route that finds no device at a bus position, so that each one names it.
+mm::api::Response noDevice(uint16_t position) {
+  return mm::api::notFound(std::format("no device at bus position {}", position));
+}
+
 // Runs @p fn against the device at @p position with the device set held stable for the whole call,
 // answering 404 when no device holds that position.
 //
@@ -115,7 +120,7 @@ mm::api::Response withDeviceOr404(mm::node::DeviceManager& deviceManager, uint16
                                   Fn&& fn) {
   const auto device = deviceManager.deviceAt(position);
   if (!device) {
-    return mm::api::notFound("no device at that bus position");
+    return noDevice(position);
   }
   return fn(*device);
 }
@@ -211,7 +216,7 @@ std::optional<mm::api::Response> unknownPosition(mm::node::DeviceManager& device
   if (unknown == positions.end()) {
     return std::nullopt;
   }
-  return mm::api::notFound(std::format("no device at bus position {}", *unknown));
+  return noDevice(*unknown);
 }
 
 // The body that POST /api/devices/state and POST /api/devices/state/transition share.
@@ -1337,7 +1342,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
                  auto r = deviceManager_.processDataWatchdog(*position);
@@ -1367,7 +1372,7 @@ void HttpServer::run() {
           return mm::api::badRequest("timeoutMs must not be negative");
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         const auto timeout = std::chrono::nanoseconds(std::llround(timeoutMs * 1e6));
         return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
@@ -1397,7 +1402,7 @@ void HttpServer::run() {
       settle = std::chrono::milliseconds(*settleMs);
     }
     if (!deviceManager_.hasDevice(*position)) {
-      return mm::api::notFound("no device at that bus position");
+      return noDevice(*position);
     }
     // Most of the round trip is the deliberate wait, which is what the fieldbus time reports.
     return mm::api::timed(
@@ -1416,7 +1421,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                // Read fresh over SDO, so the mailbox must be live: INIT/BOOT is a 409.
                return mm::api::timed(
@@ -1446,7 +1451,7 @@ void HttpServer::run() {
           return mm::api::badRequest(mapping.error());
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         // Both the write and the verifying read-back are on the wire, so both are timed.
         const auto t0 = std::chrono::steady_clock::now();
@@ -1464,8 +1469,7 @@ void HttpServer::run() {
         // request did not specify.
         const auto device = deviceManager_.deviceAt(*position);
         if (!device) {
-          return mm::api::withFieldbusTime(
-              mm::api::error("404 Not Found", "no device at that bus position"), elapsed());
+          return mm::api::withFieldbusTime(noDevice(*position), elapsed());
         }
         auto readBack = device->readPdoMapping();
         if (!readBack) {
@@ -1482,7 +1486,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                // A non-CiA402 device (or one whose OD is not yet enumerated) is a 409; the node
                // layer's message says which, and the device's isCia402 flag lets a client not ask.
@@ -1498,7 +1502,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&] { return mm::node::operationModes(deviceManager_, *position); },
@@ -1528,7 +1532,7 @@ void HttpServer::run() {
                       INT8_MIN, INT8_MAX));
                 }
                 if (!deviceManager_.hasDevice(*position)) {
-                  return mm::api::notFound("no device at that bus position");
+                  return noDevice(*position);
                 }
                 return mm::api::timed(
                     [&] {
@@ -1555,7 +1559,7 @@ void HttpServer::run() {
               "invalid command: use enable, disable, quickStop, or faultReset");
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         return mm::api::timed(
             [&] { return mm::node::runCia402Command(deviceManager_, *position, *command); },
@@ -1588,7 +1592,7 @@ void HttpServer::run() {
                           mm::node::cia402::toString(*target)));
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         return mm::api::timed(
             [&] { return mm::node::transitionToCia402State(deviceManager_, *position, *target); },
@@ -1615,7 +1619,7 @@ void HttpServer::run() {
         // take negative setpoints (reverse motion / regenerative torque).
         const auto value = body["value"].get<int32_t>();
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         return mm::api::timedResponse([&]() -> mm::api::Response {
           auto r = mm::node::setCia402Target(deviceManager_, *position, *kind, value);
@@ -1641,7 +1645,7 @@ void HttpServer::run() {
           }
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         return mm::api::timed(
             [&] { return mm::node::setCia402TargetToActual(deviceManager_, *position, kind); },
@@ -1660,7 +1664,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&] { return mm::node::brakeState(deviceManager_, *position); }, "409 Conflict");
@@ -1675,7 +1679,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed([&] { return mm::node::encoders(deviceManager_, *position); },
                                      "409 Conflict");
@@ -1706,7 +1710,7 @@ void HttpServer::run() {
               mm::node::somanet::toString(mm::node::somanet::HrdData::kSystemIdentificationData)));
         }
         if (!deviceManager_.hasDevice(*position)) {
-          return mm::api::notFound("no device at that bus position");
+          return noDevice(*position);
         }
         // CSV for the spreadsheet-and-script half of the audience: a full recording is ten
         // thousand rows, which is a file to open rather than JSON to read. Same read and the
@@ -1849,7 +1853,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
@@ -1923,7 +1927,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                const std::string filename = mm::api::percentDecode(req.parameter("filename"));
                return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
@@ -1946,7 +1950,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
@@ -1969,7 +1973,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timedResponse([&]() -> mm::api::Response {
                  auto model = mm::node::readPlantModel(deviceManager_, *position);
@@ -1994,7 +1998,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timedResponse([&]() -> mm::api::Response {
                  auto variant = mm::node::readIntegroVariant(deviceManager_, *position);
@@ -2016,7 +2020,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
@@ -2037,7 +2041,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("slavePosition must be a number");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
@@ -2069,7 +2073,7 @@ void HttpServer::run() {
                  return mm::api::badRequest("a 'filename' query parameter is required");
                }
                if (!deviceManager_.hasDevice(*position)) {
-                 return mm::api::notFound("no device at that bus position");
+                 return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
@@ -2093,7 +2097,7 @@ void HttpServer::run() {
                   return mm::api::badRequest("slavePosition must be a number");
                 }
                 if (!deviceManager_.hasDevice(*position)) {
-                  return mm::api::notFound("no device at that bus position");
+                  return noDevice(*position);
                 }
                 const auto readValues = req.query("readValues").value_or("");
                 const bool withValues = readValues == "true" || readValues == "1";
@@ -2118,7 +2122,7 @@ void HttpServer::run() {
                   return mm::api::badRequest("slavePosition must be a number");
                 }
                 if (!deviceManager_.hasDevice(*position)) {
-                  return mm::api::notFound("no device at that bus position");
+                  return noDevice(*position);
                 }
                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
                   if (auto r = deviceManager_.readAllDeviceParameters(*position); !r) {

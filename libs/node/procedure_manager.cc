@@ -84,9 +84,8 @@ std::expected<void, ProcedureError> ProcedureManager::startRun(uint16_t devicePo
   // landing between here and the insert below simply makes discardIfRescanned() collect the run on
   // a later pass.
   if (!deviceManager_.deviceAt(devicePosition)) {
-    return std::unexpected(
-        ProcedureError{.kind = ProcedureError::Kind::kUnknownDevice,
-                       .message = std::format("device {} not found", devicePosition)});
+    return std::unexpected(ProcedureError{.kind = ProcedureError::Kind::kUnknownDevice,
+                                          .message = deviceNotFound(devicePosition).error()});
   }
   const uint64_t topologyGeneration = deviceManager_.topologyGeneration();
 

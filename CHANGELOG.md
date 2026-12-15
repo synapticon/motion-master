@@ -30,6 +30,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - A number in a request body is checked against its range before it is used. Before, a number above the range wrapped: position 65537 named device 1, and state 65537 named INIT. A position is a whole number up to 65535, an AL state is 1, 2, 3, 4 or 8, and a `timeout` is a whole number of milliseconds from 0 to 2147483647. This holds for `POST /api/devices/state`, `POST /api/devices/state/transition`, `POST /api/devices/state/restart` and the rows of `POST /api/process-data/outputs`. The `timeoutMs` of `PUT /api/devices/{slavePosition}/watchdog` is at most 2147483647.
 - `POST /api/devices/state`, `POST /api/devices/state/transition` and `POST /api/devices/state/restart` take `timeoutMs` in place of `timeout`, so the field names its unit.
 - The `positions` query accepts a hex position such as `0x2`, as a path parameter does.
+- `POST /api/devices/state/restart` takes the body of the other two state routes, `{state, positions, timeoutMs}`. The field `target` is now `state`, and it is required: an empty body no longer restarts every device to OP. The route answers 409, not 500, when no scan found a device.
 - `POST /api/devices/state` and `POST /api/devices/state/transition` answer 409, not 500, when no scan found a device.
 - `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
 

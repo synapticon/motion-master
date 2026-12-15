@@ -687,7 +687,7 @@ export class MotionMasterClient {
     await this.ensureScanned();
     const who = positions?.length ? `[${positions.join(', ')}]` : 'all';
     log('restart device(s) %s -> %s', who, alStateName(target));
-    const body = positions?.length ? { target, positions } : { target };
+    const body = positions?.length ? { state: target, positions } : { state: target };
     const result = (await this.api.restartDevices(body)).data;
     if (!result.ok) {
       throw new StateError(notReached(result, result.step));

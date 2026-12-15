@@ -2822,14 +2822,14 @@ export class Api<
       ...params,
     });
   /**
-   * @description Commands one or more devices to INIT and then up to `target` one EtherCAT Application Layer state at a time: PREOP, SAFEOP, OP. A `target` of BOOT is INIT and then BOOT. Each step blocks until every targeted device arrives or the timeout elapses, and the walk stops at the first step a device does not reach. `step` is the last state commanded, and `devices` holds the settled state of every targeted device after it, each with a `reached` flag. `ok` is true only when `step` is `target` and every device reached it. A restart drops every targeted device out of process data exchange, so a drive that was enabled is disabled, and a monitoring reports null for it until it exchanges again. The body is optional: no body restarts every discovered device to OP (8). State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
+   * @description Commands one or more devices to INIT and then up to `state` one EtherCAT Application Layer state at a time: PREOP, SAFEOP, OP. A `state` of BOOT is INIT and then BOOT. Each step blocks until every targeted device arrives or the timeout elapses, and the walk stops at the first step a device does not reach. `step` is the last state commanded, and `devices` holds the settled state of every targeted device after it, each with a `reached` flag. `ok` is true only when `step` is `state` and every device reached it. A restart drops every targeted device out of process data exchange, so a drive that was enabled is disabled, and a monitoring reports null for it until it exchanges again. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
    *
    * @name RestartDevices
    * @summary Restart devices through INIT up to an AL state
    * @request POST:/api/devices/state/restart
    */
   restartDevices = (
-    data?: {
+    data: {
       /**
        * 1-based slave positions to restart. Omit or pass an empty array to restart all discovered devices.
        * @example [1,2]
@@ -2837,10 +2837,9 @@ export class Api<
       positions?: number[];
       /**
        * The EtherCAT AL state to end in (ETG.1000.6 AL control register encoding): 1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
-       * @default 8
        * @example 8
        */
-      target?: 1 | 2 | 3 | 4 | 8;
+      state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds, for each step
        * @min 0
@@ -2855,12 +2854,12 @@ export class Api<
     this.request<
       {
         /**
-         * True only when every targeted device reached `target`.
+         * True only when every targeted device reached `state`.
          * @example true
          */
         ok: boolean;
         /**
-         * The last AL state the restart commanded. It is `target` when every device arrived, and the state a device fell short of otherwise.
+         * The last AL state the restart commanded. It is `state` when every device arrived, and the state a device fell short of otherwise.
          * @example 8
          */
         step: 1 | 2 | 3 | 4 | 8;
@@ -2915,7 +2914,7 @@ export class Api<
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }

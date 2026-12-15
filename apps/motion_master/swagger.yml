@@ -4678,23 +4678,23 @@ paths:
       summary: Restart devices through INIT up to an AL state
       operationId: restartDevices
       description: >
-        Commands one or more devices to INIT and then up to `target` one EtherCAT Application
-        Layer state at a time: PREOP, SAFEOP, OP. A `target` of BOOT is INIT and then BOOT.
+        Commands one or more devices to INIT and then up to `state` one EtherCAT Application
+        Layer state at a time: PREOP, SAFEOP, OP. A `state` of BOOT is INIT and then BOOT.
         Each step blocks until every targeted device arrives or the timeout elapses, and the walk
         stops at the first step a device does not reach. `step` is the last state commanded, and
         `devices` holds the settled state of every targeted device after it, each with a `reached`
-        flag. `ok` is true only when `step` is `target` and every device reached it.
+        flag. `ok` is true only when `step` is `state` and every device reached it.
         A restart drops every targeted device out of process data exchange, so a drive that was
         enabled is disabled, and a monitoring reports null for it until it exchanges again.
-        The body is optional: no body restarts every discovered device to OP (8).
         State values are the standard AL state register encodings from ETG.1000.6:
         1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [state]
               properties:
                 positions:
                   type: array
@@ -4706,10 +4706,9 @@ paths:
                     1-based slave positions to restart. Omit or pass an empty array
                     to restart all discovered devices.
                   example: [1, 2]
-                target:
+                state:
                   type: integer
                   enum: [1, 2, 3, 4, 8]
-                  default: 8
                   description: >
                     The EtherCAT AL state to end in (ETG.1000.6 AL control register encoding):
                     1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
@@ -4725,7 +4724,7 @@ paths:
         "200":
           description: >
             The restart ran and the settled state of each targeted device after its last step
-            was read back. `ok` is true only when every device reached `target`; otherwise
+            was read back. `ok` is true only when every device reached `state`; otherwise
             `step` says where the restart stopped and `devices` which device fell short and why.
           headers:
             Server-Timing:
@@ -4738,13 +4737,13 @@ paths:
                 properties:
                   ok:
                     type: boolean
-                    description: True only when every targeted device reached `target`.
+                    description: True only when every targeted device reached `state`.
                     example: true
                   step:
                     type: integer
                     enum: [1, 2, 3, 4, 8]
                     description: >
-                      The last AL state the restart commanded. It is `target` when every device
+                      The last AL state the restart commanded. It is `state` when every device
                       arrived, and the state a device fell short of otherwise.
                     example: 8
                   devices:
@@ -4806,7 +4805,7 @@ paths:
                           example: true
         "400":
           description: >
-            The body is malformed, `target` is not a valid AL state value, a position is not a
+            The body is malformed, `state` is not a valid AL state value, a position is not a
             whole number up to 65535, or `timeoutMs` is not a whole number from 0 to 2147483647.
         "409":
           description: >
@@ -4814,6 +4813,7 @@ paths:
             PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to change it from
             Motion Master.
             Or no driver is open, and the answer says to call `POST /api/init` first.
+            Or no scan found a device, and the answer says to call `POST /api/scan` first.
           content:
             application/json:
               schema:
@@ -4826,7 +4826,7 @@ paths:
         "404":
           $ref: "#/components/responses/NoDevice"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
 
   /api/devices:
     get:

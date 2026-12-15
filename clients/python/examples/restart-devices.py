@@ -33,7 +33,7 @@ def main():
     client.init()
     client.ensure_scanned()
 
-    body = {"target": AL_STATES[args.state]}
+    body = {"state": AL_STATES[args.state]}
     if args.slave:
         body["positions"] = [args.slave]
     result = client.call("restartDevices", body=body).json()

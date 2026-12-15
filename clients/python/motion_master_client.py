@@ -1134,7 +1134,7 @@ class MotionMasterClient:
         Raises StateError when a device does not reach a step.
         """
         self.ensure_scanned()
-        body = {"target": target}
+        body = {"state": target}
         if positions:
             body["positions"] = list(positions)
         log.info("restart device(s) %s -> %s", positions or "all", AlState(target).name)

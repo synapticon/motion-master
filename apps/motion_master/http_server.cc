@@ -240,7 +240,8 @@ std::optional<mm::comm::AlState> parseAlState(const nlohmann::json& value) {
   return std::nullopt;
 }
 
-// The body that POST /api/devices/state and POST /api/devices/state/transition share.
+// The body that the three state routes share: POST /api/devices/state, .../transition and
+// .../restart.
 struct StateRequest {
   mm::comm::AlState state;
   std::vector<uint16_t> positions;
@@ -2438,62 +2439,28 @@ void HttpServer::run() {
                 });
               });
 
+  // The walk through INIT to the requested state. The body is the one of the other two routes.
   router.post(
       "/api/devices/state/restart", [this](const mm::api::Request& req) -> mm::api::Response {
         if (auto refused = driverUnavailable(deviceManager_); refused) {
           return *refused;
         }
-        // The body is optional: no body restarts every device to OP.
-        nlohmann::json body = nlohmann::json::object();
-        if (!req.body().empty()) {
-          body = nlohmann::json::parse(req.body(), nullptr, false);
-          if (body.is_discarded() || !body.is_object()) {
-            return mm::api::badRequest(R"(body must be {"target": <AL state>, ...} or empty)");
-          }
-        }
-        auto target = mm::comm::AlState::Op;
-        if (body.contains("target")) {
-          const auto parsed = parseAlState(body["target"]);
-          if (!parsed) {
-            return mm::api::badRequest(
-                "invalid target: use 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), or 8 (OP)");
-          }
-          target = *parsed;
-        }
-        auto positions = mm::core::readPositions(body, "positions");
-        if (!positions) {
-          return mm::api::badRequest(positions.error());
-        }
-        const auto timeout = mm::core::readMillis(body, "timeoutMs", kDefaultStateTimeout,
-                                                  std::chrono::milliseconds(0), kMaxTimeout);
-        if (!timeout) {
-          return mm::api::badRequest(timeout.error());
-        }
-        if (auto unknown = unknownPosition(deviceManager_, *positions); unknown) {
-          return *unknown;
-        }
-        if (auto refusal = deviceManager_.stateChangeRefusal(); refusal) {
-          return mm::api::error("409 Conflict", *refusal);
+        auto request = parseStateRequest(req, deviceManager_);
+        if (!request) {
+          return request.error();
         }
         return mm::api::timedResponse([&]() -> mm::api::Response {
-          auto outcome = deviceManager_.restartToState(*positions, target, *timeout);
+          auto outcome =
+              deviceManager_.restartToState(request->positions, request->state, request->timeout);
           if (!outcome) {
             return mm::api::error("500 Internal Server Error", outcome.error());
           }
-          // The same shape as POST /api/devices/state, plus the step the restart stopped at. "ok"
-          // is true only when that step is the target and every device reached it.
-          const auto step = static_cast<uint16_t>(outcome->step);
-          bool allReached = step == static_cast<uint16_t>(target);
-          nlohmann::json devices = nlohmann::json::array();
-          for (const auto& info : outcome->states) {
-            const bool reached = !info.error && info.alState == step;
-            allReached = allReached && reached;
-            nlohmann::json entry = info;
-            entry["reached"] = reached;
-            devices.push_back(std::move(entry));
-          }
-          return mm::api::json(
-              nlohmann::json{{"ok", allReached}, {"step", step}, {"devices", devices}});
+          // "reached" is about the step the restart stopped at, and "ok" is true only when
+          // that step is the requested state and every device reached it.
+          auto result = stateChangeResult(outcome->states, outcome->step);
+          result["ok"] = result["ok"].get<bool>() && outcome->step == request->state;
+          result["step"] = static_cast<uint16_t>(outcome->step);
+          return mm::api::json(result);
         });
       });
 

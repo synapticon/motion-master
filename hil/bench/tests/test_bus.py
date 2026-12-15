@@ -249,8 +249,8 @@ def test_restart_takes_every_device_through_init(bench: Bench, record_property):
     bench.client.init()
     bench.client.restart(AlState.INIT)
     count = len(bench.description.devices)
-    # Device 2 starts in SAFEOP, so the restart must take it down to INIT before the climb.
-    bench.client.call("transitionToState", body={"state": AlState.SAFEOP, "positions": [2]})
+    # Device 2 starts in PREOP, so the restart must take it down to INIT before the climb.
+    bench.client.call("changeState", body={"state": AlState.PREOP, "positions": [2]})
 
     response = bench.client.call("restartDevices", body={"state": AlState.PREOP})
     after = _al_states(bench)

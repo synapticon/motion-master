@@ -236,19 +236,38 @@ def test_a_single_step_refuses_an_illegal_transition(bench: Bench, record_proper
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.INIT)
+    count = len(bench.description.devices)
 
     # INIT to OP is three transitions, so the single step refuses it and commands nothing.
     illegal = bench.client.call("changeState", body={"state": AlState.OP}, check=False)
     after_illegal = _al_states(bench)
+    # A body that breaks a rule answers 400 and commands nothing either.
+    bodies = {
+        "position above 65535": {"state": AlState.PREOP, "positions": [65537]},
+        "position not a number": {"state": AlState.PREOP, "positions": ["a"]},
+        "negative timeout": {"state": AlState.PREOP, "timeoutMs": -1},
+    }
+    refused = {
+        name: bench.client.call("changeState", body=b, check=False) for name, b in bodies.items()
+    }
+    after_refused = _al_states(bench)
+    one = bench.client.call("changeState", body={"state": AlState.PREOP, "positions": [2]})
+    after_one = _al_states(bench)
     legal = bench.client.call("changeState", body={"state": AlState.PREOP}, check=False)
 
     assert illegal.status_code == 409, illegal.text
-    assert after_illegal == [AlState.INIT] * len(bench.description.devices)
+    assert after_illegal == [AlState.INIT] * count
+    for name, response in refused.items():
+        assert response.status_code == 400, (name, response.text)
+    assert after_refused == [AlState.INIT] * count
+    assert [d["slavePosition"] for d in one.json()["devices"]] == [2]
+    assert after_one == [AlState.PREOP if p == 2 else AlState.INIT for p in range(1, count + 1)]
     assert legal.status_code == 200, legal.text
     assert legal.json()["ok"], legal.json()
+    assert all(d["reached"] for d in legal.json()["devices"]), legal.json()
+    assert "fieldbus" in server_timing_metrics(legal.headers["Server-Timing"])
     record_property(
         "message",
-        f"INIT to {AlState.OP.name} answered 409 and moved no device;"
-        f" INIT to {AlState.PREOP.name} answered 200",
+        f"INIT to {AlState.OP.name} answered 409, {len(bodies)} bad bodies answered 400,"
+        f" device 2 alone reached {AlState.PREOP.name}, then every device did",
     )
-

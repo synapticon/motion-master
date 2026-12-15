@@ -1164,6 +1164,7 @@ export class Api<
        * Desired watchdog timeout in milliseconds; 0 disables the watchdog
        * @format double
        * @min 0
+       * @max 2147483647
        * @example 200
        */
       timeoutMs: number;
@@ -2641,10 +2642,12 @@ export class Api<
       state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>
@@ -2706,7 +2709,7 @@ export class Api<
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -2719,7 +2722,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Brings one or more devices to the requested EtherCAT Application Layer state, one legal transition at a time, and blocks until the walk ends. The AL state machine climbs one state at a time, may drop any number of states at once, and enters and leaves BOOT only through INIT, so a request for OP takes a device in INIT through PREOP and SAFEOP, and a device in BOOT through INIT first. Each device walks from the state it is in. Each step waits up to `timeout` for its devices, and the walk stops at the first step a device does not reach. A device already in the requested state is commanded there once, which acknowledges an AL error it holds. The settled state of every targeted device is then read back and returned in `devices`, each with a `reached` flag; `ok` is true only when every device reached the target. A device that did not reach it carries an `alStatusCode` explaining why. A device that does not answer at its address is not commanded, so the request does not wait out the timeout for it. Its `reachability` says why, and the other devices are still commanded. Omit `positions` or pass an empty array to target all discovered devices. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
+   * @description Brings one or more devices to the requested EtherCAT Application Layer state, one legal transition at a time, and blocks until the walk ends. The AL state machine climbs one state at a time, may drop any number of states at once, and enters and leaves BOOT only through INIT, so a request for OP takes a device in INIT through PREOP and SAFEOP, and a device in BOOT through INIT first. Each device walks from the state it is in. Each step waits up to `timeoutMs` for its devices, and the walk stops at the first step a device does not reach. A device already in the requested state is commanded there once, which acknowledges an AL error it holds. The settled state of every targeted device is then read back and returned in `devices`, each with a `reached` flag; `ok` is true only when every device reached the target. A device that did not reach it carries an `alStatusCode` explaining why. A device that does not answer at its address is not commanded, so the request does not wait out the timeout for it. Its `reachability` says why, and the other devices are still commanded. Omit `positions` or pass an empty array to target all discovered devices. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
    *
    * @name TransitionToState
    * @summary Walk devices to an EtherCAT AL state
@@ -2739,10 +2742,12 @@ export class Api<
       state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds, for each step
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>
@@ -2804,7 +2809,7 @@ export class Api<
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -2838,10 +2843,12 @@ export class Api<
       target?: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds, for each step
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>

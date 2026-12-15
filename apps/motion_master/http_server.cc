@@ -34,6 +34,7 @@
 #include "comm/object_data_types.h"
 #include "comm/sdo_abort_codes.h"
 #include "comm/sii.h"
+#include "core/json_number.h"
 #include "core/system_info.h"
 #include "core/user_cache.h"
 #include "etg/eni.h"
@@ -162,13 +163,11 @@ std::expected<std::vector<uint16_t>, std::string> parsePositions(const mm::api::
   // trailing "1,2," are all rejected — an empty token is not a position, and a client emitting one
   // has a bug worth reporting rather than absorbing.
   for (const auto part : std::views::split(std::string_view(*raw), ',')) {
-    const std::string_view token(part);
-    uint16_t position{};
-    auto [ptr, ec] = std::from_chars(token.data(), token.data() + token.size(), position);
-    if (ec != std::errc() || ptr != token.data() + token.size()) {
+    const auto position = mm::api::Request::parseNumber<uint16_t>(std::string_view(part));
+    if (!position) {
       return std::unexpected("'positions' must be a comma-separated list of numbers, e.g. 1,2");
     }
-    positions.push_back(position);
+    positions.push_back(*position);
   }
   return positions;
 }
@@ -219,44 +218,64 @@ std::optional<mm::api::Response> unknownPosition(mm::node::DeviceManager& device
   return noDevice(*unknown);
 }
 
+// The longest wait a request may ask for. The limit keeps the value in a signed 32-bit number of
+// milliseconds, which every client can send.
+constexpr std::chrono::milliseconds kMaxTimeout{std::numeric_limits<int32_t>::max()};
+// How long a state change waits for the devices when the request does not say.
+constexpr std::chrono::milliseconds kDefaultStateTimeout{5000};
+
+// An AL state that a client may command. The AL Control register of ETG.1000.6 knows these five,
+// and bit 4 of a larger value would acknowledge an error rather than name a state.
+std::optional<mm::comm::AlState> parseAlState(const nlohmann::json& value) {
+  using S = mm::comm::AlState;
+  const auto number = mm::core::wholeNumberUpTo(value, std::numeric_limits<uint16_t>::max());
+  if (!number) {
+    return std::nullopt;
+  }
+  for (const S state : {S::Init, S::PreOp, S::Boot, S::SafeOp, S::Op}) {
+    if (*number == static_cast<uint64_t>(state)) {
+      return state;
+    }
+  }
+  return std::nullopt;
+}
+
 // The body that POST /api/devices/state and POST /api/devices/state/transition share.
 struct StateRequest {
   mm::comm::AlState state;
   std::vector<uint16_t> positions;
-  std::chrono::milliseconds timeout{5000};
+  std::chrono::milliseconds timeout{kDefaultStateTimeout};
 };
 
 // Parses a StateRequest, or answers 400 for a malformed body, 404 for an unknown position, and 409
-// when the driver refuses every state change.
+// when no scan found a device or the driver refuses every state change.
 std::expected<StateRequest, mm::api::Response> parseStateRequest(
     const mm::api::Request& req, mm::node::DeviceManager& deviceManager) {
   const auto body = nlohmann::json::parse(req.body(), nullptr, false);
-  if (body.is_discarded() || !body.contains("state") || !body["state"].is_number_unsigned()) {
+  if (body.is_discarded() || !body.is_object() || !body.contains("state")) {
     return std::unexpected(mm::api::badRequest(R"(body must be {"state": <AL state>, ...})"));
   }
-  const auto requested = body["state"].get<uint16_t>();
-  using S = mm::comm::AlState;
-  if (requested != static_cast<uint16_t>(S::Init) && requested != static_cast<uint16_t>(S::PreOp) &&
-      requested != static_cast<uint16_t>(S::Boot) &&
-      requested != static_cast<uint16_t>(S::SafeOp) && requested != static_cast<uint16_t>(S::Op)) {
+  const auto state = parseAlState(body["state"]);
+  if (!state) {
     return std::unexpected(mm::api::badRequest(
         "invalid state: use 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), or 8 (OP)"));
   }
-  StateRequest request{.state = static_cast<S>(requested), .positions = {}};
-  if (body.contains("positions")) {
-    if (!body["positions"].is_array()) {
-      return std::unexpected(mm::api::badRequest("'positions' must be an array of bus positions"));
-    }
-    request.positions = body["positions"].get<std::vector<uint16_t>>();
+  auto positions = mm::core::readPositions(body, "positions");
+  if (!positions) {
+    return std::unexpected(mm::api::badRequest(positions.error()));
+  }
+  auto timeout = mm::core::readMillis(body, "timeoutMs", kDefaultStateTimeout,
+                                      std::chrono::milliseconds(0), kMaxTimeout);
+  if (!timeout) {
+    return std::unexpected(mm::api::badRequest(timeout.error()));
+  }
+  StateRequest request{.state = *state, .positions = std::move(*positions), .timeout = *timeout};
+  if (deviceManager.deviceSet()->devices.empty()) {
+    return std::unexpected(
+        mm::api::error("409 Conflict", "no devices — call POST /api/scan first"));
   }
   if (auto unknown = unknownPosition(deviceManager, request.positions); unknown) {
     return std::unexpected(std::move(*unknown));
-  }
-  if (body.contains("timeout")) {
-    if (!body["timeout"].is_number_integer()) {
-      return std::unexpected(mm::api::badRequest("'timeout' must be a number of milliseconds"));
-    }
-    request.timeout = std::chrono::milliseconds(body["timeout"].get<int>());
   }
   // A driver that refuses every state change is a conflict with how the bus is configured, not a
   // failure of the request.
@@ -370,19 +389,22 @@ std::expected<std::vector<mm::node::OutputStageRequest>, std::string> parseOutpu
       return std::unexpected<std::string>(
           "each entry must be [slavePosition, index, subindex, value]");
     }
-    if (!row[0].is_number_unsigned() || !row[1].is_number_unsigned() ||
-        !row[2].is_number_unsigned()) {
+    const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
+    const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
+    const auto subindex = mm::core::wholeNumberUpTo(row[2], std::numeric_limits<uint8_t>::max());
+    if (!position || !index || !subindex) {
       return std::unexpected<std::string>(
-          "slavePosition, index, and subindex must be non-negative integers");
+          "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
+          "255");
     }
     auto value = parseParameterValue(row[3]);
     if (!value) {
       return std::unexpected(value.error());
     }
     mm::node::OutputStageRequest req;
-    req.slavePosition = row[0].get<uint16_t>();
-    req.index = row[1].get<uint16_t>();
-    req.subindex = row[2].get<uint8_t>();
+    req.slavePosition = static_cast<uint16_t>(*position);
+    req.index = static_cast<uint16_t>(*index);
+    req.subindex = static_cast<uint8_t>(*subindex);
     req.value = std::move(*value);
     requests.push_back(std::move(req));
   }
@@ -1368,8 +1390,9 @@ void HttpServer::run() {
           return mm::api::badRequest(R"(body must be {"timeoutMs": <milliseconds>})");
         }
         const double timeoutMs = body["timeoutMs"].get<double>();
-        if (timeoutMs < 0) {
-          return mm::api::badRequest("timeoutMs must not be negative");
+        // Fractions of a millisecond are allowed, because the device rounds to its tick base.
+        if (timeoutMs < 0 || timeoutMs > static_cast<double>(kMaxTimeout.count())) {
+          return mm::api::badRequest("timeoutMs must be from 0 to 2147483647");
         }
         if (!deviceManager_.hasDevice(*position)) {
           return noDevice(*position);
@@ -2428,50 +2451,39 @@ void HttpServer::run() {
             return mm::api::badRequest(R"(body must be {"target": <AL state>, ...} or empty)");
           }
         }
-        using S = mm::comm::AlState;
-        auto target = static_cast<uint16_t>(S::Op);
+        auto target = mm::comm::AlState::Op;
         if (body.contains("target")) {
-          if (!body["target"].is_number_unsigned()) {
-            return mm::api::badRequest("'target' must be an AL state number");
+          const auto parsed = parseAlState(body["target"]);
+          if (!parsed) {
+            return mm::api::badRequest(
+                "invalid target: use 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), or 8 (OP)");
           }
-          target = body["target"].get<uint16_t>();
+          target = *parsed;
         }
-        if (target != static_cast<uint16_t>(S::Init) && target != static_cast<uint16_t>(S::PreOp) &&
-            target != static_cast<uint16_t>(S::Boot) &&
-            target != static_cast<uint16_t>(S::SafeOp) && target != static_cast<uint16_t>(S::Op)) {
-          return mm::api::badRequest(
-              "invalid target: use 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), or 8 (OP)");
+        auto positions = mm::core::readPositions(body, "positions");
+        if (!positions) {
+          return mm::api::badRequest(positions.error());
         }
-        std::vector<uint16_t> positions;
-        if (body.contains("positions")) {
-          if (!body["positions"].is_array()) {
-            return mm::api::badRequest("'positions' must be an array of bus positions");
-          }
-          positions = body["positions"].get<std::vector<uint16_t>>();
+        const auto timeout = mm::core::readMillis(body, "timeoutMs", kDefaultStateTimeout,
+                                                  std::chrono::milliseconds(0), kMaxTimeout);
+        if (!timeout) {
+          return mm::api::badRequest(timeout.error());
         }
-        if (auto unknown = unknownPosition(deviceManager_, positions); unknown) {
+        if (auto unknown = unknownPosition(deviceManager_, *positions); unknown) {
           return *unknown;
-        }
-        int timeoutMs = 5000;
-        if (body.contains("timeout")) {
-          if (!body["timeout"].is_number_integer()) {
-            return mm::api::badRequest("'timeout' must be a number of milliseconds");
-          }
-          timeoutMs = body["timeout"].get<int>();
         }
         if (auto refusal = deviceManager_.stateChangeRefusal(); refusal) {
           return mm::api::error("409 Conflict", *refusal);
         }
         return mm::api::timedResponse([&]() -> mm::api::Response {
-          auto outcome = deviceManager_.restartToState(positions, static_cast<S>(target),
-                                                       std::chrono::milliseconds(timeoutMs));
+          auto outcome = deviceManager_.restartToState(*positions, target, *timeout);
           if (!outcome) {
             return mm::api::error("500 Internal Server Error", outcome.error());
           }
           // The same shape as POST /api/devices/state, plus the step the restart stopped at. "ok"
           // is true only when that step is the target and every device reached it.
           const auto step = static_cast<uint16_t>(outcome->step);
-          bool allReached = step == target;
+          bool allReached = step == static_cast<uint16_t>(target);
           nlohmann::json devices = nlohmann::json::array();
           for (const auto& info : outcome->states) {
             const bool reached = !info.error && info.alState == step;

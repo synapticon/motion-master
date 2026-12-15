@@ -18,6 +18,7 @@ endif()
 add_library(
   core STATIC
   base64.cc
+  json_number.cc
   version.cc
   system_info.cc
   platform.cc

@@ -33,6 +33,7 @@
 #include "comm/foe_error.h"
 #include "comm/sii.h"
 #include "core/base64.h"
+#include "core/json_number.h"
 #include "core/platform.h"
 #include "core/user_cache.h"
 #include "node/cia402_drive_objects.h"
@@ -129,31 +130,6 @@ constexpr auto kHrdPollInterval = std::chrono::milliseconds(100);
 // parameter description cannot disagree about them.
 constexpr int64_t kMinByte = 0;
 constexpr int64_t kMaxByte = 0xFF;
-
-// Reads an optional millisecond field, defaulting to what the request already holds.
-std::expected<std::chrono::milliseconds, std::string> readMillis(const nlohmann::json& body,
-                                                                 const char* field,
-                                                                 std::chrono::milliseconds fallback,
-                                                                 std::chrono::milliseconds min,
-                                                                 std::chrono::milliseconds max) {
-  auto it = body.find(field);
-  if (it == body.end() || it->is_null()) {
-    return fallback;
-  }
-  // is_number_integer accepts signed as well as unsigned, for the reason readByte gives below: a
-  // body built in C++ from an int literal is signed, and rejecting that would be an accident of how
-  // the object was made rather than anything about the value. The range check rejects a negative.
-  if (!it->is_number_integer()) {
-    return std::unexpected(
-        std::format("'{}' must be a non-negative whole number of milliseconds", field));
-  }
-  const std::chrono::milliseconds value{it->get<int64_t>()};
-  if (value < min || value > max) {
-    return std::unexpected(
-        std::format("'{}' must be between {} and {} ms", field, min.count(), max.count()));
-  }
-  return value;
-}
 
 // Reads a byte-valued field. A @p fallback of nullopt makes the field required, which is the one
 // case a client cannot recover from by guessing: there is no register address worth defaulting to.
@@ -898,14 +874,14 @@ std::expected<OsCommandRequest, std::string> parseOsCommandRequest(const nlohman
     request.command.push_back(static_cast<uint8_t>(byte.get<uint64_t>()));
   }
 
-  auto timeout = readMillis(body, "timeoutMs", request.timeout, kMinTimeout, kMaxTimeout);
+  auto timeout = mm::core::readMillis(body, "timeoutMs", request.timeout, kMinTimeout, kMaxTimeout);
   if (!timeout) {
     return std::unexpected(timeout.error());
   }
   request.timeout = *timeout;
 
-  auto pollInterval =
-      readMillis(body, "pollIntervalMs", request.pollInterval, kMinPollInterval, kMaxPollInterval);
+  auto pollInterval = mm::core::readMillis(body, "pollIntervalMs", request.pollInterval,
+                                           kMinPollInterval, kMaxPollInterval);
   if (!pollInterval) {
     return std::unexpected(pollInterval.error());
   }
@@ -3442,8 +3418,9 @@ std::expected<HrdStreamingRequest, std::string> parseHrdStreamingRequest(
   // Bounded by the chosen format's own limit, not by one shared ceiling — the same two limits the
   // drive applies, checked here so the answer is a 400 naming the limit for the data chosen rather
   // than a run that fails on its first step.
-  auto milliseconds = readMillis(body, "durationMs", request.duration, std::chrono::milliseconds(1),
-                                 somanet::maxHrdStreamDuration(request.data));
+  auto milliseconds =
+      mm::core::readMillis(body, "durationMs", request.duration, std::chrono::milliseconds(1),
+                           somanet::maxHrdStreamDuration(request.data));
   if (!milliseconds) {
     return std::unexpected(milliseconds.error());
   }
@@ -4084,8 +4061,8 @@ std::expected<FirmwareLatencyRequest, std::string> parseFirmwareLatencyRequest(
     request.latency = *parsed;
   }
 
-  auto duration = readMillis(body, "durationMs", request.duration, kMinFirmwareLatencyDuration,
-                             kMaxFirmwareLatencyDuration);
+  auto duration = mm::core::readMillis(body, "durationMs", request.duration,
+                                       kMinFirmwareLatencyDuration, kMaxFirmwareLatencyDuration);
   if (!duration) {
     return std::unexpected(duration.error());
   }
@@ -5462,8 +5439,8 @@ std::expected<OpenLoopFieldControlRequest, std::string> parseOpenLoopFieldContro
   }
   move.fieldLengthPerMille = static_cast<int32_t>(*length);
   move.fieldLengthRatePerMillePerSecond = static_cast<int32_t>(*rate);
-  auto timeout = readMillis(body, "timeoutMs", request.timeout, kOpenLoopFieldMinTimeout,
-                            kOpenLoopFieldMaxTimeout);
+  auto timeout = mm::core::readMillis(body, "timeoutMs", request.timeout, kOpenLoopFieldMinTimeout,
+                                      kOpenLoopFieldMaxTimeout);
   if (!timeout) {
     return std::unexpected(timeout.error());
   }

@@ -1851,6 +1851,7 @@ paths:
                   type: number
                   format: double
                   minimum: 0
+                  maximum: 2147483647
                   description: Desired watchdog timeout in milliseconds; 0 disables the watchdog
                   example: 200
       responses:
@@ -4394,6 +4395,7 @@ paths:
                   items:
                     type: integer
                     minimum: 1
+                    maximum: 65535
                   description: >
                     1-based slave positions to target. Omit or pass an empty array
                     to target all discovered devices.
@@ -4405,8 +4407,10 @@ paths:
                     Target EtherCAT AL state (ETG.1000.6 AL control register encoding):
                     1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
                   example: 8
-                timeout:
+                timeoutMs:
                   type: integer
+                  minimum: 0
+                  maximum: 2147483647
                   description: Maximum time to wait for all devices, in milliseconds
                   default: 5000
                   example: 5000
@@ -4487,7 +4491,9 @@ paths:
                             (error clear and alState equal to the requested state).
                           example: true
         "400":
-          description: Request body is malformed or `state` is not a valid AL state value
+          description: >
+            The body is malformed, `state` is not a valid AL state value, a position is not a
+            whole number up to 65535, or `timeoutMs` is not a whole number from 0 to 2147483647.
         "409":
           description: >
             The AL state machine does not allow the transition for a targeted device, and no
@@ -4495,6 +4501,7 @@ paths:
             Monitor mode, the PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to
             change it from Motion Master.
             Or no driver is open, and the answer says to call `POST /api/init` first.
+            Or no scan found a device, and the answer says to call `POST /api/scan` first.
           content:
             application/json:
               schema:
@@ -4509,7 +4516,7 @@ paths:
         "404":
           $ref: "#/components/responses/NoDevice"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
 
   /api/devices/state/transition:
     post:
@@ -4521,7 +4528,7 @@ paths:
         state at a time, may drop any number of states at once, and enters and leaves BOOT only
         through INIT, so a request for OP takes a device in INIT through PREOP and SAFEOP, and
         a device in BOOT through INIT first. Each device walks from the state it is in. Each step
-        waits up to `timeout` for its devices, and the walk stops at the first step a device does
+        waits up to `timeoutMs` for its devices, and the walk stops at the first step a device does
         not reach. A device already in the requested state is commanded there once, which
         acknowledges an AL error it holds.
         The settled state of every targeted device is then read back and returned in `devices`,
@@ -4546,6 +4553,7 @@ paths:
                   items:
                     type: integer
                     minimum: 1
+                    maximum: 65535
                   description: >
                     1-based slave positions to target. Omit or pass an empty array
                     to target all discovered devices.
@@ -4557,8 +4565,10 @@ paths:
                     Target EtherCAT AL state (ETG.1000.6 AL control register encoding):
                     1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
                   example: 8
-                timeout:
+                timeoutMs:
                   type: integer
+                  minimum: 0
+                  maximum: 2147483647
                   description: Maximum time to wait for all devices, in milliseconds, for each step
                   default: 5000
                   example: 5000
@@ -4639,13 +4649,16 @@ paths:
                             (error clear and alState equal to the requested state).
                           example: true
         "400":
-          description: Request body is malformed or `state` is not a valid AL state value
+          description: >
+            The body is malformed, `state` is not a valid AL state value, a position is not a
+            whole number up to 65535, or `timeoutMs` is not a whole number from 0 to 2147483647.
         "409":
           description: >
             The fieldbus driver refuses every state change. With SPoE in Monitor mode, the
             PLC owns the drive's state; set `fieldbus.spoe.mode` to `control` to change it from
             Motion Master.
             Or no driver is open, and the answer says to call `POST /api/init` first.
+            Or no scan found a device, and the answer says to call `POST /api/scan` first.
           content:
             application/json:
               schema:
@@ -4658,7 +4671,7 @@ paths:
         "404":
           $ref: "#/components/responses/NoDevice"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
 
   /api/devices/state/restart:
     post:
@@ -4688,6 +4701,7 @@ paths:
                   items:
                     type: integer
                     minimum: 1
+                    maximum: 65535
                   description: >
                     1-based slave positions to restart. Omit or pass an empty array
                     to restart all discovered devices.
@@ -4700,8 +4714,10 @@ paths:
                     The EtherCAT AL state to end in (ETG.1000.6 AL control register encoding):
                     1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
                   example: 8
-                timeout:
+                timeoutMs:
                   type: integer
+                  minimum: 0
+                  maximum: 2147483647
                   description: Maximum time to wait for all devices, in milliseconds, for each step
                   default: 5000
                   example: 5000
@@ -4789,7 +4805,9 @@ paths:
                             (error clear and alState equal to `step`).
                           example: true
         "400":
-          description: Request body is malformed or `target` is not a valid AL state value
+          description: >
+            The body is malformed, `target` is not a valid AL state value, a position is not a
+            whole number up to 65535, or `timeoutMs` is not a whole number from 0 to 2147483647.
         "409":
           description: >
             The fieldbus driver refuses every state change. With SPoE in Monitor mode, the
@@ -5209,7 +5227,9 @@ paths:
                 type: array
                 minItems: 4
                 maxItems: 4
-                description: "[slavePosition, index, subindex, value]"
+                description: >
+                  [slavePosition, index, subindex, value]. slavePosition and index are whole
+                  numbers from 0 to 65535, and subindex from 0 to 255.
                 items: {}
               example: [[1, 24698, 0, 5000], [1, 24640, 0, 15]]
       responses:

@@ -2010,9 +2010,4 @@ void to_json(nlohmann::json& j, const DcSyncInfo& info) {
        {"systemTimeDifference", d.systemTimeDifference}};
 }
 
-void to_json(nlohmann::json& j, const DeviceManager& dm) {
-  // The snapshot keeps the vector alive for the conversion; a concurrent scan publishes another.
-  j = dm.deviceSet()->devices;
-}
-
 }  // namespace mm::node

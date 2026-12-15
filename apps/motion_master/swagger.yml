@@ -661,103 +661,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  [slavePosition, name, productName, vendorId, productCode, revisionNumber,
-                   serialNumber, isCia402, isSomanet, parametersUnavailable]
-                properties:
-                  slavePosition:
-                    type: integer
-                    description: 1-based position on the fieldbus
-                    example: 1
-                  name:
-                    type: string
-                    description: >
-                      Human-readable device name from SII EEPROM. For SOMANET drives this is the
-                      generic group name "SOMANET"; use productName to distinguish products.
-                    example: "SOMANET"
-                  productName:
-                    type: string
-                    description: >
-                      Canonical product name, independent of the SII EEPROM. For a recognised
-                      SOMANET product this distinguishes the product (e.g. "SOMANET Circulo");
-                      otherwise it falls back to name.
-                    example: "SOMANET Node"
-                  vendorId:
-                    type: integer
-                    format: int64
-                    description: Vendor ID from EEPROM
-                    example: 131073
-                  productCode:
-                    type: integer
-                    format: int64
-                    description: Product code from EEPROM
-                    example: 5570560
-                  revisionNumber:
-                    type: integer
-                    format: int64
-                    description: Revision number from EEPROM
-                    example: 1
-                  serialNumber:
-                    type: integer
-                    format: int64
-                    description: Serial number from EEPROM
-                    example: 12345
-                  isCia402:
-                    type: boolean
-                    description: >
-                      Whether the device implements the CiA402 drive profile (both controlword
-                      0x6040 and statusword 0x6041 present in its object dictionary). Gates the
-                      CiA402 motion-control endpoints under /api/devices/{slavePosition}/cia402.
-                    example: true
-                  isSomanet:
-                    type: boolean
-                    description: >
-                      Whether the device is a SOMANET device, which runs SOMANET firmware. The
-                      server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive
-                      (0x063A). Gates the SOMANET features, such as the SOMANET files and the
-                      SOMANET procedures.
-                    example: true
-                  parametersUnavailable:
-                    type: boolean
-                    description: >
-                      Whether an object-dictionary read for this device has failed since it was
-                      scanned. The automatic read on reaching a mailbox-active state is attempted
-                      once, so a device flagged here keeps an empty parameter list until
-                      `POST /api/devices/{slavePosition}/parameters/init` is called; that clears
-                      the flag on success.
-                    example: false
-                  escType:
-                    type: integer
-                    format: int32
-                    nullable: true
-                    description: >
-                      The low byte of ESC register 0x0000, which names the slave controller family:
-                      0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS
-                      (Jasper). Null when the register could not be read at the scan, and over SPoE.
-                    example: 192
-                  mailboxWriteOnce:
-                    type: boolean
-                    description: >
-                      Whether Motion Master writes each mailbox request to this device once and never
-                      sends it again. True for a Synapticon or Sensodrive device whose ESC type is not
-                      0x85, because its EtherCAT stack locks its receive mailbox when it gets one
-                      request twice. False for a netX, which discards a repeat, and for every other
-                      vendor, where a write with no frame back is sent again.
-                    example: true
-                  supportsEsc:
-                    type: boolean
-                    description: >
-                      Whether the device has an EtherCAT Slave Controller: SII, ESC registers,
-                      distributed clocks and the ESC diagnostics. False over SPoE, where those
-                      endpoints answer 409.
-                    example: true
-                  supportsLocate:
-                    type: boolean
-                    description: >
-                      Whether the transport can blink the device's LEDs, which is what the
-                      `device-locate` procedure does. True over SPoE.
-                    example: false
+                $ref: "#/components/schemas/Device"
         "400":
           description: slavePosition is not a valid integer
         "404":
@@ -4880,110 +4784,14 @@ paths:
       operationId: getDevices
       responses:
         "200":
-          description: Array of devices in bus order
+          description: >
+            The devices in bus order. The list is empty when no driver is open or no scan ran.
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  type: object
-                  required:
-                    [slavePosition, name, productName, vendorId, productCode, revisionNumber,
-                     serialNumber, isCia402, isSomanet, parametersUnavailable]
-                  properties:
-                    slavePosition:
-                      type: integer
-                      description: 1-based position on the fieldbus
-                      example: 1
-                    name:
-                      type: string
-                      description: >
-                        Human-readable device name from SII EEPROM. For SOMANET drives this is the
-                        generic group name "SOMANET"; use productName to distinguish products.
-                      example: "SOMANET"
-                    productName:
-                      type: string
-                      description: >
-                        Canonical product name, independent of the SII EEPROM. For a recognised
-                        SOMANET product this distinguishes the product (e.g. "SOMANET Circulo");
-                        otherwise it falls back to name.
-                      example: "SOMANET Node"
-                    vendorId:
-                      type: integer
-                      format: int64
-                      description: Vendor ID from EEPROM
-                      example: 131073
-                    productCode:
-                      type: integer
-                      format: int64
-                      description: Product code from EEPROM
-                      example: 5570560
-                    revisionNumber:
-                      type: integer
-                      format: int64
-                      description: Revision number from EEPROM
-                      example: 1
-                    serialNumber:
-                      type: integer
-                      format: int64
-                      description: Serial number from EEPROM
-                      example: 12345
-                    isCia402:
-                      type: boolean
-                      description: >
-                        Whether the device implements the CiA402 drive profile (both controlword
-                        0x6040 and statusword 0x6041 present in its object dictionary). Gates the
-                        CiA402 motion-control endpoints under
-                        /api/devices/{slavePosition}/cia402.
-                      example: true
-                    isSomanet:
-                      type: boolean
-                      description: >
-                        Whether the device is a SOMANET device, which runs SOMANET firmware. The
-                        server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive
-                        (0x063A). Gates the SOMANET features, such as the SOMANET files and the
-                        SOMANET procedures.
-                      example: true
-                    parametersUnavailable:
-                      type: boolean
-                      description: >
-                        Whether an object-dictionary read for this device has failed since it was
-                        scanned. The automatic read on reaching a mailbox-active state is attempted
-                        once, so a device flagged here keeps an empty parameter list until
-                        `POST /api/devices/{slavePosition}/parameters/init` is called; that clears
-                        the flag on success.
-                      example: false
-                    escType:
-                      type: integer
-                      format: int32
-                      nullable: true
-                      description: >
-                        The low byte of ESC register 0x0000, which names the slave controller family:
-                        0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS
-                        (Jasper). Null when the register could not be read at the scan, and over SPoE.
-                      example: 192
-                    mailboxWriteOnce:
-                      type: boolean
-                      description: >
-                        Whether Motion Master writes each mailbox request to this device once and never
-                        sends it again. True for a Synapticon or Sensodrive device whose ESC type is not
-                        0x85, because its EtherCAT stack locks its receive mailbox when it gets one
-                        request twice. False for a netX, which discards a repeat, and for every other
-                        vendor, where a write with no frame back is sent again.
-                      example: true
-                    supportsEsc:
-                      type: boolean
-                      description: >
-                        Whether the device has an EtherCAT Slave Controller: SII, ESC registers,
-                        distributed clocks and the ESC diagnostics. False over SPoE, where those
-                        endpoints answer 409.
-                      example: true
-                    supportsLocate:
-                      type: boolean
-                      description: >
-                        Whether the transport can blink the device's LEDs, which is what the
-                        `device-locate` procedure does. True over SPoE.
-                      example: false
+                  $ref: "#/components/schemas/Device"
   /api/process-image:
     get:
       summary: Inspect the published EtherCAT process image
@@ -5818,6 +5626,105 @@ paths:
             be deleted now.
 components:
   schemas:
+    Device:
+      type: object
+      required:
+        [slavePosition, name, productName, vendorId, productCode, revisionNumber, serialNumber,
+         isCia402, isSomanet, parametersUnavailable, escType, mailboxWriteOnce, supportsEsc,
+         supportsLocate]
+      properties:
+        slavePosition:
+          type: integer
+          description: 1-based position on the fieldbus
+          example: 1
+        name:
+          type: string
+          description: >
+            Human-readable device name from SII EEPROM. For SOMANET drives this is the
+            generic group name "SOMANET"; use productName to distinguish products.
+          example: "SOMANET"
+        productName:
+          type: string
+          description: >
+            Canonical product name, independent of the SII EEPROM. For a recognised
+            SOMANET product this distinguishes the product (e.g. "SOMANET Circulo");
+            otherwise it falls back to name.
+          example: "SOMANET Node"
+        vendorId:
+          type: integer
+          format: int64
+          description: Vendor ID from EEPROM
+          example: 131073
+        productCode:
+          type: integer
+          format: int64
+          description: Product code from EEPROM
+          example: 5570560
+        revisionNumber:
+          type: integer
+          format: int64
+          description: Revision number from EEPROM
+          example: 1
+        serialNumber:
+          type: integer
+          format: int64
+          description: Serial number from EEPROM
+          example: 12345
+        isCia402:
+          type: boolean
+          description: >
+            Whether the device implements the CiA402 drive profile (both controlword
+            0x6040 and statusword 0x6041 present in its object dictionary). Gates the
+            CiA402 motion-control endpoints under /api/devices/{slavePosition}/cia402.
+          example: true
+        isSomanet:
+          type: boolean
+          description: >
+            Whether the device is a SOMANET device, which runs SOMANET firmware. The
+            server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive
+            (0x063A). Gates the SOMANET features, such as the SOMANET files and the
+            SOMANET procedures.
+          example: true
+        parametersUnavailable:
+          type: boolean
+          description: >
+            Whether an object-dictionary read for this device has failed since it was
+            scanned. The automatic read on reaching a mailbox-active state is attempted
+            once, so a device flagged here keeps an empty parameter list until
+            `POST /api/devices/{slavePosition}/parameters/init` is called; that clears
+            the flag on success.
+          example: false
+        escType:
+          type: integer
+          format: int32
+          nullable: true
+          description: >
+            The low byte of ESC register 0x0000, which names the slave controller family:
+            0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS
+            (Jasper). Null when the register could not be read at the scan, and over SPoE.
+          example: 192
+        mailboxWriteOnce:
+          type: boolean
+          description: >
+            Whether Motion Master writes each mailbox request to this device once and never
+            sends it again. True for a Synapticon or Sensodrive device whose ESC type is not
+            0x85, because its EtherCAT stack locks its receive mailbox when it gets one
+            request twice. False for a netX, which discards a repeat, and for every other
+            vendor, where a write with no frame back is sent again.
+          example: true
+        supportsEsc:
+          type: boolean
+          description: >
+            Whether the device has an EtherCAT Slave Controller: SII, ESC registers,
+            distributed clocks and the ESC diagnostics. False over SPoE, where those
+            endpoints answer 409.
+          example: true
+        supportsLocate:
+          type: boolean
+          description: >
+            Whether the transport can blink the device's LEDs, which is what the
+            `device-locate` procedure does. True over SPoE.
+          example: false
     EthernetDiscovery:
       type: object
       required: [networkAdapter, durationMs, answerDelayMs, devices, warnings]

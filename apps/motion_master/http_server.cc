@@ -1030,7 +1030,9 @@ void HttpServer::run() {
   });
 
   router.get("/api/devices", [this](const mm::api::Request&) {
-    return mm::api::json(nlohmann::json(deviceManager_));
+    // The handle keeps the devices alive while they are converted; a scan publishes a new set.
+    const auto set = deviceManager_.deviceSet();
+    return mm::api::json(nlohmann::json(set->devices));
   });
 
   router.get("/api/process-image", [this](const mm::api::Request&) {

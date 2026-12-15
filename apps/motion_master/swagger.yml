@@ -4359,7 +4359,7 @@ paths:
         "409":
           $ref: "#/components/responses/NoDriver"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
 
     post:
       summary: Change the AL state of devices by one transition

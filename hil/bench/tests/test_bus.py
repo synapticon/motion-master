@@ -48,6 +48,26 @@ def test_init_refuses_a_body_that_breaks_a_rule(bench: Bench, record_property):
     record_property("message", f"{len(bodies)} bodies answered 400")
 
 
+def test_reset_closes_the_driver_and_forgets_the_devices(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.scan()
+
+    first = bench.client.call("reset", check=False)
+    devices = bench.client.call("getDevices").json()
+    status = bench.client.call("getScanStatus", check=False)
+    # No driver is open now, and a reset asks for exactly that, so it succeeds again.
+    second = bench.client.call("reset", check=False)
+
+    assert first.status_code == 200, first.text
+    assert first.json() == {"ok": True}
+    assert "fieldbus" in server_timing_metrics(first.headers["Server-Timing"])
+    assert devices == [], devices
+    assert status.status_code == 409, status.text
+    assert second.status_code == 200, second.text
+    record_property("message", "the reset forgot the devices, and a second reset answered 200")
+
+
 def test_scan_needs_a_driver(bench: Bench, record_property):
     bench.client.reset()
 

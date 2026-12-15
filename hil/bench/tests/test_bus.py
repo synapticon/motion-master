@@ -133,6 +133,28 @@ def test_devices_lists_every_device_of_the_bench(bench: Bench, record_property):
     record_property("message", _found(names))
 
 
+def test_device_answers_the_entry_of_the_list(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.scan()
+    devices = bench.client.call("getDevices").json()
+
+    answers = [bench.client.call("getDevice", path=d.path) for d in bench.description.devices]
+    after_last = bench.client.call(
+        "getDevice", path={"slavePosition": len(devices) + 1}, check=False
+    )
+    not_a_number = bench.client.call("getDevice", path={"slavePosition": "abc"}, check=False)
+
+    assert [a.json() for a in answers] == devices
+    for answer in answers:
+        assert "fieldbus" not in server_timing_metrics(answer.headers["Server-Timing"])
+    assert after_last.status_code == 404, after_last.text
+    assert after_last.json()["error"], after_last.text
+    assert not_a_number.status_code == 400, not_a_number.text
+    assert not_a_number.json()["error"], not_a_number.text
+    record_property("message", f"{len(answers)} devices matched the list, then 404 and 400")
+
+
 def test_scan_after_a_power_cycle_finds_the_devices_again(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()

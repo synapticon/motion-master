@@ -244,6 +244,28 @@ def test_transition_walks_every_device_from_init_to_safe_op(bench: Bench, record
     )
 
 
+def test_restart_takes_every_device_through_init(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.INIT)
+    count = len(bench.description.devices)
+    # Device 2 starts in SAFEOP, so the restart must take it down to INIT before the climb.
+    bench.client.call("transitionToState", body={"state": AlState.SAFEOP, "positions": [2]})
+
+    response = bench.client.call("restartDevices", body={"state": AlState.PREOP})
+    after = _al_states(bench)
+    no_state = bench.client.call("restartDevices", body={}, check=False)
+
+    result = response.json()
+    assert result["ok"], result
+    assert result["step"] == AlState.PREOP, result
+    assert all(d["reached"] for d in result["devices"]), result
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    assert after == [AlState.PREOP] * count
+    assert no_state.status_code == 400, no_state.text
+    record_property("message", f"{count} devices restarted to PREOP; a body without state got 400")
+
+
 def test_a_single_step_refuses_an_illegal_transition(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()

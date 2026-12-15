@@ -155,6 +155,27 @@ def test_device_answers_the_entry_of_the_list(bench: Bench, record_property):
     record_property("message", f"{len(answers)} devices matched the list, then 404 and 400")
 
 
+def test_device_states_reads_every_device(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.scan()
+
+    response = bench.client.call("getDeviceStates")
+    filtered = bench.client.call("getDeviceStates", query={"positions": "2"})
+    malformed = bench.client.call("getDeviceStates", query={"positions": "1,,2"}, check=False)
+
+    states = response.json()
+    fields = {"slavePosition", "alStatus", "alState", "error", "alStatusCode", "reachability"}
+    for state in states:
+        assert set(state) == fields, state
+        assert state["reachability"] == "answering", state
+    assert [s["slavePosition"] for s in states] == [d.position for d in bench.description.devices]
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    assert [s["slavePosition"] for s in filtered.json()] == [2]
+    assert malformed.status_code == 400, malformed.text
+    record_property("message", f"{len(states)} devices answered, the filter kept device 2")
+
+
 def test_scan_after_a_power_cycle_finds_the_devices_again(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()

@@ -944,8 +944,8 @@ paths:
 
         An empty bus is a successful scan returning 0 slaves, not an error: the master
         cannot distinguish a bus with no devices powered from a disconnected one, and the
-        user recovers by powering devices on and scanning again. A 500 is returned only on
-        a genuine driver failure (e.g. no driver initialised).
+        user recovers by powering devices on and scanning again. Without a driver the scan
+        answers 409, and a 500 means that the driver failed.
 
 
         A scan does not wait for work already in flight. A procedure that is running keeps
@@ -980,7 +980,7 @@ paths:
         "409":
           $ref: "#/components/responses/NoDriver"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
   /api/reset:
     post:
       summary: Reset the fieldbus driver and clear the device list

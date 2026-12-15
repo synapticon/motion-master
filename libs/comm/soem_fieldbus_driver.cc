@@ -742,8 +742,9 @@ void SoemFieldbusDriver::closeContext() {
   // context and nulls the pointer — so the first call (from stop()) establishes ctx_ == nullptr
   // and the second (from the destructor) sees the guard fail and does nothing; ecx_close never
   // runs twice. The two are sequential, not concurrent — DeviceManager::reset() runs stop() fully
-  // (and stopExchange() before it, so no lock-free exchangeProcessData is in flight against ctx_)
-  // before driver_.reset() fires the destructor.
+  // (and stopExchange() before it, so no lock-free exchangeProcessData is in flight against ctx_),
+  // and the destructor runs only when the last holder of the device set that owns the driver lets
+  // it go.
   if (ctx_) {
     ecx_close(ctx_.get());
     ctx_.reset();  // unique_ptr::reset: destroy the ecx_context, leave ctx_ holding nullptr

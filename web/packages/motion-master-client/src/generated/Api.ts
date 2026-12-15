@@ -670,7 +670,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Tears down all master-side state — unpublishes the process image, frees the recorder, removes all Device objects, and closes the network interface (releasing the NIC). It does not command the slaves to any AL state; the master simply stops talking to the bus. After this returns, POST /api/init and POST /api/scan may be called again.
+   * @description Tears down all master-side state — unpublishes the process image, frees the recorder, removes all Device objects, and closes the network interface (releasing the NIC). It does not command the slaves to any AL state; the master simply stops talking to the bus. After this returns, POST /api/init and POST /api/scan may be called again. A reset with no driver open also answers 200, because the state it asks for already holds. A reset never fails. When the real-time loop does not leave its cycle within 200 ms, the reset keeps the recorder, the process images and the previous devices in memory instead of freeing them, and the next drain that succeeds frees them.
    *
    * @name Reset
    * @summary Reset the fieldbus driver and clear the device list

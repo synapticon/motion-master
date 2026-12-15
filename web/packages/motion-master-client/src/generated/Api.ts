@@ -26,6 +26,7 @@ import {
   DeviceFile,
   DeviceParameter,
   Encoders,
+  ErrorBody,
   EscRegister,
   EsiParseResult,
   EthernetDiscovery,
@@ -430,7 +431,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}
    */
   getDevice = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<Device, void>({
+    this.request<
+      Device,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}`,
       method: "GET",
       format: "json",
@@ -865,13 +872,18 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/init`,
       method: "POST",
@@ -892,13 +904,18 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/read`,
       method: "POST",
@@ -913,7 +930,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/parameters
    */
   getDeviceParameters = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<DeviceParameter[], void>({
+    this.request<
+      DeviceParameter[],
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/parameters`,
       method: "GET",
       format: "json",
@@ -941,13 +964,15 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/${index}/${subindex}`,
       method: "GET",
@@ -977,13 +1002,15 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/${index}/${subindex}`,
       method: "PUT",
@@ -1021,6 +1048,10 @@ export class Api<
         data: number[];
       },
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1064,6 +1095,10 @@ export class Api<
       },
       | void
       | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -1095,6 +1130,10 @@ export class Api<
     this.request<
       ProcessDataWatchdog,
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1135,6 +1174,10 @@ export class Api<
       ProcessDataWatchdog,
       | void
       | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -1162,13 +1205,18 @@ export class Api<
   getDevicePdoMapping = (slavePosition: number, params: RequestParams = {}) =>
     this.request<
       PdoMapping,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "FPRD slave 1: wkc=0"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/pdo-mapping`,
       method: "GET",
@@ -1189,13 +1237,18 @@ export class Api<
   ) =>
     this.request<
       PdoMapping,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/pdo-mapping`,
       method: "PUT",
@@ -1212,7 +1265,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/cia402
    */
   getCia402Status = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402`,
       method: "GET",
       format: "json",
@@ -1226,7 +1285,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/operation-modes
    */
   getOperationModes = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<OperationModes, void>({
+    this.request<
+      OperationModes,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/operation-modes`,
       method: "GET",
       format: "json",
@@ -1252,7 +1317,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/mode`,
       method: "POST",
       body: data,
@@ -1283,7 +1354,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/state`,
       method: "POST",
       body: data,
@@ -1309,7 +1386,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/command`,
       method: "POST",
       body: data,
@@ -1340,7 +1423,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<void, void>({
+    this.request<
+      void,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/target`,
       method: "POST",
       body: data,
@@ -1378,7 +1467,10 @@ export class Api<
          */
         value: number;
       },
-      void
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
     >({
       path: `/api/devices/${slavePosition}/cia402/target/actual`,
       method: "POST",
@@ -1394,7 +1486,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/procedures
    */
   listProcedures = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<ProcedureListing[], void>({
+    this.request<
+      ProcedureListing[],
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/procedures`,
       method: "GET",
       format: "json",
@@ -1413,7 +1511,7 @@ export class Api<
     data?: ProcedureRequest,
     params: RequestParams = {},
   ) =>
-    this.request<ProcedureSnapshot, void>({
+    this.request<ProcedureSnapshot, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "POST",
       body: data,
@@ -1433,7 +1531,7 @@ export class Api<
     procedureName: string,
     params: RequestParams = {},
   ) =>
-    this.request<ProcedureSnapshot, void>({
+    this.request<ProcedureSnapshot, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "GET",
       format: "json",
@@ -1451,7 +1549,7 @@ export class Api<
     procedureName: string,
     params: RequestParams = {},
   ) =>
-    this.request<void, void>({
+    this.request<void, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "DELETE",
       ...params,
@@ -1464,7 +1562,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/encoders
    */
   getEncoders = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<Encoders, void>({
+    this.request<
+      Encoders,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/encoders`,
       method: "GET",
       format: "json",
@@ -1478,7 +1582,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/brake
    */
   getBrake = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake`,
       method: "GET",
       format: "json",
@@ -1502,7 +1612,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<HrdRecording, void>({
+    this.request<
+      HrdRecording,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/hrd`,
       method: "GET",
       query: query,
@@ -1529,7 +1645,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake/release`,
       method: "POST",
       query: query,
@@ -1556,7 +1678,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake/engage`,
       method: "POST",
       query: query,
@@ -1584,13 +1712,18 @@ export class Api<
          */
         data: number[];
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/sdo/${index}/${subindex}`,
       method: "GET",
@@ -1622,13 +1755,18 @@ export class Api<
         /** @example true */
         ok: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/sdo/${index}/${subindex}`,
       method: "PUT",
@@ -1645,7 +1783,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/files
    */
   listDeviceFiles = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<DeviceFile[], void>({
+    this.request<
+      DeviceFile[],
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/files`,
       method: "GET",
       format: "json",
@@ -1662,7 +1806,13 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<HardwareDescription, void>({
+    this.request<
+      HardwareDescription,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/hardware-description`,
       method: "GET",
       format: "json",
@@ -1679,7 +1829,7 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<IntegroVariant, void>({
+    this.request<IntegroVariant, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/variant`,
       method: "GET",
       format: "json",
@@ -1693,7 +1843,7 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/plant-model
    */
   getDevicePlantModel = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<IdentifiedPlantModel, void>({
+    this.request<IdentifiedPlantModel, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/plant-model`,
       method: "GET",
       format: "json",
@@ -1717,7 +1867,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<ConfigFileView, void>({
+    this.request<
+      ConfigFileView,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/config-file`,
       method: "GET",
       query: query,
@@ -1735,7 +1891,13 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<FullFirmwareDescriptors, void>({
+    this.request<
+      FullFirmwareDescriptors,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/firmware-descriptors`,
       method: "GET",
       format: "json",
@@ -1759,7 +1921,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<FirmwareCompatibility, void>({
+    this.request<
+      FirmwareCompatibility,
+      void | {
+        /** @example "no device at that bus position" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/firmware-compatibility`,
       method: "GET",
       query: query,
@@ -1780,13 +1948,15 @@ export class Api<
   ) =>
     this.request<
       Blob,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "GET",
@@ -1810,13 +1980,18 @@ export class Api<
         /** @example true */
         ok?: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "PUT",
@@ -1842,13 +2017,18 @@ export class Api<
         /** @example true */
         ok?: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "DELETE",
@@ -1866,6 +2046,10 @@ export class Api<
     this.request<
       SlaveInformationInterface,
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1900,6 +2084,10 @@ export class Api<
         ok?: boolean;
       },
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -2163,6 +2351,10 @@ export class Api<
       DeviceDiagnostics[],
       | void
       | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -2199,6 +2391,10 @@ export class Api<
     this.request<
       DcSyncStatus[],
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -2403,6 +2599,10 @@ export class Api<
       }[],
       | void
       | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
+      | {
           /** @example "no driver is open — call POST /api/init first" */
           error: string;
         }
@@ -2495,6 +2695,10 @@ export class Api<
         }[];
       },
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           /** Which device cannot take the transition, or why the driver refuses state changes */
           error: string;
@@ -2589,6 +2793,10 @@ export class Api<
         }[];
       },
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           /** Why the driver refuses state changes */
           error: string;
@@ -2689,6 +2897,10 @@ export class Api<
         }[];
       },
       | void
+      | {
+          /** @example "no device at that bus position" */
+          error: string;
+        }
       | {
           /** Why the driver refuses state changes */
           error: string;

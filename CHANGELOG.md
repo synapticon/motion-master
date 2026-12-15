@@ -25,6 +25,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `POST /api/init` with the SOEM driver and no `networkAdapter` answers 400, not 500. A config file with the SOEM driver and no network adapter is refused when the server starts, with a message that names `fieldbus.networkAdapter`.
 - A route that needs the bus answers 409, not 500, when no driver is open: `GET` and `POST /api/scan`, `GET` and `POST /api/devices/state`, `POST /api/devices/state/transition`, `POST /api/devices/state/restart`, `GET /api/devices/diagnostics` and `GET /api/dc-sync`. The error says to call `POST /api/init` first.
 - The TypeScript client has one type, `Device`, for the answers of `GET /api/devices` and `GET /api/devices/{slavePosition}`. Its fields `escType`, `mailboxWriteOnce`, `supportsEsc` and `supportsLocate` are required, because the server always sends them.
+- The spec gives the body `{error}` to every 404 answer that is about a bus position. The 40 answers that mean only "no device at that position" share the response `NoDevice`.
 - `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
 
 ### Fixed

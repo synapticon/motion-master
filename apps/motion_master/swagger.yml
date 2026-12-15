@@ -665,7 +665,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
   /api/init:
     post:
       summary: Initialise the fieldbus driver
@@ -1380,7 +1380,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters/read:
@@ -1422,7 +1422,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters:
@@ -1454,7 +1454,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
   /api/devices/{slavePosition}/parameters/{index}/{subindex}:
     get:
       summary: Read a single parameter value (PDO-aware, with optional cache-only mode)
@@ -1525,6 +1525,10 @@ paths:
           description: >-
             No device at the given bus position, or the device has no parameter at that
             index and subindex
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "409":
           description: >-
             `source=auto` for a device with no mailbox, in INIT or BOOT. The message names
@@ -1616,6 +1620,10 @@ paths:
           description: >-
             No device at the given bus position, or the device has no parameter at that
             index and subindex
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/registers/{address}:
@@ -1675,7 +1683,7 @@ paths:
         "400":
           description: slavePosition, address, or length is missing or not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -1749,7 +1757,7 @@ paths:
         "400":
           description: slavePosition or address is not a valid integer, or request body is malformed
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -1797,7 +1805,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -1860,7 +1868,7 @@ paths:
             slavePosition is not a valid integer, the body is malformed, timeoutMs is negative, or
             the requested timeout exceeds what the device's watchdog divider can represent
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -1912,7 +1920,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device's mailbox is not active (it is in INIT or BOOT)
           headers:
@@ -1973,7 +1981,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer, or the body is malformed or out of range
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The write was rejected — most often because the device is not in PREOP, but also a
@@ -2013,7 +2021,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a CiA402 drive, or its object dictionary is not enumerated
           headers:
@@ -2054,7 +2062,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a CiA402 drive, or its object dictionary is not enumerated
           headers:
@@ -2118,7 +2126,7 @@ paths:
         "400":
           description: slavePosition is invalid, the body is malformed, or the mode is unknown
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >-
             The device is not a CiA402 drive, the write failed, or the drive did not show the
@@ -2186,7 +2194,7 @@ paths:
             slavePosition is invalid, the body is malformed, the state is unknown, or the state is
             one the drive enters on its own and cannot be asked for
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >-
             The device is not a CiA402 drive, its object dictionary is not enumerated, a fault will
@@ -2239,7 +2247,7 @@ paths:
         "400":
           description: slavePosition is invalid, the body is malformed, or the command is unknown
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The device is not a CiA402 drive, or the command failed (including an enable that did
@@ -2289,7 +2297,7 @@ paths:
         "400":
           description: slavePosition is invalid, the body is malformed, or the target kind is unknown
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a CiA402 drive, or the write failed
   /api/devices/{slavePosition}/cia402/target/actual:
@@ -2349,7 +2357,7 @@ paths:
         "400":
           description: slavePosition is invalid, or `kind` is not one of the three
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >-
             The device is not a CiA402 drive, the active mode has no linear target and no `kind`
@@ -2387,7 +2395,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
   /api/devices/{slavePosition}/procedures/{procedureName}:
     post:
       summary: Start a procedure on a device
@@ -2441,6 +2449,10 @@ paths:
         "404":
           description: >
             No device at that slavePosition, or no procedure by that name on that device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "409":
           description: Another procedure is already running on that device
     get:
@@ -2482,6 +2494,10 @@ paths:
         "404":
           description: >
             No device at that slavePosition, or no procedure by that name on that device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
     delete:
       summary: Cancel a running procedure on a device
       description: >
@@ -2514,6 +2530,10 @@ paths:
         "404":
           description: >
             No device at that slavePosition, no procedure by that name, or nothing running for it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
   /api/devices/{slavePosition}/encoders:
     get:
       summary: Read a SOMANET drive's encoders and which controller uses which
@@ -2548,7 +2568,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >-
             The device is not a SOMANET drive, one of the records is missing from its dictionary,
@@ -2585,7 +2605,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a SOMANET drive, or a read failed
   /api/devices/{slavePosition}/hrd:
@@ -2667,7 +2687,7 @@ paths:
         "400":
           description: slavePosition is invalid, or `data` is missing or not a known selection
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The device is not a SOMANET drive, holds no recording, or a file could not be read
@@ -2725,7 +2745,7 @@ paths:
         "400":
           description: slavePosition or settle is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a SOMANET drive, or the command failed
   /api/devices/{slavePosition}/brake/engage:
@@ -2765,7 +2785,7 @@ paths:
         "400":
           description: slavePosition or settle is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a SOMANET drive, or the command failed
   /api/devices/{slavePosition}/sdo/{index}/{subindex}:
@@ -2827,7 +2847,7 @@ paths:
         "400":
           description: slavePosition, index, or subindex is missing or not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
     put:
@@ -2900,7 +2920,7 @@ paths:
         "400":
           description: slavePosition, index, or subindex is invalid, or the request body is malformed
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/files:
@@ -2940,7 +2960,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a SOMANET drive, or the listing could not be read
   /api/devices/{slavePosition}/hardware-description:
@@ -2981,7 +3001,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The device is not a SOMANET drive, the file could not be read, or its content is not a
@@ -3020,6 +3040,10 @@ paths:
           description: slavePosition is invalid
         "404":
           description: No device at that slavePosition, or the device carries no `.variant` file
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "409":
           description: >
             The device is not a SOMANET drive, the file could not be read, or its content is not a
@@ -3058,6 +3082,10 @@ paths:
           description: slavePosition is invalid
         "404":
           description: No device at that slavePosition, or the drive carries no `plant_model.csv`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "409":
           description: >
             The device is not a SOMANET drive, the file could not be read, or its content is not a
@@ -3097,7 +3125,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: The device is not a SOMANET drive, or config.csv could not be read
   /api/devices/{slavePosition}/firmware-descriptors:
@@ -3129,7 +3157,7 @@ paths:
         "400":
           description: slavePosition is invalid
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The device is not a SOMANET drive, or its hardware description could not be read
@@ -3178,7 +3206,7 @@ paths:
             slavePosition is invalid, no `filename` was given, or it is not a SOMANET firmware
             package name
         "404":
-          description: No device at that slavePosition
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The device is not a SOMANET drive, or its hardware description could not be read
@@ -3238,6 +3266,10 @@ paths:
           description: >-
             No device at the given bus position, or the device answered FoE error
             0x8001 Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
     put:
@@ -3291,7 +3323,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
     delete:
@@ -3349,7 +3381,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/sii:
@@ -3408,7 +3440,7 @@ paths:
         "400":
           description: slavePosition is not a valid integer
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -3467,7 +3499,7 @@ paths:
         "400":
           description: slavePosition is invalid, or the body is not a valid SII image
         "404":
-          description: No device at the given bus position
+          $ref: "#/components/responses/NoDevice"
         "409":
           description: >
             The fieldbus transport has no EtherCAT Slave Controller, so this does not exist
@@ -3917,7 +3949,7 @@ paths:
                   error:
                     type: string
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
 
@@ -3974,7 +4006,7 @@ paths:
                   error:
                     type: string
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
 
@@ -4323,7 +4355,7 @@ paths:
         "400":
           description: A `positions` value is not a valid integer
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "409":
           $ref: "#/components/responses/NoDriver"
         "500":
@@ -4475,7 +4507,7 @@ paths:
                       Which device cannot take the transition, or why the driver refuses state
                       changes
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverError"
 
@@ -4624,7 +4656,7 @@ paths:
                     type: string
                     description: Why the driver refuses state changes
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverError"
 
@@ -4774,7 +4806,7 @@ paths:
                     type: string
                     description: Why the driver refuses state changes
         "404":
-          description: A listed position names no device
+          $ref: "#/components/responses/NoDevice"
         "500":
           $ref: "#/components/responses/DriverError"
 
@@ -5626,6 +5658,14 @@ paths:
             be deleted now.
 components:
   schemas:
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Why the request failed
+          example: "no device at that bus position"
     Device:
       type: object
       required:
@@ -9805,6 +9845,19 @@ components:
                 type: string
                 description: Human-readable error message from the driver
                 example: "FPRD slave 1: wkc=0"
+    NoDevice:
+      description: >
+        A bus position in the request names no device. With no driver open, or before a scan, no
+        position names a device.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: string
+                example: "no device at that bus position"
     NoDriver:
       description: >
         No driver is open, so there is no bus to read or to command. Call `POST /api/init` first.

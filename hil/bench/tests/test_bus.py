@@ -219,16 +219,28 @@ def test_transition_walks_every_device_from_init_to_safe_op(bench: Bench, record
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.INIT)
+    count = len(bench.description.devices)
+    # Device 2 starts one step ahead, so the walk starts from two states.
+    bench.client.call("changeState", body={"state": AlState.PREOP, "positions": [2]})
 
     # One request. The server walks every device through PREOP to SAFEOP.
     start = time.monotonic()
-    result = bench.client.call("transitionToState", body={"state": AlState.SAFEOP}).json()
+    climb = bench.client.call("transitionToState", body={"state": AlState.SAFEOP})
     seconds = time.monotonic() - start
+    after_climb = _al_states(bench)
+    # A drop may skip states, so SAFEOP to INIT is one step for every device.
+    drop = bench.client.call("transitionToState", body={"state": AlState.INIT})
+    after_drop = _al_states(bench)
 
-    assert result["ok"], result
-    assert _al_states(bench) == [AlState.SAFEOP] * len(bench.description.devices)
+    assert climb.json()["ok"], climb.json()
+    assert all(d["reached"] for d in climb.json()["devices"]), climb.json()
+    assert "fieldbus" in server_timing_metrics(climb.headers["Server-Timing"])
+    assert after_climb == [AlState.SAFEOP] * count
+    assert drop.json()["ok"], drop.json()
+    assert after_drop == [AlState.INIT] * count
     record_property(
-        "message", f"{len(result['devices'])} devices from INIT to SAFEOP in {seconds:.1f} s"
+        "message",
+        f"{count} devices from INIT and PREOP to SAFEOP in {seconds:.1f} s, then back to INIT",
     )
 
 

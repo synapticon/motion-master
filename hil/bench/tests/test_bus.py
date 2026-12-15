@@ -48,14 +48,15 @@ def test_init_refuses_a_body_that_breaks_a_rule(bench: Bench, record_property):
     record_property("message", f"{len(bodies)} bodies answered 400")
 
 
-def test_scan_status_needs_a_driver(bench: Bench, record_property):
+def test_scan_needs_a_driver(bench: Bench, record_property):
     bench.client.reset()
 
-    response = bench.client.call("getScanStatus", check=False)
+    answers = {op: bench.client.call(op, check=False) for op in ["getScanStatus", "scan"]}
 
-    assert response.status_code == 409, response.text
-    assert "POST /api/init" in response.json()["error"], response.text
-    record_property("message", "without a driver the scan status answered 409")
+    for op, response in answers.items():
+        assert response.status_code == 409, (op, response.text)
+        assert "POST /api/init" in response.json()["error"], (op, response.text)
+    record_property("message", "without a driver the scan and the scan status answered 409")
 
 
 def test_scan_status_after_a_scan_needs_no_scan(bench: Bench, record_property):
@@ -77,9 +78,11 @@ def test_scan_finds_the_devices_in_bus_order(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
 
-    found = bench.client.scan()
+    response = bench.client.call("scan", check=False)
 
-    assert found == len(bench.description.devices)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"slaves": len(bench.description.devices)}
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
     names = [d["productName"] for d in bench.client.devices()]
     assert names == [d.product_name for d in bench.description.devices]
     record_property("message", _found(names))

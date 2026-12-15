@@ -108,6 +108,31 @@ def test_scan_finds_the_devices_in_bus_order(bench: Bench, record_property):
     record_property("message", _found(names))
 
 
+def test_devices_lists_every_device_of_the_bench(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.scan()
+
+    response = bench.client.call("getDevices")
+
+    devices = response.json()
+    fields = {
+        "slavePosition", "name", "productName", "vendorId", "productCode", "revisionNumber",
+        "serialNumber", "isCia402", "isSomanet", "parametersUnavailable", "escType",
+        "mailboxWriteOnce", "supportsEsc", "supportsLocate",
+    }
+    for device in devices:
+        assert set(device) == fields, device
+        # The bench runs SOEM, so every device has an ESC.
+        assert device["supportsEsc"], device
+    positions = [d["slavePosition"] for d in devices]
+    assert positions == [d.position for d in bench.description.devices]
+    names = [d["productName"] for d in devices]
+    assert names == [d.product_name for d in bench.description.devices]
+    assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+    record_property("message", _found(names))
+
+
 def test_scan_after_a_power_cycle_finds_the_devices_again(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()

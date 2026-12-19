@@ -307,7 +307,7 @@ export default function FieldbusControlPage() {
   const restartMutation = useMutation({
     mutationFn: async (target: TargetAlState) => {
       const start = performance.now();
-      const res = await api.restartDevices({ target });
+      const res = await api.restartDevices({ state: target });
       return { target, res, timing: requestTiming(res, start) };
     },
     onSuccess: () => refreshDevices(),

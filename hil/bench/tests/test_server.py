@@ -10,16 +10,11 @@ import semver
 import yaml
 
 import api_coverage
-from bench import Bench
+from bench import Bench, server_timing_metrics
 
 
 # The pattern of the log: "[2026-12-14 14:56:08.175] [info] message".
 _LOG_LINE = re.compile(r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\] \[[a-z]+\] ")
-
-
-def _server_timing_metrics(header: str) -> list[str]:
-    """Return the metric names of a Server-Timing header, such as ["server"]."""
-    return [entry.split(";")[0].strip() for entry in header.split(",") if entry.strip()]
 
 
 def test_get_version_answers_the_version_of_the_spec(bench: Bench, record_property):
@@ -34,7 +29,7 @@ def test_get_version_answers_the_version_of_the_spec(bench: Bench, record_proper
     # The server, the web apps and the clients ship one version, and the spec carries it.
     assert body["version"] == spec["info"]["version"]
     # The route reads no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"version {body['version']}")
 
 
@@ -49,7 +44,7 @@ def test_get_swagger_yml_answers_the_spec_of_the_server(bench: Bench, record_pro
     assert spec["openapi"] == "3.1.0"
     operation_ids = api_coverage.operation_ids_of(spec)
     # The spec is built into the binary, so the route reads no device.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{len(response.content)} bytes, {len(operation_ids)} operations")
 
 
@@ -75,7 +70,7 @@ def test_get_started_config_answers_the_configuration_in_use(bench: Bench, recor
     }
     assert "" not in directories.values(), directories
     # The route reads no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"file {body['file']}, cache {directories['userCache.directory']}")
 
 
@@ -103,7 +98,7 @@ def test_get_system_info_answers_every_field_of_the_spec(bench: Bench, record_pr
     # Every host has a processor, so a count of 0 means the server could not read it.
     assert body["cpuCores"] > 0
     # The route reads no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{body['osName']}, {body['cpuCores']} cores")
 
 
@@ -119,7 +114,7 @@ def test_get_log_answers_the_lines_in_memory(bench: Bench, record_property):
     assert _LOG_LINE.match(lines[0]), lines[0]
     assert response.text.endswith("\n")
     # The route reads no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{len(lines)} lines, {len(response.content)} bytes")
 
 
@@ -140,7 +135,7 @@ def test_get_network_adapters_lists_the_adapter_of_the_bus(bench: Bench, record_
     names = [adapter["name"] for adapter in adapters]
     assert bench.description.network_adapter in names, names
     # The route reads no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
 
     # The bus runs on a wired hardware adapter, so the filter keeps it and drops the loopback.
     assert wired.status_code == 200, wired.text
@@ -168,7 +163,7 @@ def test_get_cert_answers_the_certificate_file(bench: Bench, record_property):
     assert "local.motion-master.synapticon.com" in cert["dnsNames"], cert["dnsNames"]
     assert cert["chain"] and cert["chain"][0]["subject"] == cert["subject"], cert["chain"]
     # The route reads a file and no device, so it reports the time of the server and nothing else.
-    assert _server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
+    assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"]
     record_property("message", f"{cert['issuer']}, {cert['daysRemaining']} days left")
 
 

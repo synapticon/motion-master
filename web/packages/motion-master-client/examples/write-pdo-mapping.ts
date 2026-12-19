@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   // with 0x08000000 after SAFEOP -> PREOP or OP -> PREOP, and passes after INIT -> PREOP. The
   // firmware source points at its application processor, which learns only of a transition upwards
   // and so checks the write against the rights of the state before.
-  const restart = (await client.api.restartDevices({ positions: [slave], target: AlState.PREOP }))
+  const restart = (await client.api.restartDevices({ positions: [slave], state: AlState.PREOP }))
     .data;
   if (!restart.ok) {
     console.error(`slave ${slave} did not reach PREOP through INIT`);

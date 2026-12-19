@@ -75,7 +75,7 @@ def main():
     # INIT -> PREOP. The firmware source points at its application processor, which learns only
     # of a transition upwards and so checks the write against the rights of the state before.
     restart = client.call(
-        "restartDevices", body={"positions": [args.slave], "target": AlState.PREOP}
+        "restartDevices", body={"positions": [args.slave], "state": AlState.PREOP}
     )
     if not restart.json()["ok"]:
         sys.exit(f"slave {args.slave} did not reach PREOP through INIT")

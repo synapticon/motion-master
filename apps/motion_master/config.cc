@@ -102,7 +102,11 @@ std::expected<void, std::string> validateFieldbusConfig(const FieldbusConfig& fi
   if (std::find(kDrivers.begin(), kDrivers.end(), fieldbus.driver) == kDrivers.end()) {
     return std::unexpected("fieldbus.driver must be one of: soem, spoe");
   }
-  if (fieldbus.driver != "spoe") {
+  // SOEM has no auto-detect, so a driver without a network adapter cannot open.
+  if (fieldbus.driver == "soem") {
+    if (fieldbus.networkAdapter.empty()) {
+      return std::unexpected("fieldbus.networkAdapter must name a network adapter for soem");
+    }
     return {};
   }
   if (fieldbus.ipAddresses.empty()) {

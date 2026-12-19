@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core/json_number.h"
 #include "core/util.h"
 
 namespace mm {
@@ -78,19 +79,18 @@ std::expected<mm::node::Monitoring, std::string> parseMonitoringRequest(
     return std::unexpected("parameters is required and must be an array");
   }
   for (const auto& p : *parameters) {
-    if (!p.is_array() || p.size() != 3 || !p[0].is_number_unsigned() ||
-        !p[1].is_number_unsigned() || !p[2].is_number_unsigned()) {
+    if (!p.is_array() || p.size() != 3) {
       return std::unexpected("each parameter must be [devicePosition, index, subindex] integers");
     }
-    const auto position = p[0].get<int64_t>();
-    const auto index = p[1].get<int64_t>();
-    const auto subindex = p[2].get<int64_t>();
-    if (position > 0xFFFF || index > 0xFFFF || subindex > 0xFF) {
+    const auto position = mm::core::wholeNumberUpTo(p[0], 0xFFFF);
+    const auto index = mm::core::wholeNumberUpTo(p[1], 0xFFFF);
+    const auto subindex = mm::core::wholeNumberUpTo(p[2], 0xFF);
+    if (!position || !index || !subindex) {
       return std::unexpected(
           "parameter out of range (devicePosition/index 16-bit, subindex 8-bit)");
     }
-    m.parameters.push_back({static_cast<uint16_t>(position), static_cast<uint16_t>(index),
-                            static_cast<uint8_t>(subindex)});
+    m.parameters.push_back({static_cast<uint16_t>(*position), static_cast<uint16_t>(*index),
+                            static_cast<uint8_t>(*subindex)});
   }
 
   return m;

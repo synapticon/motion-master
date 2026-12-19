@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   await client.init();
   await client.ensureScanned();
 
-  const body = slave ? { target, positions: [slave] } : { target };
+  const body = slave ? { state: target, positions: [slave] } : { state: target };
   const result = (await client.api.restartDevices(body)).data;
   for (const d of result.devices) {
     const mark = d.reached ? '' : `  not reached, alStatusCode ${formatHex(d.alStatusCode)}`;

@@ -1472,8 +1472,8 @@ void to_json(nlohmann::json& j, const DeviceStateInfo& info) {
 
 std::expected<std::vector<DeviceStateInfo>, std::string> DeviceManager::deviceStates(
     const std::vector<uint16_t>& positions) {
-  // Shared, like every other position-based read surface: this dereferences set->driver and
-  // resolves positions against set->devices, both of which the exclusive rebuilders replace.
+  // The held set keeps the driver alive for the read, even when a reset publishes a set without
+  // one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   if (!set->driver) {
     return std::unexpected("no driver — call init() first");
@@ -2008,11 +2008,6 @@ void to_json(nlohmann::json& j, const DcSyncInfo& info) {
        {"referenceClock", d.referenceClock},
        {"propagationDelay", d.propagationDelay},
        {"systemTimeDifference", d.systemTimeDifference}};
-}
-
-void to_json(nlohmann::json& j, const DeviceManager& dm) {
-  // The snapshot keeps the vector alive for the conversion; a concurrent scan publishes another.
-  j = dm.deviceSet()->devices;
 }
 
 }  // namespace mm::node

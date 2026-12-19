@@ -150,7 +150,10 @@ class Request {
     return value ? parseNumber<T>(*value) : std::nullopt;
   }
 
- private:
+  /// @brief @p text parsed as an integer of type @c T, or @c std::nullopt.
+  ///
+  /// The one text-to-number rule of the API: decimal, or hex after `0x`, with nothing around it and
+  /// within the range of @c T. Path parameters, query values and the `positions` query all use it.
   template <typename T>
   static std::optional<T> parseNumber(std::string_view text) {
     if (text.empty()) {
@@ -167,6 +170,7 @@ class Request {
     return value;
   }
 
+ private:
   std::string url_;
   std::vector<std::pair<std::string, std::string>> parameters_;
   std::string queryString_;

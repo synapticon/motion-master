@@ -21,10 +21,12 @@ import {
   Cia402Status,
   ConfigFileView,
   DcSyncStatus,
+  Device,
   DeviceDiagnostics,
   DeviceFile,
   DeviceParameter,
   Encoders,
+  ErrorBody,
   EscRegister,
   EsiParseResult,
   EthernetDiscovery,
@@ -430,84 +432,11 @@ export class Api<
    */
   getDevice = (slavePosition: number, params: RequestParams = {}) =>
     this.request<
-      {
-        /**
-         * 1-based position on the fieldbus
-         * @example 1
-         */
-        slavePosition: number;
-        /**
-         * Human-readable device name from SII EEPROM. For SOMANET drives this is the generic group name "SOMANET"; use productName to distinguish products.
-         * @example "SOMANET"
-         */
-        name: string;
-        /**
-         * Canonical product name, independent of the SII EEPROM. For a recognised SOMANET product this distinguishes the product (e.g. "SOMANET Circulo"); otherwise it falls back to name.
-         * @example "SOMANET Node"
-         */
-        productName: string;
-        /**
-         * Vendor ID from EEPROM
-         * @format int64
-         * @example 131073
-         */
-        vendorId: number;
-        /**
-         * Product code from EEPROM
-         * @format int64
-         * @example 5570560
-         */
-        productCode: number;
-        /**
-         * Revision number from EEPROM
-         * @format int64
-         * @example 1
-         */
-        revisionNumber: number;
-        /**
-         * Serial number from EEPROM
-         * @format int64
-         * @example 12345
-         */
-        serialNumber: number;
-        /**
-         * Whether the device implements the CiA402 drive profile (both controlword 0x6040 and statusword 0x6041 present in its object dictionary). Gates the CiA402 motion-control endpoints under /api/devices/{slavePosition}/cia402.
-         * @example true
-         */
-        isCia402: boolean;
-        /**
-         * Whether the device is a SOMANET device, which runs SOMANET firmware. The server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive (0x063A). Gates the SOMANET features, such as the SOMANET files and the SOMANET procedures.
-         * @example true
-         */
-        isSomanet: boolean;
-        /**
-         * Whether an object-dictionary read for this device has failed since it was scanned. The automatic read on reaching a mailbox-active state is attempted once, so a device flagged here keeps an empty parameter list until `POST /api/devices/{slavePosition}/parameters/init` is called; that clears the flag on success.
-         * @example false
-         */
-        parametersUnavailable: boolean;
-        /**
-         * The low byte of ESC register 0x0000, which names the slave controller family: 0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS (Jasper). Null when the register could not be read at the scan, and over SPoE.
-         * @format int32
-         * @example 192
-         */
-        escType?: number | null;
-        /**
-         * Whether Motion Master writes each mailbox request to this device once and never sends it again. True for a Synapticon or Sensodrive device whose ESC type is not 0x85, because its EtherCAT stack locks its receive mailbox when it gets one request twice. False for a netX, which discards a repeat, and for every other vendor, where a write with no frame back is sent again.
-         * @example true
-         */
-        mailboxWriteOnce?: boolean;
-        /**
-         * Whether the device has an EtherCAT Slave Controller: SII, ESC registers, distributed clocks and the ESC diagnostics. False over SPoE, where those endpoints answer 409.
-         * @example true
-         */
-        supportsEsc?: boolean;
-        /**
-         * Whether the transport can blink the device's LEDs, which is what the `device-locate` procedure does. True over SPoE.
-         * @example false
-         */
-        supportsLocate?: boolean;
-      },
-      void
+      Device,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
     >({
       path: `/api/devices/${slavePosition}`,
       method: "GET",
@@ -515,7 +444,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Constructs the requested fieldbus driver and makes it available for subsequent calls to /api/scan. The body is the `fieldbus` block of the config file, and the same rules check it. The driver defaults to SOEM when omitted. SOEM opens the network adapter. It has no network adapter auto-detect: a network adapter must be supplied, otherwise init fails. SPoE connects to each drive at scan time. It needs `ipAddresses`, one address per drive, and the list order is the position order.
+   * @description Constructs the requested fieldbus driver and makes it available for subsequent calls to /api/scan. The body is the `fieldbus` block of the config file, and the same rules check it. The driver defaults to SOEM when omitted. SOEM opens the network adapter. It has no network adapter auto-detect, so a request without `networkAdapter` answers 400. SPoE connects to each drive at scan time. It needs `ipAddresses`, one address per drive, and the list order is the position order.
    *
    * @name Init
    * @summary Initialise the fieldbus driver
@@ -530,7 +459,7 @@ export class Api<
        */
       driver?: "soem" | "spoe";
       /**
-       * SOEM only. Name or MAC address of the network adapter. Required for SOEM — there is no auto-detect, so an empty value makes init fail.
+       * SOEM only. Name or MAC address of the network adapter. Required for SOEM, because there is no auto-detect. A request without it answers 400.
        * @example "eth0"
        */
       networkAdapter?: string;
@@ -619,13 +548,17 @@ export class Api<
          */
         unreachable: number[];
       },
-      {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/scan`,
       method: "GET",
@@ -633,7 +566,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Scans the fieldbus for slaves and configures their sync managers and FMMUs. Must be called after a successful POST /api/init. With SOEM, slaves remain in INIT state after this call, and state transitions are driven by subsequent API calls. An SPoE drive starts in OP. When a scan finds a device already in SAFEOP or OP, it reads that device's object dictionary and publishes the process image, so the exchange starts with no state change. The dictionary comes from the parameter cache when the cache has it. Otherwise the first read of a drive model takes several seconds. If this step fails, the scan still returns 200 and the server logs a warning. A later state change to SAFEOP or OP maps the image again. An empty bus is a successful scan returning 0 slaves, not an error: the master cannot distinguish a bus with no devices powered from a disconnected one, and the user recovers by powering devices on and scanning again. A 500 is returned only on a genuine driver failure (e.g. no driver initialised). A scan does not wait for work already in flight. A procedure that is running keeps running against the devices it started on, and fails at its next bus transfer. Retained procedure snapshots are discarded, because a position may name different hardware after a scan. A scan frees the recording, the retained process images and the previous device set, so it first waits up to 200 ms for the real-time loop to leave the cycle it is in. If the loop is stalled — a cyclic task that overruns, or severe CPU contention — the scan fails with 500 and changes nothing, rather than freeing memory the loop is still reading. `GET /api/game-loop` shows the stall. The same applies to `POST /api/process-data`, which re-allocates the recorder. `POST /api/reset` never fails this way: it holds the memory back instead and reclaims it later.
+   * @description Scans the fieldbus for slaves and configures their sync managers and FMMUs. Must be called after a successful POST /api/init. With SOEM, slaves remain in INIT state after this call, and state transitions are driven by subsequent API calls. An SPoE drive starts in OP. When a scan finds a device already in SAFEOP or OP, it reads that device's object dictionary and publishes the process image, so the exchange starts with no state change. The dictionary comes from the parameter cache when the cache has it. Otherwise the first read of a drive model takes several seconds. If this step fails, the scan still returns 200 and the server logs a warning. A later state change to SAFEOP or OP maps the image again. An empty bus is a successful scan returning 0 slaves, not an error: the master cannot distinguish a bus with no devices powered from a disconnected one, and the user recovers by powering devices on and scanning again. Without a driver the scan answers 409, and a 500 means that the driver failed. A scan does not wait for work already in flight. A procedure that is running keeps running against the devices it started on, and fails at its next bus transfer. Retained procedure snapshots are discarded, because a position may name different hardware after a scan. A scan frees the recording, the retained process images and the previous device set, so it first waits up to 200 ms for the real-time loop to leave the cycle it is in. If the loop is stalled — a cyclic task that overruns, or severe CPU contention — the scan fails with 500 and changes nothing, rather than freeing memory the loop is still reading. `GET /api/game-loop` shows the stall. The same applies to `POST /api/process-data`, which re-allocates the recorder. `POST /api/reset` never fails this way: it holds the memory back instead and reclaims it later.
    *
    * @name Scan
    * @summary Scan the bus for slaves
@@ -648,13 +581,17 @@ export class Api<
          */
         slaves: number;
       },
-      {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/scan`,
       method: "POST",
@@ -662,7 +599,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Tears down all master-side state — unpublishes the process image, frees the recorder, removes all Device objects, and closes the network interface (releasing the NIC). It does not command the slaves to any AL state; the master simply stops talking to the bus. After this returns, POST /api/init and POST /api/scan may be called again.
+   * @description Tears down all master-side state — unpublishes the process image, frees the recorder, removes all Device objects, and closes the network interface (releasing the NIC). It does not command the slaves to any AL state; the master simply stops talking to the bus. After this returns, POST /api/init and POST /api/scan may be called again. A reset with no driver open also answers 200, because the state it asks for already holds. A reset never fails. When the real-time loop does not leave its cycle within 200 ms, the reset keeps the recorder, the process images and the previous devices in memory instead of freeing them, and the next drain that succeeds frees them.
    *
    * @name Reset
    * @summary Reset the fieldbus driver and clear the device list
@@ -935,13 +872,18 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/init`,
       method: "POST",
@@ -962,13 +904,18 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/read`,
       method: "POST",
@@ -983,7 +930,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/parameters
    */
   getDeviceParameters = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<DeviceParameter[], void>({
+    this.request<
+      DeviceParameter[],
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/parameters`,
       method: "GET",
       format: "json",
@@ -1011,13 +964,15 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/${index}/${subindex}`,
       method: "GET",
@@ -1047,13 +1002,15 @@ export class Api<
   ) =>
     this.request<
       DeviceParameter,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/parameters/${index}/${subindex}`,
       method: "PUT",
@@ -1091,6 +1048,10 @@ export class Api<
         data: number[];
       },
       | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1134,6 +1095,10 @@ export class Api<
       },
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -1166,6 +1131,10 @@ export class Api<
       ProcessDataWatchdog,
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -1195,6 +1164,7 @@ export class Api<
        * Desired watchdog timeout in milliseconds; 0 disables the watchdog
        * @format double
        * @min 0
+       * @max 2147483647
        * @example 200
        */
       timeoutMs: number;
@@ -1204,6 +1174,10 @@ export class Api<
     this.request<
       ProcessDataWatchdog,
       | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1232,13 +1206,18 @@ export class Api<
   getDevicePdoMapping = (slavePosition: number, params: RequestParams = {}) =>
     this.request<
       PdoMapping,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "FPRD slave 1: wkc=0"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/pdo-mapping`,
       method: "GET",
@@ -1259,13 +1238,18 @@ export class Api<
   ) =>
     this.request<
       PdoMapping,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/pdo-mapping`,
       method: "PUT",
@@ -1282,7 +1266,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/cia402
    */
   getCia402Status = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402`,
       method: "GET",
       format: "json",
@@ -1296,7 +1286,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/operation-modes
    */
   getOperationModes = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<OperationModes, void>({
+    this.request<
+      OperationModes,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/operation-modes`,
       method: "GET",
       format: "json",
@@ -1322,7 +1318,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/mode`,
       method: "POST",
       body: data,
@@ -1353,7 +1355,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/state`,
       method: "POST",
       body: data,
@@ -1379,7 +1387,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<Cia402Status, void>({
+    this.request<
+      Cia402Status,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/command`,
       method: "POST",
       body: data,
@@ -1410,7 +1424,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<void, void>({
+    this.request<
+      void,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/cia402/target`,
       method: "POST",
       body: data,
@@ -1448,7 +1468,10 @@ export class Api<
          */
         value: number;
       },
-      void
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
     >({
       path: `/api/devices/${slavePosition}/cia402/target/actual`,
       method: "POST",
@@ -1464,7 +1487,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/procedures
    */
   listProcedures = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<ProcedureListing[], void>({
+    this.request<
+      ProcedureListing[],
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/procedures`,
       method: "GET",
       format: "json",
@@ -1483,7 +1512,7 @@ export class Api<
     data?: ProcedureRequest,
     params: RequestParams = {},
   ) =>
-    this.request<ProcedureSnapshot, void>({
+    this.request<ProcedureSnapshot, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "POST",
       body: data,
@@ -1503,7 +1532,7 @@ export class Api<
     procedureName: string,
     params: RequestParams = {},
   ) =>
-    this.request<ProcedureSnapshot, void>({
+    this.request<ProcedureSnapshot, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "GET",
       format: "json",
@@ -1521,7 +1550,7 @@ export class Api<
     procedureName: string,
     params: RequestParams = {},
   ) =>
-    this.request<void, void>({
+    this.request<void, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/procedures/${procedureName}`,
       method: "DELETE",
       ...params,
@@ -1534,7 +1563,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/encoders
    */
   getEncoders = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<Encoders, void>({
+    this.request<
+      Encoders,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/encoders`,
       method: "GET",
       format: "json",
@@ -1548,7 +1583,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/brake
    */
   getBrake = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake`,
       method: "GET",
       format: "json",
@@ -1572,7 +1613,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<HrdRecording, void>({
+    this.request<
+      HrdRecording,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/hrd`,
       method: "GET",
       query: query,
@@ -1599,7 +1646,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake/release`,
       method: "POST",
       query: query,
@@ -1626,7 +1679,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<BrakeState, void>({
+    this.request<
+      BrakeState,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/brake/engage`,
       method: "POST",
       query: query,
@@ -1654,13 +1713,18 @@ export class Api<
          */
         data: number[];
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/sdo/${index}/${subindex}`,
       method: "GET",
@@ -1692,13 +1756,18 @@ export class Api<
         /** @example true */
         ok: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/sdo/${index}/${subindex}`,
       method: "PUT",
@@ -1715,7 +1784,13 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/files
    */
   listDeviceFiles = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<DeviceFile[], void>({
+    this.request<
+      DeviceFile[],
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/files`,
       method: "GET",
       format: "json",
@@ -1732,7 +1807,13 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<HardwareDescription, void>({
+    this.request<
+      HardwareDescription,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/hardware-description`,
       method: "GET",
       format: "json",
@@ -1749,7 +1830,7 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<IntegroVariant, void>({
+    this.request<IntegroVariant, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/variant`,
       method: "GET",
       format: "json",
@@ -1763,7 +1844,7 @@ export class Api<
    * @request GET:/api/devices/{slavePosition}/plant-model
    */
   getDevicePlantModel = (slavePosition: number, params: RequestParams = {}) =>
-    this.request<IdentifiedPlantModel, void>({
+    this.request<IdentifiedPlantModel, void | ErrorBody>({
       path: `/api/devices/${slavePosition}/plant-model`,
       method: "GET",
       format: "json",
@@ -1787,7 +1868,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<ConfigFileView, void>({
+    this.request<
+      ConfigFileView,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/config-file`,
       method: "GET",
       query: query,
@@ -1805,7 +1892,13 @@ export class Api<
     slavePosition: number,
     params: RequestParams = {},
   ) =>
-    this.request<FullFirmwareDescriptors, void>({
+    this.request<
+      FullFirmwareDescriptors,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/firmware-descriptors`,
       method: "GET",
       format: "json",
@@ -1829,7 +1922,13 @@ export class Api<
     },
     params: RequestParams = {},
   ) =>
-    this.request<FirmwareCompatibility, void>({
+    this.request<
+      FirmwareCompatibility,
+      void | {
+        /** @example "no device at bus position 9" */
+        error: string;
+      }
+    >({
       path: `/api/devices/${slavePosition}/firmware-compatibility`,
       method: "GET",
       query: query,
@@ -1850,13 +1949,15 @@ export class Api<
   ) =>
     this.request<
       Blob,
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | ErrorBody
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "GET",
@@ -1880,13 +1981,18 @@ export class Api<
         /** @example true */
         ok?: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "PUT",
@@ -1912,13 +2018,18 @@ export class Api<
         /** @example true */
         ok?: boolean;
       },
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/${slavePosition}/files/${filename}`,
       method: "DELETE",
@@ -1936,6 +2047,10 @@ export class Api<
     this.request<
       SlaveInformationInterface,
       | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -1970,6 +2085,10 @@ export class Api<
         ok?: boolean;
       },
       | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -2233,6 +2352,10 @@ export class Api<
       DeviceDiagnostics[],
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           error: string;
         }
       | {
@@ -2269,6 +2392,10 @@ export class Api<
     this.request<
       DcSyncStatus[],
       | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
       | {
           error: string;
         }
@@ -2471,13 +2598,22 @@ export class Api<
          */
         reachability: "answering" | "addressLost" | "notAnswering";
       }[],
-      void | {
-        /**
-         * Human-readable error message from the driver
-         * @example "FPRD slave 1: wkc=0"
-         */
-        error: string;
-      }
+      | void
+      | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
+          /** @example "no driver is open — call POST /api/init first" */
+          error: string;
+        }
+      | {
+          /**
+           * Human-readable error message from the driver
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
+           */
+          error: string;
+        }
     >({
       path: `/api/devices/state`,
       method: "GET",
@@ -2506,10 +2642,12 @@ export class Api<
       state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>
@@ -2561,13 +2699,17 @@ export class Api<
       },
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           /** Which device cannot take the transition, or why the driver refuses state changes */
           error: string;
         }
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -2580,7 +2722,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Brings one or more devices to the requested EtherCAT Application Layer state, one legal transition at a time, and blocks until the walk ends. The AL state machine climbs one state at a time, may drop any number of states at once, and enters and leaves BOOT only through INIT, so a request for OP takes a device in INIT through PREOP and SAFEOP, and a device in BOOT through INIT first. Each device walks from the state it is in. Each step waits up to `timeout` for its devices, and the walk stops at the first step a device does not reach. A device already in the requested state is commanded there once, which acknowledges an AL error it holds. The settled state of every targeted device is then read back and returned in `devices`, each with a `reached` flag; `ok` is true only when every device reached the target. A device that did not reach it carries an `alStatusCode` explaining why. A device that does not answer at its address is not commanded, so the request does not wait out the timeout for it. Its `reachability` says why, and the other devices are still commanded. Omit `positions` or pass an empty array to target all discovered devices. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
+   * @description Brings one or more devices to the requested EtherCAT Application Layer state, one legal transition at a time, and blocks until the walk ends. The AL state machine climbs one state at a time, may drop any number of states at once, and enters and leaves BOOT only through INIT, so a request for OP takes a device in INIT through PREOP and SAFEOP, and a device in BOOT through INIT first. Each device walks from the state it is in. Each step waits up to `timeoutMs` for its devices, and the walk stops at the first step a device does not reach. A device already in the requested state is commanded there once, which acknowledges an AL error it holds. The settled state of every targeted device is then read back and returned in `devices`, each with a `reached` flag; `ok` is true only when every device reached the target. A device that did not reach it carries an `alStatusCode` explaining why. A device that does not answer at its address is not commanded, so the request does not wait out the timeout for it. Its `reachability` says why, and the other devices are still commanded. Omit `positions` or pass an empty array to target all discovered devices. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
    *
    * @name TransitionToState
    * @summary Walk devices to an EtherCAT AL state
@@ -2600,10 +2742,12 @@ export class Api<
       state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds, for each step
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>
@@ -2655,13 +2799,17 @@ export class Api<
       },
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           /** Why the driver refuses state changes */
           error: string;
         }
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -2674,14 +2822,14 @@ export class Api<
       ...params,
     });
   /**
-   * @description Commands one or more devices to INIT and then up to `target` one EtherCAT Application Layer state at a time: PREOP, SAFEOP, OP. A `target` of BOOT is INIT and then BOOT. Each step blocks until every targeted device arrives or the timeout elapses, and the walk stops at the first step a device does not reach. `step` is the last state commanded, and `devices` holds the settled state of every targeted device after it, each with a `reached` flag. `ok` is true only when `step` is `target` and every device reached it. A restart drops every targeted device out of process data exchange, so a drive that was enabled is disabled, and a monitoring reports null for it until it exchanges again. The body is optional: no body restarts every discovered device to OP (8). State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
+   * @description Commands one or more devices to INIT and then up to `state` one EtherCAT Application Layer state at a time: PREOP, SAFEOP, OP. A `state` of BOOT is INIT and then BOOT. Each step blocks until every targeted device arrives or the timeout elapses, and the walk stops at the first step a device does not reach. `step` is the last state commanded, and `devices` holds the settled state of every targeted device after it, each with a `reached` flag. `ok` is true only when `step` is `state` and every device reached it. A restart drops every targeted device out of process data exchange, so a drive that was enabled is disabled, and a monitoring reports null for it until it exchanges again. State values are the standard AL state register encodings from ETG.1000.6: 1 (INIT), 2 (PREOP), 3 (BOOT), 4 (SAFEOP), 8 (OP).
    *
    * @name RestartDevices
    * @summary Restart devices through INIT up to an AL state
    * @request POST:/api/devices/state/restart
    */
   restartDevices = (
-    data?: {
+    data: {
       /**
        * 1-based slave positions to restart. Omit or pass an empty array to restart all discovered devices.
        * @example [1,2]
@@ -2689,28 +2837,29 @@ export class Api<
       positions?: number[];
       /**
        * The EtherCAT AL state to end in (ETG.1000.6 AL control register encoding): 1 = INIT, 2 = PREOP, 3 = BOOT, 4 = SAFEOP, 8 = OP.
-       * @default 8
        * @example 8
        */
-      target?: 1 | 2 | 3 | 4 | 8;
+      state: 1 | 2 | 3 | 4 | 8;
       /**
        * Maximum time to wait for all devices, in milliseconds, for each step
+       * @min 0
+       * @max 2147483647
        * @default 5000
        * @example 5000
        */
-      timeout?: number;
+      timeoutMs?: number;
     },
     params: RequestParams = {},
   ) =>
     this.request<
       {
         /**
-         * True only when every targeted device reached `target`.
+         * True only when every targeted device reached `state`.
          * @example true
          */
         ok: boolean;
         /**
-         * The last AL state the restart commanded. It is `target` when every device arrived, and the state a device fell short of otherwise.
+         * The last AL state the restart commanded. It is `state` when every device arrived, and the state a device fell short of otherwise.
          * @example 8
          */
         step: 1 | 2 | 3 | 4 | 8;
@@ -2755,13 +2904,17 @@ export class Api<
       },
       | void
       | {
+          /** @example "no device at bus position 9" */
+          error: string;
+        }
+      | {
           /** Why the driver refuses state changes */
           error: string;
         }
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -2781,86 +2934,7 @@ export class Api<
    * @request GET:/api/devices
    */
   getDevices = (params: RequestParams = {}) =>
-    this.request<
-      {
-        /**
-         * 1-based position on the fieldbus
-         * @example 1
-         */
-        slavePosition: number;
-        /**
-         * Human-readable device name from SII EEPROM. For SOMANET drives this is the generic group name "SOMANET"; use productName to distinguish products.
-         * @example "SOMANET"
-         */
-        name: string;
-        /**
-         * Canonical product name, independent of the SII EEPROM. For a recognised SOMANET product this distinguishes the product (e.g. "SOMANET Circulo"); otherwise it falls back to name.
-         * @example "SOMANET Node"
-         */
-        productName: string;
-        /**
-         * Vendor ID from EEPROM
-         * @format int64
-         * @example 131073
-         */
-        vendorId: number;
-        /**
-         * Product code from EEPROM
-         * @format int64
-         * @example 5570560
-         */
-        productCode: number;
-        /**
-         * Revision number from EEPROM
-         * @format int64
-         * @example 1
-         */
-        revisionNumber: number;
-        /**
-         * Serial number from EEPROM
-         * @format int64
-         * @example 12345
-         */
-        serialNumber: number;
-        /**
-         * Whether the device implements the CiA402 drive profile (both controlword 0x6040 and statusword 0x6041 present in its object dictionary). Gates the CiA402 motion-control endpoints under /api/devices/{slavePosition}/cia402.
-         * @example true
-         */
-        isCia402: boolean;
-        /**
-         * Whether the device is a SOMANET device, which runs SOMANET firmware. The server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive (0x063A). Gates the SOMANET features, such as the SOMANET files and the SOMANET procedures.
-         * @example true
-         */
-        isSomanet: boolean;
-        /**
-         * Whether an object-dictionary read for this device has failed since it was scanned. The automatic read on reaching a mailbox-active state is attempted once, so a device flagged here keeps an empty parameter list until `POST /api/devices/{slavePosition}/parameters/init` is called; that clears the flag on success.
-         * @example false
-         */
-        parametersUnavailable: boolean;
-        /**
-         * The low byte of ESC register 0x0000, which names the slave controller family: 0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS (Jasper). Null when the register could not be read at the scan, and over SPoE.
-         * @format int32
-         * @example 192
-         */
-        escType?: number | null;
-        /**
-         * Whether Motion Master writes each mailbox request to this device once and never sends it again. True for a Synapticon or Sensodrive device whose ESC type is not 0x85, because its EtherCAT stack locks its receive mailbox when it gets one request twice. False for a netX, which discards a repeat, and for every other vendor, where a write with no frame back is sent again.
-         * @example true
-         */
-        mailboxWriteOnce?: boolean;
-        /**
-         * Whether the device has an EtherCAT Slave Controller: SII, ESC registers, distributed clocks and the ESC diagnostics. False over SPoE, where those endpoints answer 409.
-         * @example true
-         */
-        supportsEsc?: boolean;
-        /**
-         * Whether the transport can blink the device's LEDs, which is what the `device-locate` procedure does. True over SPoE.
-         * @example false
-         */
-        supportsLocate?: boolean;
-      }[],
-      any
-    >({
+    this.request<Device[], any>({
       path: `/api/devices`,
       method: "GET",
       format: "json",

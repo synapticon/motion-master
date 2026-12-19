@@ -127,7 +127,7 @@ describe('restart', () => {
       'POST /api/devices/state/restart': () => [200, { ok: true, step: 8, devices: [] }],
     });
     await c.restart(AlState.OP);
-    expect(server.requests.at(-1)?.body).toEqual({ target: AlState.OP });
+    expect(server.requests.at(-1)?.body).toEqual({ state: AlState.OP });
   });
 });
 

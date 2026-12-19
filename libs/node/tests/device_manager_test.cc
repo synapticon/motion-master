@@ -934,7 +934,7 @@ TEST(DeviceManagerDevice, IsFalsyForAnUnknownPosition) {
 TEST(DeviceManagerDevice, ReportsOneWordingForAnUnknownPosition) {
   const std::expected<void, std::string> result = mm::node::deviceNotFound(99);
   ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error(), "device 99 not found");
+  EXPECT_EQ(result.error(), "no device at bus position 99");
 }
 
 TEST(DeviceManagerDeviceSet, IsEmptyRatherThanNullBeforeInit) {

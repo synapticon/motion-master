@@ -12,6 +12,92 @@
 
 type UtilRequiredKeys<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
 
+export interface ErrorBody {
+  /**
+   * Why the request failed
+   * @example "no device at bus position 9"
+   */
+  error: string;
+}
+
+export interface Device {
+  /**
+   * 1-based position on the fieldbus
+   * @example 1
+   */
+  slavePosition: number;
+  /**
+   * Human-readable device name from SII EEPROM. For SOMANET drives this is the generic group name "SOMANET"; use productName to distinguish products.
+   * @example "SOMANET"
+   */
+  name: string;
+  /**
+   * Canonical product name, independent of the SII EEPROM. For a recognised SOMANET product this distinguishes the product (e.g. "SOMANET Circulo"); otherwise it falls back to name.
+   * @example "SOMANET Node"
+   */
+  productName: string;
+  /**
+   * Vendor ID from EEPROM
+   * @format int64
+   * @example 131073
+   */
+  vendorId: number;
+  /**
+   * Product code from EEPROM
+   * @format int64
+   * @example 5570560
+   */
+  productCode: number;
+  /**
+   * Revision number from EEPROM
+   * @format int64
+   * @example 1
+   */
+  revisionNumber: number;
+  /**
+   * Serial number from EEPROM
+   * @format int64
+   * @example 12345
+   */
+  serialNumber: number;
+  /**
+   * Whether the device implements the CiA402 drive profile (both controlword 0x6040 and statusword 0x6041 present in its object dictionary). Gates the CiA402 motion-control endpoints under /api/devices/{slavePosition}/cia402.
+   * @example true
+   */
+  isCia402: boolean;
+  /**
+   * Whether the device is a SOMANET device, which runs SOMANET firmware. The server decides this from the vendor ID: Synapticon (0x22D2) or Sensodrive (0x063A). Gates the SOMANET features, such as the SOMANET files and the SOMANET procedures.
+   * @example true
+   */
+  isSomanet: boolean;
+  /**
+   * Whether an object-dictionary read for this device has failed since it was scanned. The automatic read on reaching a mailbox-active state is attempted once, so a device flagged here keeps an empty parameter list until `POST /api/devices/{slavePosition}/parameters/init` is called; that clears the flag on success.
+   * @example false
+   */
+  parametersUnavailable: boolean;
+  /**
+   * The low byte of ESC register 0x0000, which names the slave controller family: 0x85 is a netX (Integro), 0xC0 the controller of a Circulo, 0x90 a TI PRU-ICSS (Jasper). Null when the register could not be read at the scan, and over SPoE.
+   * @format int32
+   * @example 192
+   */
+  escType: number | null;
+  /**
+   * Whether Motion Master writes each mailbox request to this device once and never sends it again. True for a Synapticon or Sensodrive device whose ESC type is not 0x85, because its EtherCAT stack locks its receive mailbox when it gets one request twice. False for a netX, which discards a repeat, and for every other vendor, where a write with no frame back is sent again.
+   * @example true
+   */
+  mailboxWriteOnce: boolean;
+  /**
+   * Whether the device has an EtherCAT Slave Controller: SII, ESC registers, distributed clocks and the ESC diagnostics. False over SPoE, where those endpoints answer 409.
+   * @example true
+   */
+  supportsEsc: boolean;
+  /**
+   * Whether the transport can blink the device's LEDs, which is what the `device-locate` procedure does. True over SPoE.
+   * @example false
+   */
+  supportsLocate: boolean;
+}
+
 export interface EthernetDiscovery {
   /**
    * The name of the network adapter the discovery ran on

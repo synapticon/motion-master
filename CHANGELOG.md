@@ -22,6 +22,16 @@ the HTTP/WebSocket API may break between any two alphas.
 ### Changed
 
 - `GET /api/network-adapters` takes `wiredOnly=true`, which lists only the wired hardware adapters that a bus can run on, without the loopback, Wi-Fi, bridges and tunnels. Each entry carries `wired`, the same decision. On macOS, Wi-Fi still counts as wired. The network adapter lists of the Console have a "Wired only" checkbox, which is on by default.
+- `POST /api/init` with the SOEM driver and no `networkAdapter` answers 400, not 500. A config file with the SOEM driver and no network adapter is refused when the server starts, with a message that names `fieldbus.networkAdapter`.
+- A route that needs the bus answers 409, not 500, when no driver is open: `GET` and `POST /api/scan`, `GET` and `POST /api/devices/state`, `POST /api/devices/state/transition`, `POST /api/devices/state/restart`, `GET /api/devices/diagnostics` and `GET /api/dc-sync`. The error says to call `POST /api/init` first.
+- The TypeScript client has one type, `Device`, for the answers of `GET /api/devices` and `GET /api/devices/{slavePosition}`. Its fields `escType`, `mailboxWriteOnce`, `supportsEsc` and `supportsLocate` are required, because the server always sends them.
+- The spec gives the body `{error}` to every 404 answer that is about a bus position. The 40 answers that mean only "no device at that position" share the response `NoDevice`.
+- Every answer that finds no device at a bus position says "no device at bus position N", with the position. Before, the routes said "no device at that bus position" or "device N not found".
+- A number in a request body is checked against its range before it is used. Before, a number above the range wrapped: position 65537 named device 1, and state 65537 named INIT. A position is a whole number up to 65535, an AL state is 1, 2, 3, 4 or 8, and a `timeout` is a whole number of milliseconds from 0 to 2147483647. This holds for `POST /api/devices/state`, `POST /api/devices/state/transition`, `POST /api/devices/state/restart` and the rows of `POST /api/process-data/outputs`. The `timeoutMs` of `PUT /api/devices/{slavePosition}/watchdog` is at most 2147483647.
+- `POST /api/devices/state`, `POST /api/devices/state/transition` and `POST /api/devices/state/restart` take `timeoutMs` in place of `timeout`, so the field names its unit.
+- The `positions` query accepts a hex position such as `0x2`, as a path parameter does.
+- `POST /api/devices/state/restart` takes the body of the other two state routes, `{state, positions, timeoutMs}`. The field `target` is now `state`, and it is required: an empty body no longer restarts every device to OP. The route answers 409, not 500, when no scan found a device.
+- `POST /api/devices/state` and `POST /api/devices/state/transition` answer 409, not 500, when no scan found a device.
 - `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
 
 ### Fixed

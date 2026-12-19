@@ -79,10 +79,18 @@ TEST(ConfigTest, PartialOverrideKeepsOtherDefaults) {
 }
 
 TEST(ConfigTest, NestedPartialFieldbus) {
-  auto r = parseConfig(json::parse(R"({"fieldbus": {"driver": "soem"}})"));
+  auto r =
+      parseConfig(json::parse(R"({"fieldbus": {"driver": "soem", "networkAdapter": "eth0"}})"));
   ASSERT_TRUE(r.has_value()) << r.error();
   EXPECT_EQ(r->fieldbus.driver, "soem");
-  EXPECT_TRUE(r->fieldbus.networkAdapter.empty());
+  EXPECT_EQ(r->fieldbus.networkAdapter, "eth0");
+  EXPECT_TRUE(r->fieldbus.ipAddresses.empty());
+}
+
+TEST(ConfigTest, SoemNeedsANetworkAdapter) {
+  auto r = parseConfig(json::parse(R"({"fieldbus": {"driver": "soem"}})"));
+  ASSERT_FALSE(r.has_value());
+  EXPECT_NE(r.error().find("networkAdapter"), std::string::npos) << r.error();
 }
 
 TEST(ConfigTest, TlsBlockParsed) {
@@ -94,7 +102,8 @@ TEST(ConfigTest, TlsBlockParsed) {
 }
 
 TEST(ConfigTest, AllValidDriversAccepted) {
-  EXPECT_TRUE(parseConfig(json{{"fieldbus", {{"driver", "soem"}}}}).has_value());
+  EXPECT_TRUE(parseConfig(json{{"fieldbus", {{"driver", "soem"}, {"networkAdapter", "eth0"}}}})
+                  .has_value());
   EXPECT_TRUE(
       parseConfig(json{{"fieldbus", {{"driver", "spoe"}, {"ipAddresses", {"192.168.0.10"}}}}})
           .has_value());
@@ -130,7 +139,7 @@ TEST(ConfigTest, SpoeRejectsAnUnknownModeAndAShortWatchdog) {
 }
 
 TEST(ConfigTest, SoemIgnoresTheSpoeKeys) {
-  EXPECT_TRUE(parseConfig(json::parse(R"({"fieldbus": {"driver": "soem",
+  EXPECT_TRUE(parseConfig(json::parse(R"({"fieldbus": {"driver": "soem", "networkAdapter": "eth0",
       "spoe": {"watchdogMs": 1}}})"))
                   .has_value());
 }

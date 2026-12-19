@@ -303,7 +303,7 @@ class DeviceHandle {
 /// One wording, so every surface answers the same way. Converts to any
 /// @c std::expected<T, std::string>.
 inline std::unexpected<std::string> deviceNotFound(uint16_t slavePosition) {
-  return std::unexpected(std::format("device {} not found", slavePosition));
+  return std::unexpected(std::format("no device at bus position {}", slavePosition));
 }
 
 /// @brief Why reading or writing one parameter by its address failed.
@@ -1197,15 +1197,5 @@ class DeviceManager {
   // Runtime tuning captured at init(); drives recorder-ring sizing at configureProcessData.
   DeviceManagerConfig config_;
 };
-
-/// @brief Serialises all devices in a DeviceManager to a JSON array.
-///
-/// Produces a JSON array where each element is the serialised form of a
-/// `Device` (see `to_json(nlohmann::json&, const Device&)`), in bus order.
-/// Participates in nlohmann ADL so that `nlohmann::json(deviceManager)` works.
-///
-/// @param j   Output JSON value.
-/// @param dm  DeviceManager whose device list to serialise.
-void to_json(nlohmann::json& j, const DeviceManager& dm);
 
 }  // namespace mm::node

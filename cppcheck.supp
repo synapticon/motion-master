@@ -22,91 +22,10 @@ functionStatic:*/cyclic_timer_macos.cc
 // default initializer and needs no constructor, so it can never be uninitialized. False positive.
 uninitMemberVarNoCtor:*/web_api.h
 
-// cppcheck 2.20.0 tokenizer limitation: GTest's TEST() macro (which cppcheck
-// cannot expand without the system header) is misparsed as a syntax error when it
-// is the first construct inside an anonymous namespace — the layout these node
-// tests use to keep their FakeDriver test doubles TU-local. These files
-// compile cleanly with the real toolchain (verified with g++ -fsyntax-only).
-syntaxError:*/device_manager_test.cc
-syntaxError:*/soem_error_list_test.cc
-syntaxError:*/control_plane_locks_test.cc
-syntaxError:*/device_test.cc
-syntaxError:*/device_parameter_test.cc
-syntaxError:*/monitoring_test.cc
-syntaxError:*/monitoring_manager_test.cc
-syntaxError:*/operation_modes_test.cc
-syntaxError:*/parameter_cache_test.cc
-syntaxError:*/parameter_refresher_test.cc
-syntaxError:*/process_data_ring_test.cc
-syntaxError:*/process_data_dump_test.cc
-syntaxError:*/procedure_test.cc
-syntaxError:*/procedure_manager_test.cc
-syntaxError:*/procedure_registry_test.cc
-syntaxError:*/plant_model_fit_test.cc
-syntaxError:*/plant_identification_test.cc
-syntaxError:*/controller_tuning_test.cc
-syntaxError:*/controller_tuning_call_test.cc
-syntaxError:*/ring_log_sink_test.cc
-syntaxError:*/monitoring_api_test.cc
-syntaxError:*/process_image_test.cc
-syntaxError:*/object_addresses_test.cc
-syntaxError:*/cia402_test.cc
-syntaxError:*/config_file_test.cc
-syntaxError:*/origin_policy_test.cc
-syntaxError:*/cia402_drive_test.cc
-syntaxError:*/profile_device_test.cc
-syntaxError:*/profile_procedures_test.cc
-syntaxError:*/somanet_drive_test.cc
-syntaxError:*/somanet_procedures_test.cc
-syntaxError:*/sii_test.cc
-syntaxError:*/base_test.cc
-syntaxError:*/eni_collector_test.cc
-syntaxError:*/foe_error_test.cc
-syntaxError:*/ethercat_frame_test.cc
-syntaxError:*/pcap_test.cc
-syntaxError:*/summary_test.cc
-syntaxError:*/child_process_test.cc
-syntaxError:*/eni_reader_test.cc
-syntaxError:*/eni_request_test.cc
-syntaxError:*/eni_test.cc
-syntaxError:*/esi_data_type_test.cc
-syntaxError:*/esi_entry_test.cc
-syntaxError:*/esi_request_test.cc
-syntaxError:*/esi_cache_test.cc
-syntaxError:*/esi_somanet_test.cc
-syntaxError:*/esi_test.cc
-syntaxError:*/esi_unit_test.cc
-syntaxError:*/user_cache_test.cc
-syntaxError:*/base64_test.cc
-syntaxError:*/firmware_package_test.cc
-syntaxError:*/hardware_description_test.cc
-syntaxError:*/integro_variant_test.cc
-syntaxError:*/ic_haus_registers_test.cc
-syntaxError:*/ic_mu_calibration_engine_test.cc
-syntaxError:*/ic_mu_calibration_test.cc
-syntaxError:*/ic_mu_eeprom_test.cc
-syntaxError:*/cycle_rate_source_test.cc
-syntaxError:*/object_address_generator_test.cc
-syntaxError:*/capture_runner_test.cc
-syntaxError:*/ic_mu_encoder_test.cc
-syntaxError:*/kuebler_registers_test.cc
-syntaxError:*/router_test.cc
-syntaxError:*/game_loop_test.cc
-syntaxError:*/concurrency_test.cc
-syntaxError:*/soem_fieldbus_driver_test.cc
-syntaxError:*/soem_mailbox_test.cc
-syntaxError:*/http_client_test.cc
-syntaxError:*/process_test.cc
-syntaxError:*/notification_bus_test.cc
-syntaxError:*/fake_spoe_server_test.cc
-syntaxError:*/spoe_connection_test.cc
-syntaxError:*/spoe_frame_test.cc
-syntaxError:*/spoe_fieldbus_driver_test.cc
-syntaxError:*/spoe_process_data_test.cc
-syntaxError:*/vendor_ids_test.cc
-syntaxError:*/sdo_abort_codes_test.cc
-syntaxError:*/esc_names_test.cc
-syntaxError:*/ethernet_discovery_test.cc
+// cppcheck cannot expand the TEST() macro of gtest without the system header. It reports a
+// syntax error when TEST() is the first construct inside an anonymous namespace, which is the
+// layout of the test files. The files compile cleanly. The compiler catches a real syntax error.
+syntaxError:*_test.cc
 
 // The ESI and ENI parsers build vectors by appending inside a range-for over an XML child range or
 // a parsed collection. cppcheck suggests std::transform/std::copy_if for each; rewriting them would

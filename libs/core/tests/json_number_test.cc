@@ -15,22 +15,22 @@ using std::chrono::milliseconds;
 
 nlohmann::json parse(const char* text) { return nlohmann::json::parse(text); }
 
-TEST(UnsignedAtMost, AcceptsAWholeNumberInRange) {
+TEST(WholeNumberUpTo, AcceptsAWholeNumberInRange) {
   EXPECT_EQ(wholeNumberUpTo(parse("0"), 10), 0u);
   EXPECT_EQ(wholeNumberUpTo(parse("10"), 10), 10u);
 }
 
-TEST(UnsignedAtMost, RefusesANumberAboveTheRangeRatherThanWrappingIt) {
+TEST(WholeNumberUpTo, RefusesANumberAboveTheRangeRatherThanWrappingIt) {
   EXPECT_EQ(wholeNumberUpTo(parse("65537"), 65535), std::nullopt);
 }
 
-TEST(UnsignedAtMost, RefusesANegativeAFractionAndText) {
+TEST(WholeNumberUpTo, RefusesANegativeAFractionAndText) {
   EXPECT_EQ(wholeNumberUpTo(parse("-1"), 10), std::nullopt);
   EXPECT_EQ(wholeNumberUpTo(parse("1.5"), 10), std::nullopt);
   EXPECT_EQ(wholeNumberUpTo(parse("\"1\""), 10), std::nullopt);
 }
 
-TEST(UnsignedAtMost, AcceptsASignedValueThatIsNotNegative) {
+TEST(WholeNumberUpTo, AcceptsASignedValueThatIsNotNegative) {
   EXPECT_EQ(wholeNumberUpTo(nlohmann::json(int64_t{5}), 10), 5u);
 }
 

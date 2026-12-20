@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from motion_master_client import AlState
+from motion_master_client import AlState, Profile
 
 from bench import Bench, server_timing_metrics
 
@@ -16,46 +16,87 @@ def _by_address(parameters: list[dict]) -> dict[tuple[int, int], dict]:
     return {(p["index"], p["subindex"]): p for p in parameters}
 
 
-def test_initialize_parameters_builds_the_list_of_every_device(bench: Bench, record_property):
+def _cache_entry(bench: Bench, device: dict, version: str) -> dict | None:
+    """Return the parameter cache entry of a device with firmware `version`, or None."""
+    for entry in bench.client.call("listParameterCacheEntries").json():
+        same_product = (entry["vendorId"], entry["productCode"]) == (
+            device["vendorId"],
+            device["productCode"],
+        )
+        if same_product and entry["firmwareVersion"] == version:
+            return entry
+    return None
+
+
+def _initialize(bench: Bench, path: dict, read_values: bool) -> tuple[list[dict], float]:
+    """Call initializeDeviceParameters, check the answer, and return the list and the seconds."""
+    start = time.monotonic()
+    response = bench.client.call(
+        "initializeDeviceParameters",
+        path=path,
+        query={"readValues": "true" if read_values else "false"},
+    )
+    seconds = time.monotonic() - start
+    assert response.status_code == 200, response.text
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    return response.json(), seconds
+
+
+def test_initialize_parameters_reads_with_and_without_the_cache(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
     devices = bench.client.call("getDevices").json()
-    counts = []
+    lines = []
 
     for device in devices:
-        path = {"slavePosition": device["slavePosition"]}
-        definitions = bench.client.call(
-            "initializeDeviceParameters", path=path, query={"readValues": "false"}
-        )
-        start = time.monotonic()
-        with_values = bench.client.call(
-            "initializeDeviceParameters", path=path, query={"readValues": "true"}
-        )
-        seconds = time.monotonic() - start
+        position = device["slavePosition"]
+        path = {"slavePosition": position}
+        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        lists = {}
+        seconds = {}
 
-        for response in [definitions, with_values]:
-            assert response.status_code == 200, response.text
-            assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
-        listed = definitions.json()
-        read = with_values.json()
-        addresses = [(p["index"], p["subindex"]) for p in listed]
+        # Each variant without the cache starts from a deleted file. Only a read of the dictionary
+        # from the device writes the file, so a file that is back after the call proves the read.
+        for read_values in [False, True]:
+            entry = _cache_entry(bench, device, version)
+            if entry:
+                bench.client.call("deleteParameterCache", path={"id": entry["id"]})
+            assert _cache_entry(bench, device, version) is None, device
+            live = ("device", read_values)
+            lists[live], seconds[live] = _initialize(bench, path, read_values)
+            written = _cache_entry(bench, device, version)
+            assert written, f"device {position}: the read wrote no cache file"
+            assert written["parameterCount"] == len(lists[live]), (written, len(lists[live]))
+
+            cached = ("cache", read_values)
+            lists[cached], seconds[cached] = _initialize(bench, path, read_values)
+            assert _cache_entry(bench, device, version) == written, device
+
+        addresses = [(p["index"], p["subindex"]) for p in lists[("device", False)]]
         assert addresses == sorted(addresses), device
         assert len(set(addresses)) == len(addresses), device
-        assert [(p["index"], p["subindex"]) for p in read] == addresses, device
-        assert _by_address(listed)[_DEVICE_TYPE]["name"], device
+        for variant, listed in lists.items():
+            assert [(p["index"], p["subindex"]) for p in listed] == addresses, (device, variant)
+        assert _by_address(lists[("device", False)])[_DEVICE_TYPE]["name"], device
         # A read entry carries its value, so the vendor ID in the dictionary is the one that the
         # scan read from the SII.
-        vendor = _by_address(read)[_VENDOR_ID]
-        assert vendor["syncState"] == "synced", vendor
-        assert vendor["value"] == device["vendorId"], (vendor, device)
-        unread = [p for p in read if p["readable"] and p["syncState"] != "synced"]
-        counts.append(
-            f"{device['productName']}: {len(listed)} entries, values in {seconds:.1f} s, "
-            f"{len(unread)} not read"
+        for variant in [("device", True), ("cache", True)]:
+            vendor = _by_address(lists[variant])[_VENDOR_ID]
+            assert vendor["syncState"] == "synced", (variant, vendor)
+            assert vendor["value"] == device["vendorId"], (variant, vendor, device)
+            unread = [p for p in lists[variant] if p["readable"] and p["syncState"] != "synced"]
+            assert not unread, (variant, [(p["index"], p["subindex"]) for p in unread][:10])
+
+        objects = len({index for index, _ in addresses})
+        lines.append(
+            f"{device['productName']}: {len(addresses)} entries in {objects} objects; "
+            f"device {seconds[('device', False)]:.1f} s, cache {seconds[('cache', False)]:.1f} s, "
+            f"device with values {seconds[('device', True)]:.1f} s, "
+            f"cache with values {seconds[('cache', True)]:.1f} s"
         )
 
-    record_property("message", "; ".join(counts))
+    record_property("message", "; ".join(lines))
 
 
 def test_initialize_parameters_refuses_a_bad_request(bench: Bench, record_property):

@@ -65,11 +65,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=[args.slave])
 
     print(f"reading the object dictionary of slave {args.slave}...")
-    params = client.call(
-        "initializeDeviceParameters",
-        path={"slavePosition": args.slave},
-        query={"readValues": "true"},
-    ).json()
+    params = client.initialize_parameters(args.slave, read_values=True)
 
     for p in params:
         print(

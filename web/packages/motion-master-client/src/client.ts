@@ -377,6 +377,20 @@ export class MotionMasterClient {
     return (await this.api.getDeviceParameters(slavePosition)).data;
   }
 
+  /**
+   * Builds the parameter list of a device again and returns it (`initializeDeviceParameters`). The
+   * definitions come from the parameter cache, or from a read of the object dictionary. With
+   * `readValues`, the server also reads the value of every entry. The device must be in PREOP,
+   * SAFEOP or OP.
+   */
+  async initializeParameters(
+    slavePosition: number,
+    options: { readValues?: boolean } = {},
+  ): Promise<Data<'initializeDeviceParameters'>> {
+    const readValues = options.readValues ?? false;
+    return (await this.api.initializeDeviceParameters(slavePosition, { readValues })).data;
+  }
+
   /** Returns the .hardware_description of a device, parsed (`getDeviceHardwareDescription`). */
   async hardwareDescription(slavePosition: number): Promise<Data<'getDeviceHardwareDescription'>> {
     return (await this.api.getDeviceHardwareDescription(slavePosition)).data;

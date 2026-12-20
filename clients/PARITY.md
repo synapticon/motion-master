@@ -131,6 +131,7 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `scan` | `scan` | |
 | `devices` | `devices` | |
 | `parameters` | `parameters` | |
+| `initialize_parameters` | `initializeParameters` | |
 | `hardware_description` | `hardwareDescription` | |
 | `read_value` | `readValue` | |
 | `write_value` | `writeValue` | |

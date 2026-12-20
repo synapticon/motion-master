@@ -191,6 +191,11 @@ def _path(position, **more):
     return {"slavePosition": position, **more}
 
 
+def _flag(value: bool) -> str:
+    """Return a boolean query value in the spelling of the API, `true` or `false`."""
+    return "true" if value else "false"
+
+
 def _file_path(position, name):
     """Return the path parameters of a file of a device, with the name percent-encoded.
 
@@ -923,6 +928,19 @@ class MotionMasterClient:
         The list is the object dictionary as the server enumerated it (getDeviceParameters).
         """
         return self.call("getDeviceParameters", path=_path(position)).json()
+
+    def initialize_parameters(self, position, read_values=False):
+        """Build the parameter list of a device again and return it (initializeDeviceParameters).
+
+        The definitions come from the parameter cache, or from a read of the object dictionary.
+        With read_values, the server also reads the value of every entry. The device must be in
+        PREOP, SAFEOP or OP.
+        """
+        return self.call(
+            "initializeDeviceParameters",
+            path=_path(position),
+            query={"readValues": _flag(read_values)},
+        ).json()
 
     def hardware_description(self, position):
         """Return the .hardware_description of a device, parsed (getDeviceHardwareDescription)."""

@@ -853,10 +853,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Enumerates the entire CoE object dictionary of the device at `slavePosition` via the SDO Info service ("Get Object List" → "Get Object Description" → "Get Entry Description") and rebuilds its parameter map. The device must be in PREOP, SAFEOP, or OP (mailbox communication active).  On a fully populated drive the call can take several seconds. When `readValues=true` each entry is additionally read via SDO upload and the decoded value is stored on the parameter. An entry that fails to read keeps the value of an earlier read with `syncState` `stale`, or the type-appropriate default with `syncState` `unknown`, and the call still succeeds. Check `syncState` to find the entries that were not read.
+   * @description Rebuilds the parameter list of the device at `slavePosition`. The definitions come from one of three sources. A device without CoE gets them from the process data objects in its SII. Otherwise, when the parameter cache holds a file for the vendor ID, the product code and the firmware version (0x100A) of the device, the definitions come from that file and no object dictionary is read. Otherwise the server reads the whole CoE object dictionary with the SDO Information service and writes the definitions to the parameter cache, unless an entry was not read. On a fully populated drive that read takes several seconds. When the ESI cache holds the ESI of the device, the server then adds the description and the options of each entry from it, and the unit, the default, the minimum and the maximum where CoE gave none. The device must be in PREOP, SAFEOP, or OP (mailbox communication active). When `readValues=true` each entry is additionally read via SDO upload and the decoded value is stored on the parameter. An entry that fails to read keeps the value of an earlier read with `syncState` `stale`, or the type-appropriate default with `syncState` `unknown`, and the call still succeeds. Check `syncState` to find the entries that were not read.
    *
    * @name InitializeDeviceParameters
-   * @summary Initialise the parameter list for a device by enumerating its object dictionary
+   * @summary Initialise the parameter list for a device from its object dictionary
    * @request POST:/api/devices/{slavePosition}/parameters/init
    */
   initializeDeviceParameters = (

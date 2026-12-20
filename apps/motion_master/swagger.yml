@@ -1390,6 +1390,10 @@ paths:
           description: slavePosition is not a valid integer
         "404":
           $ref: "#/components/responses/NoDevice"
+        "409":
+          description: >-
+            A device with CoE in INIT or BOOT, which has no mailbox. The message names the
+            state. Nothing is read, and the parameter list stays as it was.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters/read:

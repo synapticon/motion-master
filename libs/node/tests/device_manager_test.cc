@@ -50,6 +50,9 @@ class FakeDriver : public FieldbusDriver {
   /// The object dictionary that readObjectDictionary() reports for every slave.
   std::vector<mm::comm::OdEntry> od;
 
+  /// How many times readObjectDictionary() ran.
+  int odReads = 0;
+
   /// AL state of each slave, by position. A slave listed here reports it in place of reportState,
   /// and transitionToState() moves it to the commanded state, unless refuses names that state.
   std::map<uint16_t, uint16_t> states;
@@ -165,6 +168,7 @@ class FakeDriver : public FieldbusDriver {
   }
 
   std::expected<OdRead, std::string> readObjectDictionary(uint16_t) override {
+    ++odReads;
     return OdRead{.entries = od, .missingEntries = 0};
   }
 
@@ -629,6 +633,39 @@ TEST(DeviceManagerDelegates, AFreshReadWithoutAMailboxIsRefused) {
   EXPECT_EQ(fresh.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
   EXPECT_NE(fresh.error().message.find("source=cache"), std::string::npos);
   EXPECT_TRUE(dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false).has_value());
+}
+
+TEST(DeviceManagerDelegates, ParametersAreNotInitialisedWithoutAMailbox) {
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    auto driver = std::make_unique<FakeDriver>(true, 1);
+    driver->reportState = static_cast<uint16_t>(state);
+    auto* raw = driver.get();
+    DeviceManager dm;
+    ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+    ASSERT_TRUE(dm.scan().has_value());
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+
+    // Refused before any bus traffic, and without marking the device, so the automatic read on the
+    // way up to PREOP still runs.
+    const auto refused = dm.initializeDeviceParameters(1, false);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
+    EXPECT_NE(refused.error().message.find(mm::comm::toString(state)), std::string::npos);
+    EXPECT_EQ(raw->odReads, 0);
+    EXPECT_FALSE(dm.deviceAt(1)->parametersUnavailable());
+
+    raw->reportState = static_cast<uint16_t>(AlState::PreOp);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    EXPECT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+    EXPECT_EQ(raw->odReads, 1);
+  }
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  const auto unknown = dm.initializeDeviceParameters(99, false);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
 }
 
 TEST(DeviceManagerStageOutputs, ReportsPerItemWithoutFailingWholeBatch) {

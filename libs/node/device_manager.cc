@@ -1616,8 +1616,8 @@ DeviceManager::setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanos
   return set->driver->setProcessDataWatchdog(slavePosition, timeout);
 }
 
-std::expected<void, std::string> DeviceManager::initializeDeviceParameters(uint16_t slavePosition,
-                                                                           bool readValues) {
+std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
+    uint16_t slavePosition, bool readValues) {
   // The snapshot is what makes this safe to run for minutes: readObjectDictionary enumerates the
   // whole dictionary and releases the driver's locks between SDO-Info transactions, so
   // the device and the driver must stay constructed across all of it. A concurrent scan publishes a
@@ -1626,9 +1626,24 @@ std::expected<void, std::string> DeviceManager::initializeDeviceParameters(uint1
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kUnknownDevice,
+                       "device " + std::to_string(slavePosition) + " not found"});
   }
-  return device->initializeParameters(readValues, config_.useCompleteAccess);
+  // Refused before any bus traffic. A read that fails here would set parametersUnavailable_, and
+  // the automatic read on the way up to PREOP would then skip the device.
+  if (device->supportsCoe() && !device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its object dictionary cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()))});
+  }
+  if (auto r = device->initializeParameters(readValues, config_.useCompleteAccess); !r) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+  }
+  return {};
 }
 
 std::expected<void, std::string> DeviceManager::readAllDeviceParameters(uint16_t slavePosition) {

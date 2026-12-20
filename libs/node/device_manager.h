@@ -317,7 +317,7 @@ struct ParameterError {
     kUnknownParameter,  ///< The device has no parameter at that index and subindex. → 404
     kInvalidValue,      ///< The value cannot be encoded in the parameter's data type. → 400
     kTransferFailed,    ///< The read or the write over the bus failed. → 500
-    kNoMailbox,         ///< A fresh read of a device with no mailbox, in INIT or BOOT. → 409
+    kNoMailbox,         ///< A bus read of a device with no mailbox, in INIT or BOOT. → 409
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -855,10 +855,11 @@ class DeviceManager {
   /// @param slavePosition  1-based bus position of the target device.
   /// @param readValues     When @c true, also issue an SDO upload for each entry
   ///                       and store the decoded value on the parameter.
-  /// @return Void on success, an error string if the device is unknown, or if
+  /// @return Void on success. @c kUnknownDevice if no device holds @p slavePosition,
+  ///         @c kNoMailbox if a device with CoE is in INIT or BOOT, and @c kTransferFailed if
   ///         the OD enumeration itself fails.
-  std::expected<void, std::string> initializeDeviceParameters(uint16_t slavePosition,
-                                                              bool readValues);
+  std::expected<void, ParameterError> initializeDeviceParameters(uint16_t slavePosition,
+                                                                 bool readValues);
 
   /// @brief Refreshes the cached value of every readable parameter of one device, in place.
   ///

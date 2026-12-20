@@ -712,8 +712,12 @@ void HttpServer::run() {
   });
 
   router.get("/api/network-adapters", [](const mm::api::Request& req) {
+    const auto wiredOnly = req.queryFlag("wiredOnly");
+    if (!wiredOnly) {
+      return mm::api::badRequest(wiredOnly.error());
+    }
     auto networkAdapters = mm::comm::enumerateNetworkAdapters();
-    if (req.query("wiredOnly") == "true") {
+    if (*wiredOnly) {
       std::erase_if(networkAdapters, [](const mm::comm::NetworkAdapter& a) { return !a.wired; });
     }
     return mm::api::json(nlohmann::json(networkAdapters));
@@ -2043,13 +2047,16 @@ void HttpServer::run() {
                if (!position) {
                  return mm::api::badRequest("slavePosition must be a number");
                }
+               const auto live = req.queryFlag("live");
+               if (!live) {
+                 return mm::api::badRequest(live.error());
+               }
                if (!deviceManager_.hasDevice(*position)) {
                  return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
-                     const bool live = req.query("live") == "true";
-                     auto view = mm::node::readConfigFile(deviceManager_, *position, live);
+                     auto view = mm::node::readConfigFile(deviceManager_, *position, *live);
                      if (!view) {
                        return std::unexpected(view.error());
                      }
@@ -2123,8 +2130,11 @@ void HttpServer::run() {
                 if (!deviceManager_.hasDevice(*position)) {
                   return noDevice(*position);
                 }
-                const auto readValues = req.query("readValues").value_or("");
-                const bool withValues = readValues == "true" || readValues == "1";
+                const auto readValues = req.queryFlag("readValues");
+                if (!readValues) {
+                  return mm::api::badRequest(readValues.error());
+                }
+                const bool withValues = *readValues;
                 return mm::api::timed(
                     [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
                       if (auto r = deviceManager_.initializeDeviceParameters(*position, withValues);

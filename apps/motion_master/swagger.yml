@@ -236,6 +236,8 @@ paths:
                         on. `wiredOnly=true` lists only these. The rule for each operating system is
                         in the description of `wiredOnly`.
                       example: true
+        "400":
+          description: wiredOnly is not true or false
   /api/ethernet/discovery:
     get:
       summary: Find the drives on a network adapter
@@ -1387,7 +1389,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/DeviceParameter"
         "400":
-          description: slavePosition is not a valid integer
+          description: slavePosition is not a valid integer, or readValues is not true or false
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":
@@ -3137,7 +3139,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ConfigFileView"
         "400":
-          description: slavePosition is invalid
+          description: slavePosition is invalid, or live is not true or false
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":

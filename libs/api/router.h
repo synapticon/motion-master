@@ -150,6 +150,13 @@ class Request {
     return value ? parseNumber<T>(*value) : std::nullopt;
   }
 
+  /// @brief A query value read as a boolean, or @p fallback when the key is absent or empty.
+  ///
+  /// The one text-to-boolean rule of the API: `true` or `false`, the spelling OpenAPI gives a
+  /// boolean query parameter. Any other value is an error that names the key, which a route answers
+  /// with 400. A misspelt flag read as false would run the other operation without a word.
+  std::expected<bool, std::string> queryFlag(std::string_view key, bool fallback = false) const;
+
   /// @brief @p text parsed as an integer of type @c T, or @c std::nullopt.
   ///
   /// The one text-to-number rule of the API: decimal, or hex after `0x`, with nothing around it and

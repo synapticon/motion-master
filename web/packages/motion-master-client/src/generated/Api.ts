@@ -113,7 +113,7 @@ export class Api<
          */
         wired: boolean;
       }[],
-      any
+      void
     >({
       path: `/api/network-adapters`,
       method: "GET",

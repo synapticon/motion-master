@@ -43,6 +43,7 @@ the HTTP/WebSocket API may break between any two alphas.
 ### Fixed
 
 - The page at `/` of the server links to the documentation at `motion-master.synapticon.com`, and no longer links to `/api/registers`, which does not exist.
+- The spec of `GET /api/devices/{slavePosition}/parameters` names every call that fills the parameter list. Before, it named only `POST /api/devices/{slavePosition}/parameters/init`. It also says that the route does not touch the bus.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

@@ -1442,12 +1442,31 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters:
     get:
-      summary: Read the previously initialised parameter list for a device
+      summary: Get the parameter list of a device, with no bus access
       operationId: getDeviceParameters
       description: >
-        Returns the parameter list populated by the most recent call to
-        `POST /api/devices/{slavePosition}/parameters/init`.  Empty before the
-        first call.  Entries are ordered ascending by `(index, subindex)`.
+        Returns the parameter list that the server holds for the device at
+        `slavePosition`. The entries are ordered ascending by `(index, subindex)`.
+        The route does not touch the bus. Each `value` is the last known value,
+        and its `syncState` tells how fresh it is.
+
+
+        These calls fill the list:
+
+        - `POST /api/devices/{slavePosition}/parameters/init`.
+
+        - The automatic read when the device reaches PREOP, SAFEOP or OP, or when
+          a scan finds it in one of these states. The setting
+          `parameters.readObjectDictionaryOnPreop` turns it on, and it is on by
+          default.
+
+        - `POST /api/monitorings` with an object of a device that has no list yet.
+
+
+        A device without CoE gets its list from the PDO categories of its SII.
+        The list is empty until one of these calls succeeds. When the automatic
+        read fails, `parametersUnavailable` of the device in `GET /api/devices`
+        is true.
       parameters:
         - name: slavePosition
           in: path

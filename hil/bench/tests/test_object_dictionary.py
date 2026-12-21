@@ -10,6 +10,25 @@ from bench import Bench, server_timing_metrics
 
 _DEVICE_TYPE = (0x1000, 0)
 _VENDOR_ID = (0x1018, 1)
+# The required properties of the DeviceParameter schema in swagger.yml.
+_REQUIRED_FIELDS = {
+    "index",
+    "subindex",
+    "name",
+    "objectCode",
+    "dataType",
+    "dataTypeName",
+    "bitLength",
+    "access",
+    "readable",
+    "writable",
+    "rxPdoMappable",
+    "txPdoMappable",
+    "pdoMappingObject",
+    "origin",
+    "value",
+    "syncState",
+}
 
 
 def _by_address(parameters: list[dict]) -> dict[tuple[int, int], dict]:
@@ -131,3 +150,50 @@ def test_initialize_parameters_refuses_a_bad_request(bench: Bench, record_proper
     assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
     assert len(after) == len(before), "the refusal changed the parameter list"
     record_property("message", f"{len(requests)} requests got 400 or 404, INIT got 409")
+
+
+def test_get_parameters_serves_the_list_with_no_bus_access(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    lists = {}
+
+    for device in devices:
+        path = {"slavePosition": device["slavePosition"]}
+        response = bench.client.call("getDeviceParameters", path=path)
+        assert response.status_code == 200, response.text
+        assert server_timing_metrics(response.headers["Server-Timing"]) == ["server"], device
+        listed = response.json()
+        assert listed, f"the automatic read at PREOP gave device {path} no parameter list"
+        addresses = [(p["index"], p["subindex"]) for p in listed]
+        assert addresses == sorted(set(addresses)), device
+        for parameter in listed:
+            missing = _REQUIRED_FIELDS - parameter.keys()
+            assert not missing, (device, parameter["index"], parameter["subindex"], missing)
+        lists[device["slavePosition"]] = listed
+
+    # In INIT no device answers a mailbox request, so a list that comes back unchanged did not
+    # come from the bus.
+    bench.client.restart(AlState.INIT)
+    for position, listed in lists.items():
+        response = bench.client.call("getDeviceParameters", path={"slavePosition": position})
+        assert response.json() == listed, f"device {position}: the list changed in INIT"
+
+    counts = ", ".join(f"device {position}: {len(listed)}" for position, listed in lists.items())
+    record_property("message", f"entries per device: {counts}; the same lists in INIT")
+
+
+def test_get_parameters_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    count = len(bench.description.devices)
+    requests = {
+        "a position that is not a number": ({"slavePosition": "x"}, 400),
+        "a position with no device": ({"slavePosition": count + 1}, 404),
+    }
+    for name, (path, status) in requests.items():
+        response = bench.client.call("getDeviceParameters", path=path, check=False)
+        assert response.status_code == status, (name, response.text)
+        assert response.json()["error"], (name, response.text)
+    record_property("message", f"{len(requests)} requests got 400 or 404")

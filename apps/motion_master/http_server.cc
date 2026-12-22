@@ -2162,17 +2162,21 @@ void HttpServer::run() {
                 if (!deviceManager_.hasDevice(*position)) {
                   return noDevice(*position);
                 }
-                return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                  if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
-                    return std::unexpected(r.error());
-                  }
-                  // Resolved again rather than reused: the read above may have re-enumerated.
-                  const auto device = deviceManager_.deviceAt(*position);
-                  if (!device) {
-                    return mm::node::deviceNotFound(*position);
-                  }
-                  return nlohmann::json(device->parametersOrdered());
-                });
+                return mm::api::timed(
+                    [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+                      if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
+                        return std::unexpected(std::move(r.error()));
+                      }
+                      // Resolved again rather than reused: the read above may have re-enumerated.
+                      const auto device = deviceManager_.deviceAt(*position);
+                      if (!device) {
+                        return std::unexpected(
+                            mm::node::ParameterError{mm::node::ParameterError::Kind::kUnknownDevice,
+                                                     mm::node::deviceNotFound(*position).error()});
+                      }
+                      return nlohmann::json(device->parametersOrdered());
+                    },
+                    parameterErrorStatus);
               });
 
   router.get("/api/devices/:slavePosition/parameters",

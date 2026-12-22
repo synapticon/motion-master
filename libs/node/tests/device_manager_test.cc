@@ -53,6 +53,9 @@ class FakeDriver : public FieldbusDriver {
   /// How many times readObjectDictionary() ran.
   int odReads = 0;
 
+  /// How many times readSdo() ran.
+  int sdoReads = 0;
+
   /// AL state of each slave, by position. A slave listed here reports it in place of reportState,
   /// and transitionToState() moves it to the commanded state, unless refuses names that state.
   std::map<uint16_t, uint16_t> states;
@@ -159,6 +162,7 @@ class FakeDriver : public FieldbusDriver {
   }
 
   std::expected<std::vector<uint8_t>, std::string> readSdo(uint16_t, uint16_t, uint8_t) override {
+    ++sdoReads;
     return std::vector<uint8_t>{};
   }
 
@@ -664,6 +668,48 @@ TEST(DeviceManagerDelegates, ParametersAreNotInitialisedWithoutAMailbox) {
   ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());
   ASSERT_TRUE(dm.scan().has_value());
   const auto unknown = dm.initializeDeviceParameters(99, false);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
+}
+
+TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAMailbox) {
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    auto driver = std::make_unique<FakeDriver>(true, 1);
+    driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+    mm::comm::OdEntry entry;
+    entry.index = 0x2001;
+    entry.objectCode = 7;
+    entry.dataType = 0x0007;
+    entry.bitLength = 32;
+    entry.access = 0x0007;
+    entry.name = "Commutation angle offset";
+    driver->od = {entry};
+    auto* raw = driver.get();
+    DeviceManager dm;
+    ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+    ASSERT_TRUE(dm.scan().has_value());
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+
+    raw->reportState = static_cast<uint16_t>(state);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    const int readsBefore = raw->sdoReads;
+    const auto refused = dm.readDeviceParameterValues(1);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
+    EXPECT_NE(refused.error().message.find(mm::comm::toString(state)), std::string::npos);
+    EXPECT_EQ(raw->sdoReads, readsBefore);
+
+    raw->reportState = static_cast<uint16_t>(AlState::PreOp);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    EXPECT_TRUE(dm.readDeviceParameterValues(1).has_value());
+    EXPECT_GT(raw->sdoReads, readsBefore);
+  }
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  const auto unknown = dm.readDeviceParameterValues(99);
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
 }

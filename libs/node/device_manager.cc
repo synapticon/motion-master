@@ -1646,7 +1646,8 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
   return {};
 }
 
-std::expected<void, std::string> DeviceManager::readDeviceParameterValues(uint16_t slavePosition) {
+std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
+    uint16_t slavePosition) {
   // Shared lock, like readDeviceParameter/deviceParameterView: serialise against the exclusive
   // mutators that rebuild set->devices/set->driver so the device pointer stays valid for the sweep,
   // while still allowing concurrent off-thread reads. Device::readParameterValues re-takes the
@@ -1654,9 +1655,24 @@ std::expected<void, std::string> DeviceManager::readDeviceParameterValues(uint16
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kUnknownDevice,
+                       "device " + std::to_string(slavePosition) + " not found"});
   }
-  return device->readParameterValues(config_.useCompleteAccess);
+  // Without a mailbox, Device::readParameter serves each held value as a success, so the call would
+  // answer with values that look read.
+  if (device->supportsCoe() && !device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its parameter values cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()))});
+  }
+  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+  }
+  return {};
 }
 
 std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition, uint16_t index,

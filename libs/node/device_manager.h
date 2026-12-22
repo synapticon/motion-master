@@ -868,10 +868,14 @@ class DeviceManager {
   /// @c Device::readParameterValues for the per-entry semantics. Best-effort: a single object that
   /// fails to read is logged and the call still succeeds.
   ///
+  /// A device with CoE in INIT or BOOT has no mailbox and answers no read, so the call refuses it
+  /// with @c kNoMailbox before any bus traffic. Otherwise every held value would come back as if
+  /// it were read.
+  ///
   /// @param slavePosition  1-based bus position of the target device.
-  /// @return Void on success, or an error string if the device is unknown or has no parameters
-  ///         loaded yet.
-  std::expected<void, std::string> readDeviceParameterValues(uint16_t slavePosition);
+  /// @return Void on success, or a @c ParameterError: @c kUnknownDevice, @c kNoMailbox, or
+  ///         @c kTransferFailed when the device has no parameters loaded yet.
+  std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
 
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.
   ///

@@ -992,9 +992,13 @@ export default function DeviceParametersPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleRefreshValue(p)}
-                                    disabled={listBusy}
+                                    disabled={!p.readable || listBusy}
                                     className="inline-flex items-center justify-center border border-grey-300 px-2 text-grey-400 hover:text-syn-red hover:border-grey-400 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer leading-none"
-                                    title="Refresh this parameter (PDO-aware: live process image when exchanging, SDO otherwise)"
+                                    title={
+                                      p.readable
+                                        ? 'Refresh this parameter (PDO-aware: live process image when exchanging, SDO otherwise)'
+                                        : 'Write-only object'
+                                    }
                                     aria-label="Refresh value"
                                   >
                                     {refreshing ? '…' : '↻'}

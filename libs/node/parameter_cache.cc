@@ -255,8 +255,17 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
       const uint32_t vendorId = doc.value("vendorId", uint32_t{0});
       const uint32_t productCode = doc.value("productCode", uint32_t{0});
       std::string firmwareVersion = doc.value("firmwareVersion", std::string{});
+      std::string id = makeId(vendorId, productCode, firmwareVersion);
+      // readRaw and remove find a file by the name its id gives. A file with another name, such as
+      // a copy, would be listed with an id that neither can use, so it is not listed.
+      if (dirEntry.path().filename() !=
+          pathFor(vendorId, productCode, firmwareVersion).filename()) {
+        spdlog::debug("Parameter cache: skipping {}, whose name does not match its contents",
+                      dirEntry.path().string());
+        continue;
+      }
       entries.push_back(CacheEntry{
-          .id = makeId(vendorId, productCode, firmwareVersion),
+          .id = std::move(id),
           .vendorId = vendorId,
           .productCode = productCode,
           .firmwareVersion = std::move(firmwareVersion),

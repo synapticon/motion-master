@@ -129,8 +129,9 @@ class ParameterCache {
   ///
   /// Unlike @c load / @c store, listing/management ignores the enabled/vendor *policy* — you must
   /// be able to inspect and clean up files even with caching disabled or after turning it off.
-  /// Files that do not parse or carry a different @c formatVersion are skipped. Returns an empty
-  /// list when the directory does not exist.
+  /// Files that do not parse or carry a different @c formatVersion are skipped, and so is a file
+  /// whose name is not the one its contents give, because @c readRaw and @c remove could not find
+  /// it by its id. Returns an empty list when the directory does not exist.
   std::vector<CacheEntry> list() const;
 
   /// @brief Reads the raw JSON bytes of one cache file, addressed by its @c id (for download).

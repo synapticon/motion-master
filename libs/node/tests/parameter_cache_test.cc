@@ -203,6 +203,25 @@ TEST(ParameterCacheTest, ListIgnoresPolicy) {
   EXPECT_EQ(disabled.list().size(), 1u);
 }
 
+// A copy of a cache file under another name would be listed with the id of the original, which
+// readRaw and remove resolve to the original's name. So only a file named by its contents is
+// listed.
+TEST(ParameterCacheTest, ListSkipsAFileNamedOtherwiseThanItsContents) {
+  const fs::path dir = makeTempDir("list-name");
+  ParameterCache cache({.cacheAllVendors = false, .directory = dir.string(), .enabled = true});
+  cache.store(kSynapticonVendorId, 0x0201, "5.6.6", {makeParam(0x6040, 0, kUnsigned32)});
+  const std::string id = ParameterCache::makeId(kSynapticonVendorId, 0x0201, "5.6.6");
+  fs::rename(dir / ("parameters-" + id + ".json"), dir / "copy.json");
+
+  EXPECT_TRUE(cache.list().empty());
+  EXPECT_FALSE(cache.readRaw(id).has_value());
+
+  fs::copy_file(dir / "copy.json", dir / ("parameters-" + id + ".json"));
+  ASSERT_EQ(cache.list().size(), 1u);
+  EXPECT_EQ(cache.list()[0].id, id);
+  EXPECT_TRUE(cache.readRaw(id).has_value());
+}
+
 // readRaw returns the JSON file verbatim; remove deletes it. Both are addressed by the opaque id
 // (the same one list() reports), and reject a malformed id.
 TEST(ParameterCacheTest, ReadRawAndRemove) {

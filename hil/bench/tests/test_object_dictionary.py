@@ -492,3 +492,72 @@ def test_read_sdo_refuses_a_bad_request(bench: Bench, record_property):
     assert no_mailbox.status_code == 409, no_mailbox.text
     assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
     record_property("message", f"{len(requests)} requests got 400, 404 or 500, and INIT got 409")
+
+
+def test_write_sdo_writes_the_bytes_it_read(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    lines = []
+
+    for device in devices:
+        position = device["slavePosition"]
+        window = _entry(bench, position, 0x6065, 0)
+        if window is None or not (window["readable"] and window["writable"]):
+            lines.append(f"{device['productName']}: no writable 0x6065:00")
+            continue
+        path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
+        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+        data = list(bench.client.read_sdo(position, 0x6065, 0))
+
+        written = bench.client.call("writeSdo", path=path, body={"data": data})
+        assert written.status_code == 200, written.text
+        assert "fieldbus" in server_timing_metrics(written.headers["Server-Timing"])
+        assert written.json() == {"ok": True}, device
+        # The cache does not take the bytes, so a synced value turns stale and keeps its value.
+        cached = _entry(bench, position, 0x6065, 0)
+        assert (cached["value"], cached["syncState"]) == (value, "stale"), cached
+
+        bench.client.write_sdo(position, 0x6065, 0, bytes(data))
+        assert list(bench.client.read_sdo(position, 0x6065, 0)) == data, device
+        read = bench.client.call("readDeviceParameter", path=path).json()
+        assert (read["value"], read["syncState"]) == (value, "synced"), read
+        lines.append(f"{device['productName']}: 0x6065:00 = {data} written back")
+
+    record_property("message", "; ".join(lines))
+
+
+def test_write_sdo_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    count = len(bench.description.devices)
+    window = {"slavePosition": 2, "index": 0x6065, "subindex": 0}
+    data = list(bench.client.read_sdo(2, 0x6065, 0))
+    requests = {
+        "a position that is not a number": ({**window, "slavePosition": "x"}, {"data": data}, 400),
+        "a body without data": (window, {"bytes": data}, 400),
+        "a byte above 255": (window, {"data": [300]}, 400),
+        "a byte with a fraction": (window, {"data": [1.5]}, 400),
+        "a position with no device": ({**window, "slavePosition": count + 1}, {"data": data}, 404),
+        "an address the device does not have": ({**window, "index": 0x5FFF}, {"data": [0]}, 500),
+    }
+    answers = {
+        name: bench.client.call("writeSdo", path=p, body=b, check=False)
+        for name, (p, b, _) in requests.items()
+    }
+    bench.client.call("readDeviceParameter", path=window)
+    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    # In INIT the device has no mailbox, so nothing is written and the cache stays as it was.
+    bench.client.restart(AlState.INIT, positions=[2])
+    no_mailbox = bench.client.call("writeSdo", path=window, body={"data": data}, check=False)
+    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+
+    for name, (_, _, status) in requests.items():
+        assert answers[name].status_code == status, (name, answers[name].text)
+        assert answers[name].json()["error"], (name, answers[name].text)
+    assert no_mailbox.status_code == 409, no_mailbox.text
+    assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
+    assert (after["value"], after["syncState"]) == (before["value"], before["syncState"])
+    record_property("message", f"{len(requests)} requests got 400, 404 or 500, and INIT got 409")

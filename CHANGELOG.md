@@ -56,6 +56,8 @@ the HTTP/WebSocket API may break between any two alphas.
 - A failed SDO download of `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` left the new value in the cache, marked `pending`. The cache now takes the value only when the download succeeds. A failed download keeps the value the drive last confirmed and marks it `stale`.
 - A successful `PUT /api/devices/{slavePosition}/sdo/{index}/{subindex}` left the cached value of the object `synced`, although the drive may now hold another value. A `synced` value now turns `stale`. The cache does not take the written bytes. The spec no longer says that the byte count must match the object, because the server sends the bytes unchanged and checks nothing.
 - A rescan could free the process image while a parameter read, the monitoring or `POST /api/process-data/outputs` still used it. A read off the real-time thread now holds the image until it is done, and a rescan does not wait for it (#302).
+- `GET /api/parameter-cache` listed a copy of a cache file under another name, with the id of the original. `GET` and `DELETE /api/parameter-cache/{id}` could not reach the copy with that id. The list now leaves such a file out. It is also sorted by `id`. Before, its order could change between two calls.
+- A parameter name from the drive that is not valid UTF-8 stopped the parameter cache file of that device from being written, so the device was never cached. The file now holds U+FFFD in place of each invalid byte.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

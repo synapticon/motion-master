@@ -1732,10 +1732,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Performs a CoE SDO download — writes the raw bytes in the request body to object `index:subindex` on the device at `slavePosition`. The byte count must match the object's length. Requires the device to be in PREOP, SAFEOP, or OP (mailbox communication active). Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676`).
+   * @description Writes the bytes in `data` to object `index:subindex` of the device at `slavePosition` with a CoE SDO download. The bytes are sent unchanged, in the order given, so a value of more than one byte is given little-endian. The server does not check the bytes against the object. The write needs no parameter list and applies no data type. The device can refuse the bytes with an SDO abort, which answers 500. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is written. `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` writes a value that the server encodes by the data type of the object.
    *
    * @name WriteSdo
-   * @summary Download an object dictionary entry to a device (CoE SDO download)
+   * @summary Write raw bytes to an object dictionary entry (CoE SDO download)
    * @request PUT:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
   writeSdo = (
@@ -1744,7 +1744,7 @@ export class Api<
     subindex: number,
     data: {
       /**
-       * Object bytes to write (little-endian, must match the object length)
+       * The bytes to write, sent unchanged. The server does not check their count.
        * @example [100,0,0,0]
        */
       data: number[];

@@ -1574,7 +1574,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeviceParameter"
         "400":
-          description: slavePosition, index, or subindex is missing or not a valid integer
+          description: >-
+            slavePosition, index, or subindex is missing or not a valid integer, or `source`
+            is neither `auto` nor `cache`
         "404":
           description: >-
             No device at the given bus position, or the device has no parameter at that

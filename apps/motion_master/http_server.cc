@@ -2200,10 +2200,13 @@ void HttpServer::run() {
                if (!position || !index || !subindex) {
                  return mm::api::badRequest("slavePosition, index and subindex must be numbers");
                }
-               // ?source=cache serves the cached value with no bus I/O; anything else (including an
-               // absent source) is the smart "auto" read that refreshes from the live PDO image or
-               // an SDO upload. The routing itself lives in Device::readParameter.
-               const bool refreshFromBus = req.query("source").value_or("") != "cache";
+               // Any other value is refused, because a misspelt "cache" read as "auto" would read
+               // the bus without a word. An absent or empty source is "auto".
+               const std::string source = req.query("source").value_or("auto");
+               if (source != "auto" && source != "cache") {
+                 return mm::api::badRequest("'source' must be auto or cache");
+               }
+               const bool refreshFromBus = source == "auto";
                return mm::api::timed(
                    [&] {
                      return deviceManager_.deviceParameterView(*position, *index, *subindex,

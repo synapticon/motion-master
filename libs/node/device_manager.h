@@ -318,6 +318,7 @@ struct ParameterError {
     kInvalidValue,      ///< The value cannot be encoded in the parameter's data type. → 400
     kTransferFailed,    ///< The read or the write over the bus failed. → 500
     kNoMailbox,         ///< A bus read of a device with no mailbox, in INIT or BOOT. → 409
+    kNoParameters,      ///< The device has no parameter list yet. → 409
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -874,7 +875,7 @@ class DeviceManager {
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @return Void on success, or a @c ParameterError: @c kUnknownDevice, @c kNoMailbox, or
-  ///         @c kTransferFailed when the device has no parameters loaded yet.
+  ///         @c kNoParameters when the device has no parameter list yet.
   std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
 
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.

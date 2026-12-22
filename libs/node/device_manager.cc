@@ -1668,6 +1668,13 @@ std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
                     "read; bring it to PREOP first",
                     slavePosition, mm::comm::toString(device->alState()))});
   }
+  if (!device->hasParameters()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoParameters,
+        std::format("device {} has no parameter list, so there are no values to read; call POST "
+                    "/api/devices/{}/parameters/init first",
+                    slavePosition, slavePosition)});
+  }
   if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
     return std::unexpected(
         ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});

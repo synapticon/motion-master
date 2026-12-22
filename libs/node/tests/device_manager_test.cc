@@ -714,6 +714,23 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAMailbox) {
   EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
 }
 
+TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAList) {
+  auto driver = std::make_unique<FakeDriver>(true, 1);
+  driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+  auto* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  ASSERT_FALSE(dm.deviceAt(1)->hasParameters());
+
+  const auto refused = dm.readDeviceParameterValues(1);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoParameters);
+  EXPECT_NE(refused.error().message.find("parameters/init"), std::string::npos);
+  EXPECT_EQ(raw->sdoReads, 0);
+}
+
 TEST(DeviceManagerStageOutputs, ReportsPerItemWithoutFailingWholeBatch) {
   DeviceManager dm;
   ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());

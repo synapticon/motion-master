@@ -1440,8 +1440,14 @@ paths:
           $ref: "#/components/responses/NoDevice"
         "409":
           description: >-
-            A device with CoE in INIT or BOOT, which has no mailbox. The message names the
-            state. Nothing is read, and every value stays as it was.
+            Nothing is read, and every value stays as it was. The message gives the cause:
+
+
+            - The device has CoE and is in INIT or BOOT, where it has no mailbox. The message
+              names the state.
+
+            - The device has no parameter list yet. Call
+              `POST /api/devices/{slavePosition}/parameters/init` first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters:

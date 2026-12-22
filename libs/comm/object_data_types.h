@@ -20,10 +20,8 @@ namespace mm::comm {
 /// @brief CoE object dictionary data type codes.
 ///
 /// Maps the 16-bit DataType field returned by @c ecx_readOE to its symbolic name.
-/// Base numbering follows SOEM (@c ec_type.h) / CiA 301 — what the wire actually
-/// reports — extended with the record/array/DEFTYPE codes from ETG.1020 v1.6.0
-/// (§26 Base Data Types, Tables 119-121) plus ETG.5001 / ETG.5120 cross-references.
-/// Where SOEM and ETG.1020 disagree (notably 0x000B, see below) SOEM's numbering wins.
+/// The codes come from ETG.1000.6 Table 64 and from ETG.1020 v1.6.0 Tables 119 to 121.
+/// The two documents disagree only about 0x000B, and ETG.1000.6 wins (see below).
 enum class ObjectDataType : uint16_t {
   UNSPECIFIED = 0x0000,  ///< Undefined or unknown data type.
 
@@ -78,11 +76,11 @@ enum class ObjectDataType : uint16_t {
 
   VISIBLE_STRING = 0x0009,  ///< Null-terminated ASCII string.
   OCTET_STRING = 0x000A,    ///< Variable-length byte array.
-  // 0x000B is UNICODE_STRING per SOEM (ec_type.h) / CiA 301, which is what ecx_readOE and
-  // SOMANET drives actually report.  ETG.1020 v1.6.0 instead lists 0x000B as ARRAY_OF_UINT and
-  // puts UNICODE_STRING at 0x0268 — we keep 0x000B for wire decoding and also catalogue the
-  // ETG.1020 code as WSTRING (below) so a spec-numbered device still decodes.
-  UNICODE_STRING = 0x000B,  ///< UCS-2 string (SOEM/CiA numbering; see note above).
+  // ETG.1000.6 Table 64 names 0x000B UNICODE_STRING, and so does SOEM (ec_type.h). ETG.1020
+  // Table 120 names 0x000B ARRAY_OF_UINT and gives UNICODE_STRING the code 0x0268. The catalogue
+  // keeps the ETG.1000.6 meaning of 0x000B, and names 0x0268 WSTRING, so that a device numbered
+  // after ETG.1020 also decodes.
+  UNICODE_STRING = 0x000B,  ///< UCS-2 string (ETG.1000.6 numbering; see note above).
   WSTRING = 0x0268,         ///< UCS-2/wide string — ETG.1020's UNICODE_STRING code (cf. 0x000B).
 
   TIME_OF_DAY = 0x000C,      ///< Time of day (ETG.1020).

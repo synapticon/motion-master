@@ -839,10 +839,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the static catalogue of ETG.1020 data type codes used in CoE object dictionary entries.  Each entry of a `DeviceParameter` carries a `dataType` field whose value is one of the codes listed here.
+   * @description Returns the data type codes that the server knows, sorted by code. The codes come from ETG.1000.6 Table 64 and ETG.1020 Tables 119 to 121. The two documents disagree about 0x000B: ETG.1000.6 names it UNICODE_STRING, and ETG.1020 names it ARRAY_OF_UINT and gives UNICODE_STRING the code 0x0268. The list keeps the ETG.1000.6 meaning of 0x000B and names 0x0268 WSTRING. The list is the same on every call, and the route does not touch the bus.
    *
    * @name GetObjectDataTypes
-   * @summary List all known CoE object dictionary data types
+   * @summary List the data types of the CoE object dictionary
    * @request GET:/api/meta/object-data-types
    */
   getObjectDataTypes = (params: RequestParams = {}) =>

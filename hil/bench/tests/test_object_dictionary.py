@@ -656,3 +656,44 @@ def test_get_parameter_cache_file_refuses_a_bad_id(bench: Bench, record_property
         assert answers[name].status_code == 404, (name, answers[name].text)
         assert reason in answers[name].json()["error"], (name, answers[name].text)
     record_property("message", f"{len(requests)} ids got 404 with the reason")
+
+
+def test_delete_parameter_cache_file_deletes_the_file(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    device = bench.client.call("getDevices").json()[0]
+    position = device["slavePosition"]
+    path = {"slavePosition": position}
+    listed, _ = _initialize(bench, path, read_values=False)
+    version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+    entry = _cache_entry(bench, device, version)
+    assert entry, f"device {position} has no cache file"
+    id = {"id": entry["id"]}
+
+    response = bench.client.call("deleteParameterCacheFile", path=id)
+    assert response.status_code == 204, response.text
+    assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+    assert _cache_entry(bench, device, version) is None, entry
+    for operation in ["getParameterCacheFile", "deleteParameterCacheFile"]:
+        gone = bench.client.call(operation, path=id, check=False)
+        assert gone.status_code == 404, (operation, gone.text)
+        assert "no cache file" in gone.json()["error"], (operation, gone.text)
+
+    # The device keeps the list it has. The next read of the dictionary writes the file again.
+    kept = bench.client.call("getDeviceParameters", path=path)
+    assert kept.status_code == 200, kept.text
+    assert len(kept.json()) == len(listed), device
+    _initialize(bench, path, read_values=False)
+    written = _cache_entry(bench, device, version)
+    assert written, f"device {position}: the read wrote no cache file"
+    assert {k: v for k, v in written.items() if k != "sizeBytes"} == {
+        k: v for k, v in entry.items() if k != "sizeBytes"
+    }, (written, entry)
+
+    bad = bench.client.call("deleteParameterCacheFile", path={"id": "not-an-id"}, check=False)
+    assert bad.status_code == 404, bad.text
+    assert "invalid cache id" in bad.json()["error"], bad.text
+    record_property(
+        "message", f"device {position}: deleted {entry['id']}, kept its list, wrote it again"
+    )

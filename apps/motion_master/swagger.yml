@@ -5601,14 +5601,19 @@ paths:
           description: No monitoring with this topic
   /api/parameter-cache:
     get:
-      summary: List on-disk parameter caches
+      summary: List the files of the parameter cache
       operationId: listParameterCacheEntries
       description: >
-        Returns one entry per cached parameter-definition file on disk, keyed by vendor ID, product
-        code and firmware version (object 0x100A). A device without 0x100A is not cached. The cache
-        stores only the object-dictionary *definitions* (not
-        live values), so a scan of previously-seen hardware can skip the slow SDO enumeration.
-        Independent of the bus — works whether or not a driver is initialised.
+        Returns one entry per file of the parameter cache, sorted by `id`. A file holds the object
+        dictionary definitions of one device kind, keyed by vendor ID, product code and firmware
+        version (object 0x100A), and no values. With it, a later scan of the same hardware skips the
+        enumeration over SDO Information. A device without 0x100A is not cached.
+
+
+        The list includes every file in the cache directory, also when the cache is turned off in
+        the configuration, so that a file can still be read and deleted. A file of another format
+        version, a file that is not valid JSON, and a file whose name does not match its contents
+        are left out. The route does not touch the bus.
       responses:
         "200":
           description: The cache files currently on disk.

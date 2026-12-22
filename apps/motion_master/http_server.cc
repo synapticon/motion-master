@@ -2559,7 +2559,7 @@ void HttpServer::run() {
   router.get("/api/parameter-cache/:id", [this](const mm::api::Request& req) -> mm::api::Response {
     auto raw = deviceManager_.parameterCache().readRaw(req.parameter("id"));
     if (!raw) {
-      return mm::api::notFound("no cache entry with that id");
+      return mm::api::notFound(raw.error());
     }
     // The file is JSON; served verbatim so a client can save it as-is.
     return mm::api::bytes("application/json", std::string(raw->begin(), raw->end()));

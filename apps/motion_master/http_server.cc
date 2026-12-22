@@ -1852,15 +1852,15 @@ void HttpServer::run() {
                if (!position || !index || !subindex) {
                  return mm::api::badRequest("slavePosition, index and subindex must be numbers");
                }
-               return withDeviceOr404(deviceManager_, *position, [&](mm::node::Device& device) {
-                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                   auto r = device.readSdo(*index, *subindex);
-                   if (!r) {
-                     return std::unexpected(r.error());
-                   }
-                   return nlohmann::json{{"data", *r}};
-                 });
-               });
+               return mm::api::timed(
+                   [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+                     auto bytes = deviceManager_.readDeviceSdo(*position, *index, *subindex);
+                     if (!bytes) {
+                       return std::unexpected(std::move(bytes.error()));
+                     }
+                     return nlohmann::json{{"data", *bytes}};
+                   },
+                   parameterErrorStatus);
              });
 
   router.put("/api/devices/:slavePosition/sdo/:index/:subindex",

@@ -880,6 +880,16 @@ class DeviceManager {
   ///         @c kNoParameters when the device has no parameter list yet.
   std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
 
+  /// @brief Reads the raw bytes of one object with an SDO upload.
+  ///
+  /// Needs no parameter list, applies no data type, and changes no cached value. A device without
+  /// a mailbox, in INIT or BOOT, is refused before any bus traffic.
+  ///
+  /// @return The bytes, or why not: the device is unknown, it has no mailbox, or the upload failed.
+  std::expected<std::vector<uint8_t>, ParameterError> readDeviceSdo(uint16_t slavePosition,
+                                                                    uint16_t index,
+                                                                    uint8_t subindex);
+
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.
   ///
   /// Backs the @c GET /api/devices/{pos}/parameters/{index}/{subindex} route. When

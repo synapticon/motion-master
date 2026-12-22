@@ -1779,6 +1779,33 @@ ParameterError unknownParameter(uint16_t slavePosition, uint16_t index, uint8_t 
 
 }  // namespace
 
+std::expected<std::vector<uint8_t>, ParameterError> DeviceManager::readDeviceSdo(
+    uint16_t slavePosition, uint16_t index, uint8_t subindex) {
+  // The snapshot keeps the device and the driver constructed for the upload. A concurrent scan
+  // publishes a new set, and this call finishes against the retired one.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  Device* device = set->find(slavePosition);
+  if (!device) {
+    return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                          deviceNotFound(slavePosition).error()});
+  }
+  // Without a mailbox the device answers no upload. In INIT the request waits for the mailbox
+  // timeout, and in BOOT it goes to the bootloader, so it is refused before the bus.
+  if (!device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
+                    "bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
+  }
+  auto bytes = device->readSdo(index, subindex);
+  if (!bytes) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(bytes.error())});
+  }
+  return std::move(*bytes);
+}
+
 std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
   // The snapshot keeps the device and the driver constructed for the read and the copy below. A

@@ -1280,7 +1280,16 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   return std::move(*decoded);
 }
 
-std::expected<void, std::string> Device::readParameterValues(bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::readParameterValues(bool useCompleteAccess) {
+  // Without a mailbox, readParameter serves each held value as a success, so the sweep would end
+  // with values that look read.
+  if (supportsCoe() && !mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its parameter values cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()))});
+  }
   // Snapshot the readable subindices grouped by object index under the lock, then read with it
   // released — and the per-object reads below release it across their transfers too, so this sweep
   // never holds parametersMutex_ across any bus I/O at all. Write-only objects are skipped: an SDO
@@ -1294,10 +1303,6 @@ std::expected<void, std::string> Device::readParameterValues(bool useCompleteAcc
   std::map<uint16_t, ReadableObject> objects;
   {
     std::lock_guard<std::mutex> lock(*parametersMutex_);
-    if (parameters_.empty()) {
-      return std::unexpected(std::format(
-          "device {}: no parameters loaded — initialise the parameter list first", slavePosition_));
-    }
     for (const auto& [key, p] : parameters_) {
       if (p->isReadable()) {
         auto& object = objects[p->index];

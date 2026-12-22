@@ -643,10 +643,30 @@ TEST(DeviceInitializeParameters, ValuePassSkipsWriteOnlyObjects) {
   EXPECT_EQ(written->syncState, SyncState::Synced);
 }
 
-TEST(DeviceReadParameterValues, ErrorsWhenNoParametersLoaded) {
+TEST(DeviceReadParameterValues, ADeviceWithoutParametersReadsNothing) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   Device device(1, driver);
-  EXPECT_FALSE(device.readParameterValues().has_value());
+  EXPECT_TRUE(device.readParameterValues().has_value());
+  EXPECT_EQ(driver.perSubReads.load(), 0);
+}
+
+TEST(DeviceReadParameterValues, ACoeDeviceWithoutAMailboxIsRefused) {
+  SdoFakeDriver driver;
+  driver.programOd(0x6040, 0x00, kU32);
+  driver.programRead(0x6040, 0x00, u32le(6));
+  Device device = Device(1, driver);
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
+  const int before = driver.perSubReads.load();
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    driver.state = static_cast<uint16_t>(state);
+    const auto r = device.readParameterValues();
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_NE(r.error().message.find("PREOP"), std::string::npos);
+  }
+  EXPECT_EQ(driver.perSubReads.load(), before);
 }
 
 // Builds the wire layout of a Complete Access upload: subindex 0 as a padded 16-bit value

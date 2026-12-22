@@ -540,9 +540,10 @@ class Device {
   ///
   /// @param useCompleteAccess  When @c true, use CoE Complete Access for multi-subindex objects
   ///                           read over the mailbox.
-  /// @return Void on success (the always-taken best-effort path), or an error string if the
-  ///         device has no parameters loaded yet (call @c initializeParameters first).
-  std::expected<void, std::string> readParameterValues(bool useCompleteAccess = true);
+  /// @return Void on success, also when the device has no parameters and nothing is read.
+  ///         @c kNoMailbox when the device supports CoE and is in INIT or BOOT, and then nothing
+  ///         is read.
+  std::expected<void, MailboxError> readParameterValues(bool useCompleteAccess = true);
 
   /// @brief Reads every readable sub-entry of one object and returns the decoded values.
   ///

@@ -1663,25 +1663,19 @@ std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
         ParameterError{ParameterError::Kind::kUnknownDevice,
                        "device " + std::to_string(slavePosition) + " not found"});
   }
-  // Without a mailbox, Device::readParameter serves each held value as a success, so the call would
-  // answer with values that look read.
-  if (device->supportsCoe() && !device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so its parameter values cannot be "
-                    "read; bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()))});
+  // Device::readParameterValues refuses a CoE device without a mailbox, and the kind says so. The
+  // refusal comes first, because a device in INIT needs PREOP before it can get a parameter list.
+  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
+    return std::unexpected(fromMailboxError(std::move(r.error())));
   }
+  // Checked after the read, which reads nothing when the list is empty. For this route an empty
+  // list is a request made too early, not a read of zero values.
   if (!device->hasParameters()) {
     return std::unexpected(ParameterError{
         ParameterError::Kind::kNoParameters,
         std::format("device {} has no parameter list, so there are no values to read; call POST "
                     "/api/devices/{}/parameters/init first",
                     slavePosition, slavePosition)});
-  }
-  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
   }
   return {};
 }

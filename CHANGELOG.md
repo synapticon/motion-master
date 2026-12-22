@@ -43,6 +43,7 @@ the HTTP/WebSocket API may break between any two alphas.
 ### Fixed
 
 - The page at `/` of the server links to the documentation at `motion-master.synapticon.com`, and no longer links to `/api/registers`, which does not exist.
+- `POST /api/devices/{slavePosition}/parameters/init?readValues=true` no longer reads write-only entries, such as 0x1024:00 OS command mode on SOMANET devices. Before, each such read failed, logged a warning, and turned a value that the master wrote from `synced` to `stale`. `POST /api/devices/{slavePosition}/parameters/read` already skipped them.
 - The spec of `GET /api/devices/{slavePosition}/parameters` names every call that fills the parameter list. Before, it named only `POST /api/devices/{slavePosition}/parameters/init`. It also says that the route does not touch the bus.
 
 ## [6.0.0-alpha.142] - 2026-12-12

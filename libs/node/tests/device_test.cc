@@ -1027,6 +1027,39 @@ TEST(DeviceSdo, ATransferWithoutAMailboxIsRefusedBeforeTheBus) {
   EXPECT_EQ(unknown.error().kind, mm::node::MailboxErrorKind::kFailed);
 }
 
+TEST(DeviceSdo, ARawWriteMarksASyncedValueStale) {
+  SdoFakeDriver driver;
+  Device device = deviceWithU32Param(driver);
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+  ASSERT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+
+  ASSERT_TRUE(device.writeSdo(0x6065, 0x00, u32le(32)).has_value());
+
+  const auto p = device.parameter(0x6065, 0x00);
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p->syncState, SyncState::Stale);
+  // The cell keeps the value it had, because it did not take the bytes.
+  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{16}});
+
+  // The typed write still ends with the confirmed value, because it stores after its download.
+  ASSERT_TRUE(device.writeParameter(0x6065, 0x00, DeviceParameterValue{uint32_t{48}}).has_value());
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+}
+
+TEST(DeviceSdo, AFailedRawWriteLeavesTheCellAlone) {
+  SdoFakeDriver driver;
+  Device device = deviceWithU32Param(driver);
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+  driver.failWrites.insert(SdoFakeDriver::key(0x6065, 0x00));
+
+  ASSERT_FALSE(device.writeSdo(0x6065, 0x00, u32le(32)).has_value());
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+}
+
 TEST(DeviceWriteParameter, OfflineCachesAsPendingAndSucceeds) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);

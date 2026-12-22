@@ -260,7 +260,8 @@ class Device {
   ///
   /// Raw SDO write with no cache or PDO awareness — for the typed, PDO-aware path use
   /// @c writeParameter instead. A device without a mailbox, in INIT or BOOT, is refused before
-  /// anything is sent. The bytes are sent unchanged.
+  /// anything is sent. The bytes are sent unchanged. After a successful download a @c Synced cached
+  /// value of the object becomes @c Stale, because the device may now hold something else.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
@@ -268,7 +269,7 @@ class Device {
   /// @return Nothing, or why not: @c MailboxErrorKind::kNoMailbox, or
   ///         @c MailboxErrorKind::kFailed with the driver's message.
   std::expected<void, MailboxError> writeSdo(uint16_t index, uint8_t subindex,
-                                             std::span<const uint8_t> data) const;
+                                             std::span<const uint8_t> data);
 
   /// @brief Reads a file from this device via File over EtherCAT (FoE).
   ///
@@ -578,7 +579,7 @@ class Device {
   ///   succeeds. Nothing sends it later.
   /// - otherwise: the value is downloaded by SDO, and stored in the cell only when the download
   ///   succeeds, marked @c SyncState::Synced. On a failed download the cell keeps its value, is
-  ///   marked as @c markTransferFailed says, and the error is returned.
+  ///   marked as @c DeviceParameter::markStale says, and the error is returned.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
@@ -841,7 +842,7 @@ class Device {
   void readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess);
 
   /// @brief Marks a parameter after a failed read or write (see
-  /// @c DeviceParameter::markTransferFailed).
+  /// @c DeviceParameter::markStale).
   ///
   /// Takes @c parametersMutex_. Does nothing when the object is gone or its data type is no longer
   /// @p declaredType, because the map was replaced during the transfer.
@@ -1045,6 +1046,6 @@ void to_json(nlohmann::json& j, const Device& d);
 /// @param device  Target device; must have mailbox communication active (PREOP+).
 /// @return The number of configured-list subindices written, or an error string naming
 ///         the slot(s) whose write to @c 0xF030 failed.
-std::expected<int, std::string> reconcileDetectedModules(const Device& device);
+std::expected<int, std::string> reconcileDetectedModules(Device& device);
 
 }  // namespace mm::node

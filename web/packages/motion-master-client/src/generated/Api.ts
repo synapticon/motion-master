@@ -1732,7 +1732,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Writes the bytes in `data` to object `index:subindex` of the device at `slavePosition` with a CoE SDO download. The bytes are sent unchanged, in the order given, so a value of more than one byte is given little-endian. The server does not check the bytes against the object. The write needs no parameter list and applies no data type. The device can refuse the bytes with an SDO abort, which answers 500. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is written. `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` writes a value that the server encodes by the data type of the object.
+   * @description Writes the bytes in `data` to object `index:subindex` of the device at `slavePosition` with a CoE SDO download. The bytes are sent unchanged, in the order given, so a value of more than one byte is given little-endian. The server does not check the bytes against the object. The write needs no parameter list and applies no data type. The device can refuse the bytes with an SDO abort, which answers 500. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is written. The cached value of the object does not take the bytes. After a successful write, a `synced` cached value becomes `stale`, because the device may now hold something else. Read the parameter again to see the value the device holds. `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` writes a value that the server encodes by the data type of the object.
    *
    * @name WriteSdo
    * @summary Write raw bytes to an object dictionary entry (CoE SDO download)

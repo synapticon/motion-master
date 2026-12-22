@@ -148,7 +148,7 @@ std::expected<std::vector<uint8_t>, MailboxError> Device::readSdo(uint16_t index
 }
 
 std::expected<void, MailboxError> Device::writeSdo(uint16_t index, uint8_t subindex,
-                                                   std::span<const uint8_t> data) const {
+                                                   std::span<const uint8_t> data) {
   if (!mailboxActive()) {
     return std::unexpected(MailboxError{
         MailboxErrorKind::kNoMailbox,
@@ -158,6 +158,14 @@ std::expected<void, MailboxError> Device::writeSdo(uint16_t index, uint8_t subin
   }
   if (auto written = driver_.writeSdo(slavePosition_, index, subindex, data); !written) {
     return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(written.error())});
+  }
+  // The object changed on the device and its cell did not take the bytes, so a synced value no
+  // longer matches. writeParameter sets the cell to the confirmed value after this call.
+  {
+    const std::lock_guard<std::mutex> lock(*parametersMutex_);
+    if (DeviceParameter* p = findParameter(index, subindex)) {
+      p->markStale();
+    }
   }
   return {};
 }
@@ -424,7 +432,7 @@ void Device::publishParameters(std::unordered_map<uint32_t, DeviceParameter>&& b
         cell->esiFile = std::move(definition.esiFile);
         // A read that failed in this enumeration keeps the cell's value and marks it.
         if (definition.syncState == SyncState::Stale) {
-          cell->markTransferFailed();
+          cell->markStale();
         } else if (definition.syncState != SyncState::Unknown) {
           cell->storeBits(definition.loadBits());
           cell->rawValue = std::move(definition.rawValue);
@@ -1006,7 +1014,7 @@ std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingEntr
 // 0x1C12 (outputs/RxPDO) or 0x1C13 (inputs/TxPDO). A free function taking the device rather than a
 // member, as it is a pure implementation detail of writePdoMapping and needs only the public
 // writeSdo.
-std::expected<void, std::string> writePdoDirection(const Device& device, uint16_t assignmentIndex,
+std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assignmentIndex,
                                                    const std::vector<PdoMappingObject>& objects) {
   // 1. Clear the sync manager's PDO assignment count. With nothing assigned, the mapping objects it
   //    referenced become writable — a slave rejects a write to a mapping object while it is
@@ -1209,7 +1217,7 @@ void Device::markTransferFailed(uint16_t index, uint8_t subindex, uint16_t decla
   // alone.
   const std::lock_guard<std::mutex> lock(*parametersMutex_);
   if (DeviceParameter* p = findParameter(index, subindex); p && p->dataType == declaredType) {
-    p->markTransferFailed();
+    p->markStale();
   }
 }
 
@@ -1234,7 +1242,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
       if (auto bytes = processData_->readPdo(slavePosition_, index, subindex)) {
         auto decoded = decodeSdoBytes(p->dataType, *bytes);
         if (!decoded) {
-          p->markTransferFailed();
+          p->markStale();
           return std::unexpected(decoded.error());
         }
         p->setRawValue(*bytes);
@@ -1597,7 +1605,7 @@ uint16_t decodeEntryCount(std::span<const uint8_t> bytes) {
 
 }  // namespace
 
-std::expected<int, std::string> reconcileDetectedModules(const Device& device) {
+std::expected<int, std::string> reconcileDetectedModules(Device& device) {
   // 0xF050:00 — number of detected module slots. A slave that has no detected-module
   // list is simply not modular; treat that as "nothing to reconcile" rather than an error.
   auto count = device.readSdo(kDetectedModuleIdentList, 0x00);

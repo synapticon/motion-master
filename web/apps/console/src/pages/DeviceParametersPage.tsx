@@ -392,9 +392,9 @@ const WriteSdoCard = memo(function WriteSdoCard({
         <p className="text-xs text-grey-500">
           Raw, byte-level CoE SDO write (<span className="font-mono">writeSdo</span>) straight to
           the device's object dictionary — no PDO awareness, always over the mailbox. The cached
-          value in the parameter list below is <strong>not</strong> updated — read it back with the
-          row's <span className="font-mono">↻</span> to confirm. To set a parameter by value
-          (PDO-aware), use the row's Set button instead.
+          value in the parameter list below does <strong>not</strong> take the bytes and turns stale
+          — read it back with the row's <span className="font-mono">↻</span> to confirm. To set a
+          parameter by value (PDO-aware), use the row's Set button instead.
         </p>
 
         <div className="grid grid-cols-2 gap-3">

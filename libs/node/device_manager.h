@@ -319,6 +319,7 @@ struct ParameterError {
     kTransferFailed,    ///< The read or the write over the bus failed. → 500
     kNoMailbox,         ///< A bus read of a device with no mailbox, in INIT or BOOT. → 409
     kNoParameters,      ///< The device has no parameter list yet. → 409
+    kNotReadable,       ///< A bus read of a write-only parameter. → 400
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -891,7 +892,8 @@ class DeviceManager {
   /// @param subindex       CoE object subindex.
   /// @param refreshFromBus When @c true, sync the cache from the device before copying.
   /// @return The parameter, or why not: the device or the parameter is unknown, or (when
-  ///         refreshing) the read failed.
+  ///         refreshing) the parameter is write-only, the device has no mailbox, or the read
+  ///         failed.
   std::expected<DeviceParameter, ParameterError> deviceParameterView(uint16_t slavePosition,
                                                                      uint16_t index,
                                                                      uint8_t subindex,

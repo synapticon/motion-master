@@ -1576,7 +1576,8 @@ paths:
         "400":
           description: >-
             slavePosition, index, or subindex is missing or not a valid integer, or `source`
-            is neither `auto` nor `cache`
+            is neither `auto` nor `cache`, or the entry is write-only and `source` is `auto`.
+            `source=cache` serves the last value written to a write-only entry.
         "404":
           description: >-
             No device at the given bus position, or the device has no parameter at that

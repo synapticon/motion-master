@@ -731,6 +731,33 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAList) {
   EXPECT_EQ(raw->sdoReads, 0);
 }
 
+TEST(DeviceManagerDelegates, AWriteOnlyParameterIsNotReadFromTheBus) {
+  auto driver = std::make_unique<FakeDriver>(true, 1);
+  driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+  mm::comm::OdEntry entry;
+  entry.index = 0x1024;
+  entry.objectCode = 7;
+  entry.dataType = 0x0005;
+  entry.bitLength = 8;
+  entry.access = 0x0038;  // write-only: no read bits
+  entry.name = "OS command mode";
+  driver->od = {entry};
+  auto* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  const int readsBefore = raw->sdoReads;
+
+  const auto refused = dm.deviceParameterView(1, 0x1024, 0, /*refreshFromBus=*/true);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNotReadable);
+  EXPECT_NE(refused.error().message.find("source=cache"), std::string::npos);
+  EXPECT_EQ(raw->sdoReads, readsBefore);
+  EXPECT_TRUE(dm.deviceParameterView(1, 0x1024, 0, /*refreshFromBus=*/false).has_value());
+}
+
 TEST(DeviceManagerStageOutputs, ReportsPerItemWithoutFailingWholeBatch) {
   DeviceManager dm;
   ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());

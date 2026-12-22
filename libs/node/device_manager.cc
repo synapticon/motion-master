@@ -1791,8 +1791,18 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
                                           deviceNotFound(slavePosition).error()});
   }
   // Looked up before the refresh, so an unknown address is told apart from a failed read.
-  if (!device->parameter(index, subindex)) {
+  const auto declared = device->parameter(index, subindex);
+  if (!declared) {
     return std::unexpected(unknownParameter(slavePosition, index, subindex));
+  }
+  // A write-only object is never readable, in any state. The device would abort the upload, and the
+  // failure would mark the value that the master wrote stale.
+  if (refreshFromBus && !declared->isReadable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotReadable,
+        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read; "
+                    "source=cache serves the last value written",
+                    slavePosition, index, subindex)});
   }
   // Without a mailbox the device answers no read, and the value the cache holds is the last one
   // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a

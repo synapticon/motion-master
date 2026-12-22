@@ -2593,7 +2593,7 @@ export interface DeviceParameter {
    */
   dataType: number;
   /**
-   * The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list does not hold, such as one from the user-defined range 0x0800 to 0x0FFF, gives "UNKNOWN".
+   * The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list does not hold gives "UNKNOWN". So does a code from 0x0800 to 0x0FFF, the Enumerated Data Type Area of ETG.1000.6: each such code is an enumeration that the device defines for itself.
    * @example "INTEGER32"
    */
   dataTypeName: string;

@@ -115,8 +115,10 @@ enum class ObjectDataType : uint16_t {
   DEFTYPE_FSOEFRAME = 0x0285,       ///< FSoE frame (ETG.5120).
   DEFTYPE_FSOECOMMPAR = 0x0286,     ///< FSoE communication parameters (ETG.5120).
 
-  UTYPE_START = 0x0800,  ///< Start of user-defined type range.
-  UTYPE_END = 0x0FFF,    ///< End of user-defined type range.
+  // ETG.1000.6 5.6.7.3: each code from 0x0800 to 0x0FFF is an enumeration that the device
+  // defines, with a base type and a list of values. So the codes have no entry in the catalogue.
+  ENUMERATED_START = 0x0800,  ///< First code of the Enumerated Data Type Area.
+  ENUMERATED_END = 0x0FFF,    ///< Last code of the Enumerated Data Type Area.
 };
 
 /// @brief Metadata for a single object dictionary data type.

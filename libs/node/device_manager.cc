@@ -1648,10 +1648,10 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
 
 std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
     uint16_t slavePosition) {
-  // Shared lock, like readDeviceParameter/deviceParameterView: serialise against the exclusive
-  // mutators that rebuild set->devices/set->driver so the device pointer stays valid for the sweep,
-  // while still allowing concurrent off-thread reads. Device::readParameterValues re-takes the
-  // per-device parametersMutex_ per entry, so this holds only the shared bus lock for the duration.
+  // The snapshot keeps the device and the driver constructed for the whole read, which releases
+  // every lock between transfers. A concurrent scan publishes a new set, and this read finishes
+  // against the retired one, whose next transfer fails. Nothing waits: not the RT loop, not a
+  // rescan, not another reader.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {

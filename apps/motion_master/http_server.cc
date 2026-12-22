@@ -2168,7 +2168,8 @@ void HttpServer::run() {
                       if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
                         return std::unexpected(std::move(r.error()));
                       }
-                      // Resolved again rather than reused: the read above may have re-enumerated.
+                      // The read above returns no list. After a rescan during the read, this is
+                      // the device of the new set, and the answer shows its list.
                       const auto device = deviceManager_.deviceAt(*position);
                       if (!device) {
                         return std::unexpected(

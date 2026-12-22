@@ -1781,9 +1781,8 @@ ParameterError unknownParameter(uint16_t slavePosition, uint16_t index, uint8_t 
 
 std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
-  // Shared lock for the same reason as readDeviceParameter: serialise against the exclusive
-  // mutators that rebuild set->devices, so the device pointer and its parameter map stay valid for
-  // the refresh + copy below.
+  // The snapshot keeps the device and the driver constructed for the read and the copy below. A
+  // concurrent scan publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {

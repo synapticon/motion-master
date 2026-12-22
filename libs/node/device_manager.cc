@@ -1832,9 +1832,8 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
 std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameter(
     uint16_t slavePosition, uint16_t index, uint8_t subindex,
     const DeviceParameterValue& newValue) {
-  // Shared lock: serialise against the exclusive mutators that rebuild set->devices/set->driver, so
-  // a write that lands here off the control-plane thread can never see a half-torn device set. It
-  // spans the read-back too, which is the point — see the header.
+  // The snapshot keeps the device and the driver constructed for the write and the read-back. A
+  // concurrent scan publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
@@ -1868,18 +1867,16 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
                     "bring it to PREOP first",
                     slavePosition, mm::comm::toString(device->alState()), index, subindex)});
   }
-  // Routing (stage into the output image when exchanging + output-mapped, SDO otherwise) lives in
-  // Device. This entry point only resolves the position and takes the shared lock so an off-thread
-  // caller is serialised against a device-set rebuild.
+  // Device chooses the path: the output image when the device exchanges process data and the
+  // object is output-mapped, SDO otherwise.
   if (auto written = device->writeParameter(index, subindex, newValue); !written) {
     return std::unexpected(
         ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
   }
   auto updated = device->parameter(index, subindex);
   if (!updated) {
-    // Unreachable, and reported rather than dereferenced: writeParameter resolved this parameter a
-    // line ago, a device's parameter map is insert-only for its lifetime, and the shared lock spans
-    // both halves — so an empty optional here means one of those three no longer holds.
+    // A re-enumeration during the write replaced the parameter map, and the new map has no such
+    // entry. The write itself succeeded, but there is no parameter to return.
     return std::unexpected(ParameterError{
         ParameterError::Kind::kTransferFailed,
         std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",

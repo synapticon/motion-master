@@ -920,8 +920,9 @@ class DeviceManager {
   /// @param value          Value to set; converted to the parameter's declared type, and refused
   ///                       when that type cannot hold it (see @c DeviceParameter::encode).
   /// @return The parameter as it stands after the write — converted value and resulting
-  ///         @c syncState — or why not: the device or the parameter is unknown, the value does not
-  ///         fit the data type, or an online download failed. A refused value writes nothing.
+  ///         @c syncState — or why not: the device or the parameter is unknown, the parameter is
+  ///         read-only, the value does not fit the data type, the device has no mailbox, or the
+  ///         download failed. A refused write changes nothing.
   std::expected<DeviceParameter, ParameterError> writeDeviceParameter(
       uint16_t slavePosition, uint16_t index, uint8_t subindex,
       const DeviceParameterValue& newValue);

@@ -1819,7 +1819,7 @@ std::expected<std::vector<uint8_t>, ParameterError> DeviceManager::readDeviceSdo
   // The snapshot keeps the device and the driver constructed for the upload. A concurrent scan
   // publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  Device* device = set->find(slavePosition);
+  const Device* device = set->find(slavePosition);
   if (!device) {
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
@@ -1838,7 +1838,7 @@ std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slave
   // The snapshot keeps the device and the driver constructed for the download. A concurrent scan
   // publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  Device* device = set->find(slavePosition);
+  const Device* device = set->find(slavePosition);
   if (!device) {
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});

@@ -942,6 +942,16 @@ class MotionMasterClient:
             query={"readValues": _flag(read_values)},
         ).json()
 
+    def read_parameter_values(self, position):
+        """Read the value of every parameter of a device (readDeviceParameterValues).
+
+        Return the list, which stays as it is otherwise. A PDO-mapped entry comes from the process
+        image while the device exchanges process data, and every other entry is read by SDO. An
+        entry that fails to read keeps its value, and its syncState says so. The device must be in
+        PREOP, SAFEOP or OP and must have a parameter list.
+        """
+        return self.call("readDeviceParameterValues", path=_path(position)).json()
+
     def hardware_description(self, position):
         """Return the .hardware_description of a device, parsed (getDeviceHardwareDescription)."""
         return self.call("getDeviceHardwareDescription", path=_path(position)).json()

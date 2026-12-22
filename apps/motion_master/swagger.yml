@@ -1681,8 +1681,9 @@ paths:
                 $ref: "#/components/schemas/DeviceParameter"
         "400":
           description: >-
-            slavePosition, index, or subindex is invalid, the body is malformed, or the
-            value cannot be held by the parameter's data type
+            slavePosition, index, or subindex is invalid, the body is malformed, the
+            entry is read-only, or the value cannot be held by the parameter's data type.
+            Nothing is written.
         "404":
           description: >-
             No device at the given bus position, or the device has no parameter at that

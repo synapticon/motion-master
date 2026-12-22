@@ -320,6 +320,7 @@ struct ParameterError {
     kNoMailbox,         ///< A bus read of a device with no mailbox, in INIT or BOOT. → 409
     kNoParameters,      ///< The device has no parameter list yet. → 409
     kNotReadable,       ///< A bus read of a write-only parameter. → 400
+    kNotWritable,       ///< A write of a read-only parameter. → 400
   };
 
   Kind kind = Kind::kTransferFailed;

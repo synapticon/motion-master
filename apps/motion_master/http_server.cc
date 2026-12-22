@@ -332,6 +332,7 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
       return "404 Not Found";
     case mm::node::ParameterError::Kind::kInvalidValue:
     case mm::node::ParameterError::Kind::kNotReadable:
+    case mm::node::ParameterError::Kind::kNotWritable:
       return "400 Bad Request";
     case mm::node::ParameterError::Kind::kTransferFailed:
       return "500 Internal Server Error";

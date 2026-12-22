@@ -1847,6 +1847,13 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
   if (!current) {
     return std::unexpected(unknownParameter(slavePosition, index, subindex));
   }
+  // A read-only object is never writable, in any state, so this is checked before the state.
+  if (!current->isWritable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotWritable,
+        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
+                    slavePosition, index, subindex)});
+  }
   if (auto encoded = current->encode(newValue); !encoded) {
     return std::unexpected(
         ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});

@@ -771,6 +771,41 @@ TEST(DeviceManagerDelegates, AWriteWithoutAMailboxIsRefused) {
   EXPECT_EQ(invalid.error().kind, mm::node::ParameterError::Kind::kInvalidValue);
 }
 
+TEST(DeviceManagerDelegates, AReadOnlyParameterIsNotWritten) {
+  auto driver = std::make_unique<FakeDriver>(true, 1);
+  driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+  mm::comm::OdEntry entry;
+  entry.index = 0x1000;
+  entry.objectCode = 7;
+  entry.dataType = 0x0007;
+  entry.bitLength = 32;
+  entry.access = 0x0007;  // read-only: no write bits
+  entry.name = "Device type";
+  driver->od = {entry};
+  auto* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  const auto before = dm.deviceParameterView(1, 0x1000, 0, /*refreshFromBus=*/false);
+  ASSERT_TRUE(before.has_value());
+
+  // Refused in PREOP, and in INIT too, before the missing mailbox: it is never writable.
+  for (const AlState state : {AlState::PreOp, AlState::Init}) {
+    raw->reportState = static_cast<uint16_t>(state);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    const auto refused = dm.writeDeviceParameter(1, 0x1000, 0, DeviceParameterValue{uint32_t{7}});
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNotWritable);
+    EXPECT_NE(refused.error().message.find("read-only"), std::string::npos);
+  }
+  const auto after = dm.deviceParameterView(1, 0x1000, 0, /*refreshFromBus=*/false);
+  ASSERT_TRUE(after.has_value());
+  EXPECT_EQ(after->currentValue(), before->currentValue());
+  EXPECT_EQ(after->syncState, before->syncState);
+}
+
 TEST(DeviceManagerDelegates, AWriteOnlyParameterIsNotReadFromTheBus) {
   auto driver = std::make_unique<FakeDriver>(true, 1);
   driver->reportState = static_cast<uint16_t>(AlState::PreOp);

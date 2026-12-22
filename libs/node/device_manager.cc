@@ -1771,6 +1771,14 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error) {
 
 namespace {
 
+// The kind decides the status of the route: no mailbox is 409, a failed transfer is 500.
+ParameterError fromMailboxError(MailboxError error) {
+  const auto kind = error.kind == MailboxErrorKind::kNoMailbox
+                        ? ParameterError::Kind::kNoMailbox
+                        : ParameterError::Kind::kTransferFailed;
+  return ParameterError{kind, std::move(error.message)};
+}
+
 ParameterError unknownParameter(uint16_t slavePosition, uint16_t index, uint8_t subindex) {
   return {ParameterError::Kind::kUnknownParameter,
           std::format("device {}: parameter 0x{:04X}:{:02X} not found", slavePosition, index,
@@ -1789,19 +1797,10 @@ std::expected<std::vector<uint8_t>, ParameterError> DeviceManager::readDeviceSdo
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // Without a mailbox the device answers no upload. In INIT the request waits for the mailbox
-  // timeout, and in BOOT it goes to the bootloader, so it is refused before the bus.
-  if (!device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
-                    "bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
+  // Device::readSdo refuses a device without a mailbox, and the kind says so.
   auto bytes = device->readSdo(index, subindex);
   if (!bytes) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(bytes.error())});
+    return std::unexpected(fromMailboxError(std::move(bytes.error())));
   }
   return std::move(*bytes);
 }
@@ -1817,17 +1816,9 @@ std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slave
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // Without a mailbox the device takes no download, for the same reason as readDeviceSdo.
-  if (!device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
-                    "bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
+  // Device::writeSdo refuses a device without a mailbox, and the kind says so.
   if (auto written = device->writeSdo(index, subindex, data); !written) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
+    return std::unexpected(fromMailboxError(std::move(written.error())));
   }
   return {};
 }

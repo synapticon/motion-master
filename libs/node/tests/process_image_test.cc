@@ -58,6 +58,7 @@ using mm::node::ProcessDataRing;
 
 TEST(BuildProcessImage, RebasesEntriesOntoEachSlaveWindow) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   programMapping(bus);
 
   // Two devices, each 6 bytes per direction; device 2's window follows device 1's.
@@ -148,6 +149,7 @@ std::expected<mm::node::ProcessImage, std::string> buildOneDeviceImage(FakeBus& 
 
 TEST(BuildProcessImage, TreatsSomanetPaddingIndicesAsPadding) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = mm::comm::kSynapticonVendorId;
   programSomanetPaddingMapping(bus);
 
@@ -171,6 +173,7 @@ TEST(BuildProcessImage, TreatsSomanetPaddingIndicesAsPadding) {
 
 TEST(BuildProcessImage, KeepsTheSameIndicesOnADeviceOfAnotherVendor) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = 0x00000002;
   programSomanetPaddingMapping(bus);
 
@@ -189,6 +192,7 @@ TEST(BuildProcessImage, KeepsTheSameIndicesOnADeviceOfAnotherVendor) {
 
 TEST(BuildProcessImage, KeepsAnOrdinarySomanetMapping) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = mm::comm::kSynapticonVendorId;
   programMapping(bus);
 
@@ -205,7 +209,8 @@ TEST(BuildProcessImage, KeepsAnOrdinarySomanetMapping) {
 
 TEST(BuildProcessImage, RejectsMappingWiderThanItsWindow) {
   FakeBus bus;
-  programMapping(bus);  // 48 output bits
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
+  programMapping(bus);                                // 48 output bits
   Device d(1, bus);
   ASSERT_TRUE(d.readFlatPdoMapping().has_value());
   std::vector<Device> devices;

@@ -129,14 +129,37 @@ mm::comm::AlState Device::alState() const {
   return mm::comm::alState(driver_.slaveState(slavePosition_));
 }
 
-std::expected<std::vector<uint8_t>, std::string> Device::readSdo(uint16_t index,
-                                                                 uint8_t subindex) const {
-  return driver_.readSdo(slavePosition_, index, subindex);
+std::expected<std::vector<uint8_t>, MailboxError> Device::readSdo(uint16_t index,
+                                                                  uint8_t subindex) const {
+  // Without a mailbox the device answers no upload. In INIT the request waits for the mailbox
+  // timeout, and in BOOT it goes to the bootloader, so it is refused before the bus.
+  if (!mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
+                    "bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()), index, subindex)});
+  }
+  auto bytes = driver_.readSdo(slavePosition_, index, subindex);
+  if (!bytes) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(bytes.error())});
+  }
+  return std::move(*bytes);
 }
 
-std::expected<void, std::string> Device::writeSdo(uint16_t index, uint8_t subindex,
-                                                  std::span<const uint8_t> data) const {
-  return driver_.writeSdo(slavePosition_, index, subindex, data);
+std::expected<void, MailboxError> Device::writeSdo(uint16_t index, uint8_t subindex,
+                                                   std::span<const uint8_t> data) const {
+  if (!mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()), index, subindex)});
+  }
+  if (auto written = driver_.writeSdo(slavePosition_, index, subindex, data); !written) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(written.error())});
+  }
+  return {};
 }
 
 std::expected<std::vector<uint8_t>, mm::comm::FoeError> Device::readFile(
@@ -220,7 +243,7 @@ std::expected<void, std::string> Device::readParameterDefinitions(bool readValue
       firmwareVersion = trimFirmwareVersion(*version);
     } else {
       spdlog::debug("Device {}: no firmware version in 0x100A, so no cache applies: {}",
-                    slavePosition_, version.error());
+                    slavePosition_, version.error().message);
     }
   }
   if (useParameterCache) {
@@ -610,7 +633,7 @@ void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useC
     auto bytes = readSdo(p.index, p.subindex);
     if (!bytes) {
       spdlog::warn("Device {}: SDO upload 0x{:04X}:{:02X} failed: {}", slavePosition_, p.index,
-                   p.subindex, bytes.error());
+                   p.subindex, bytes.error().message);
       p.syncState = SyncState::Stale;
       return;
     }
@@ -725,7 +748,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
     auto pdoIndexBytes = readSdo(assignmentIndex, static_cast<uint8_t>(i));
     if (!pdoIndexBytes) {
       return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) read failed: {}",
-                                         assignmentIndex, i, pdoIndexBytes.error()));
+                                         assignmentIndex, i, pdoIndexBytes.error().message));
     }
     const uint16_t mappingIndex = core::fromBytes<uint16_t>(*pdoIndexBytes);
     if (mappingIndex == 0) {
@@ -745,7 +768,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
       // A padding size that another master wrote since the last power cycle is not 0. This view
       // and the driver's map then still agree with each other, and both are shorter than what
       // the drive uses.
-      if (isObjectDoesNotExistAbort(entryCountBytes.error())) {
+      if (isObjectDoesNotExistAbort(entryCountBytes.error().message)) {
         spdlog::debug(
             "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X} which "
             "the "
@@ -755,7 +778,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
         continue;
       }
       return std::unexpected(std::format("0x{:04X}:00 (PDO mapping) read failed: {}", mappingIndex,
-                                         entryCountBytes.error()));
+                                         entryCountBytes.error().message));
     }
     const uint8_t entryCount = core::fromBytes<uint8_t>(*entryCountBytes);
 
@@ -766,7 +789,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
       auto entryBytes = readSdo(mappingIndex, static_cast<uint8_t>(e));
       if (!entryBytes) {
         return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) read failed: {}",
-                                           mappingIndex, e, entryBytes.error()));
+                                           mappingIndex, e, entryBytes.error().message));
       }
       PdoMappingEntry entry = unpackMappingEntry(core::fromBytes<uint32_t>(*entryBytes));
       entry.bitOffset = totalBits;  // derived from the running offset, not the packed word
@@ -979,7 +1002,7 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
   //    that is absent from `objects`, so those need no separate clear.
   if (auto w = device.writeSdo(assignmentIndex, 0, core::toBytes<uint8_t>(0)); !w) {
     return std::unexpected(std::format("0x{:04X}:00 (PDO assignment clear) write failed: {}",
-                                       assignmentIndex, w.error()));
+                                       assignmentIndex, w.error().message));
   }
 
   // 2. Rewrite each mapping object: clear its entry count, write the packed entries to subindices
@@ -987,8 +1010,8 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
   //    written).
   for (const PdoMappingObject& obj : objects) {
     if (auto w = device.writeSdo(obj.pdoIndex, 0, core::toBytes<uint8_t>(0)); !w) {
-      return std::unexpected(
-          std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}", obj.pdoIndex, w.error()));
+      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}",
+                                         obj.pdoIndex, w.error().message));
     }
     for (size_t e = 0; e < obj.entries.size(); ++e) {
       const uint32_t packed = packMappingEntry(obj.entries[e]);
@@ -996,14 +1019,14 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
               device.writeSdo(obj.pdoIndex, static_cast<uint8_t>(e + 1), core::toBytes(packed));
           !w) {
         return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) write failed: {}",
-                                           obj.pdoIndex, e + 1, w.error()));
+                                           obj.pdoIndex, e + 1, w.error().message));
       }
     }
     if (auto w = device.writeSdo(obj.pdoIndex, 0,
                                  core::toBytes<uint8_t>(static_cast<uint8_t>(obj.entries.size())));
         !w) {
-      return std::unexpected(
-          std::format("0x{:04X}:00 (PDO mapping count) write failed: {}", obj.pdoIndex, w.error()));
+      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping count) write failed: {}",
+                                         obj.pdoIndex, w.error().message));
     }
   }
 
@@ -1014,14 +1037,14 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
                                  core::toBytes(objects[i].pdoIndex));
         !w) {
       return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) write failed: {}",
-                                         assignmentIndex, i + 1, w.error()));
+                                         assignmentIndex, i + 1, w.error().message));
     }
   }
   if (auto w = device.writeSdo(assignmentIndex, 0,
                                core::toBytes<uint8_t>(static_cast<uint8_t>(objects.size())));
       !w) {
     return std::unexpected(std::format("0x{:04X}:00 (PDO assignment count) write failed: {}",
-                                       assignmentIndex, w.error()));
+                                       assignmentIndex, w.error().message));
   }
   return {};
 }
@@ -1220,7 +1243,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   auto bytes = readSdo(index, subindex);
   if (!bytes) {
     markTransferFailed(index, subindex, declaredType);
-    return std::unexpected(bytes.error());
+    return std::unexpected(bytes.error().message);
   }
   auto decoded = decodeSdoBytes(declaredType, *bytes);
   if (!decoded) {
@@ -1504,7 +1527,7 @@ std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t 
   auto written = writeSdo(index, subindex, bytes);
   if (!written) {
     markTransferFailed(index, subindex, declaredType);
-    return std::unexpected(written.error());
+    return std::unexpected(written.error().message);
   }
 
   // Phase 3, under the lock: re-find and store. A miss or a changed data type means the dictionary
@@ -1595,7 +1618,7 @@ std::expected<int, std::string> reconcileDetectedModules(const Device& device) {
       if (!failures.empty()) {
         failures += "; ";
       }
-      failures += std::format("slot {}: {}", sub, w.error());
+      failures += std::format("slot {}: {}", sub, w.error().message);
       continue;
     }
     const uint32_t ident = (*detected)[0] | ((*detected)[1] << 8) | ((*detected)[2] << 16) |

@@ -285,6 +285,7 @@ TEST(ReconcileDetectedModules, NonModularDeviceIsNoOp) {
 
 TEST(ReconcileDetectedModules, WritesDetectedIdentIntoConfiguredList) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});  // one slot (UNSIGNED8 count)
   driver.programRead(kDetected, 0x01, ident(0xAABBCCDD));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));  // mismatch
@@ -329,6 +330,7 @@ TEST(ReconcileDetectedModules, WritesWhenConfiguredEntryIsUnreadable) {
   // 0xF030:01 read fails (not programmed) — the configured value is unknown, so we
   // still write the detected ident rather than skipping.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});
   driver.programRead(kDetected, 0x01, ident(0xCAFEBABE));
   Device device(1, driver);
@@ -344,6 +346,7 @@ TEST(ReconcileDetectedModules, HandlesMultipleSlotsAndU16Count) {
   // Count encoded as UNSIGNED16 (2 bytes). Slot 1 needs a write, slot 2 is empty,
   // slot 3 already matches — only slot 1 should be written.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {3, 0});  // three slots, little-endian u16
   driver.programRead(kDetected, 0x01, ident(0x11112222));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));
@@ -375,6 +378,7 @@ TEST(ReconcileDetectedModules, SkipsSlotWithUnexpectedSize) {
 
 TEST(ReconcileDetectedModules, ReportsWriteFailureNamingTheSlot) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});
   driver.programRead(kDetected, 0x01, ident(0xAABBCCDD));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));
@@ -963,6 +967,34 @@ TEST(DeviceWriteParameter, AStringLongerThanItsObjectIsSentWithAWarning) {
   EXPECT_EQ(logOfAStringWrite("ab"), "");
 }
 
+TEST(DeviceSdo, ATransferWithoutAMailboxIsRefusedBeforeTheBus) {
+  SdoFakeDriver driver;
+  driver.programRead(0x1018, 0x01, u32le(0x000022D2));
+  Device device(1, driver);
+  const std::vector<uint8_t> bytes{0x01, 0x00};
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    driver.state = static_cast<uint16_t>(state);
+    const auto read = device.readSdo(0x1018, 0x01);
+    ASSERT_FALSE(read.has_value());
+    EXPECT_EQ(read.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_NE(read.error().message.find("PREOP"), std::string::npos);
+    const auto written = device.writeSdo(0x6060, 0x00, bytes);
+    ASSERT_FALSE(written.has_value());
+    EXPECT_EQ(written.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+  }
+  EXPECT_EQ(driver.perSubReads.load(), 0);
+  EXPECT_TRUE(driver.writes.empty());
+
+  // In PREOP both go to the bus, and a failure is kFailed.
+  driver.state = kPreOp;
+  ASSERT_TRUE(device.readSdo(0x1018, 0x01).has_value());
+  EXPECT_TRUE(device.writeSdo(0x6060, 0x00, bytes).has_value());
+  const auto unknown = device.readSdo(0x5FFF, 0x00);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().kind, mm::node::MailboxErrorKind::kFailed);
+}
+
 TEST(DeviceWriteParameter, OfflineCachesAsPendingAndSucceeds) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);
@@ -1119,6 +1151,7 @@ std::vector<uint8_t> buildSii(
 
 TEST(DeviceReadFlatPdoMapping, BuildsEntriesWithAccumulatedBitOffsets) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   programCia402Mapping(driver);
   Device device(1, driver);
 
@@ -1160,6 +1193,7 @@ TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
 
 TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   // Assignment points at 0x1600 but its content is never programmed.
   driver.programRead(0x1C12, 0x00, u8le(1));
   driver.programRead(0x1C12, 0x01, u16le(0x1600));
@@ -1176,6 +1210,7 @@ TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
   // "object does not exist" (0x06020000). readFlatPdoMapping must treat it as padding and skip it,
   // not fail the whole map — the real 0x1600 entries must come through unchanged.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   programCia402Mapping(driver);
   // Re-point 0x1C12 to assign two RxPDOs: the real 0x1600 plus a trailing padding 0x1701.
   driver.programRead(0x1C12, 0x00, u8le(2));
@@ -1775,6 +1810,7 @@ TEST(DeviceParameterCache, CompleteEnumerationIsCached) {
   const auto dir = makeCacheDir("complete");
   mm::node::ParameterCache cache({.directory = dir.string(), .enabled = true});
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   makeCacheable(driver);
   Device device(1, driver, nullptr, &cache);
 
@@ -1828,6 +1864,7 @@ TEST(DeviceParameterCache, NewFirmwareVersionReadsTheDictionaryAgain) {
   const auto dir = makeCacheDir("new-version");
   mm::node::ParameterCache cache({.directory = dir.string(), .enabled = true});
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   makeCacheable(driver);
   {
     Device device(1, driver, nullptr, &cache);

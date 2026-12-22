@@ -21,6 +21,7 @@
 
 #include "comm/fieldbus_driver.h"
 #include "node/device_parameter.h"
+#include "node/mailbox_error.h"
 #include "node/pdo_mapping.h"
 
 namespace mm::node {
@@ -245,25 +246,28 @@ class Device {
   /// @brief Reads an object dictionary entry from the device (CoE SDO upload).
   ///
   /// Raw SDO read with no cache or PDO awareness — for the typed, PDO-aware path use
-  /// @c readParameter instead.
+  /// @c readParameter instead. A device without a mailbox, in INIT or BOOT, is refused before
+  /// anything is sent.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
-  /// @return The bytes transferred on success, or an error string if the mailbox transfer fails.
-  std::expected<std::vector<uint8_t>, std::string> readSdo(uint16_t index, uint8_t subindex) const;
+  /// @return The bytes transferred, or why not: @c MailboxErrorKind::kNoMailbox, or
+  ///         @c MailboxErrorKind::kFailed with the driver's message.
+  std::expected<std::vector<uint8_t>, MailboxError> readSdo(uint16_t index, uint8_t subindex) const;
 
   /// @brief Writes an object dictionary entry to the device (CoE SDO download).
   ///
   /// Raw SDO write with no cache or PDO awareness — for the typed, PDO-aware path use
-  /// @c writeParameter instead. Requires the device to be in PREOP, SAFEOP, or OP (mailbox
-  /// communication active).
+  /// @c writeParameter instead. A device without a mailbox, in INIT or BOOT, is refused before
+  /// anything is sent. The bytes are sent unchanged.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
-  /// @param data      Bytes to write; size must match the object's length.
-  /// @return Void on success, or an error string if the mailbox transfer fails.
-  std::expected<void, std::string> writeSdo(uint16_t index, uint8_t subindex,
-                                            std::span<const uint8_t> data) const;
+  /// @param data      Bytes to write.
+  /// @return Nothing, or why not: @c MailboxErrorKind::kNoMailbox, or
+  ///         @c MailboxErrorKind::kFailed with the driver's message.
+  std::expected<void, MailboxError> writeSdo(uint16_t index, uint8_t subindex,
+                                             std::span<const uint8_t> data) const;
 
   /// @brief Reads a file from this device via File over EtherCAT (FoE).
   ///

@@ -3349,10 +3349,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected offline.
+   * @description Returns the file that `id` names, unchanged, so that it can be saved or read offline. The id comes from `GET /api/parameter-cache`. The file holds `formatVersion`, `vendorId`, `productCode`, `firmwareVersion` and `parameters`, the object dictionary definitions of one device kind, with no values. The route reads the file also when the cache is turned off in the configuration. It does not touch the bus.
    *
    * @name GetParameterCacheFile
-   * @summary Download a parameter-cache file
+   * @summary Read one file of the parameter cache
    * @request GET:/api/parameter-cache/{id}
    */
   getParameterCacheFile = (id: string, params: RequestParams = {}) =>

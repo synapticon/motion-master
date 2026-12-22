@@ -5632,20 +5632,27 @@ paths:
           type: string
         description: Opaque cache id from listParameterCacheFiles ("<vendor>-<product>-<version>").
     get:
-      summary: Download a parameter-cache file
+      summary: Read one file of the parameter cache
       operationId: getParameterCacheFile
       description: >
-        Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected
-        offline.
+        Returns the file that `id` names, unchanged, so that it can be saved or read offline. The
+        id comes from `GET /api/parameter-cache`. The file holds `formatVersion`, `vendorId`,
+        `productCode`, `firmwareVersion` and `parameters`, the object dictionary definitions of
+        one device kind, with no values.
+
+
+        The route reads the file also when the cache is turned off in the configuration. It does
+        not touch the bus.
       responses:
         "200":
-          description: The cache file (JSON).
+          description: The file, as it is on disk.
           content:
             application/json:
               schema:
                 type: object
         "404":
-          description: No cache file with this id (or the id is malformed).
+          description: >-
+            The id has the wrong form, or no file has this id. The `error` says which.
     delete:
       summary: Delete a parameter-cache file
       operationId: deleteParameterCacheFile

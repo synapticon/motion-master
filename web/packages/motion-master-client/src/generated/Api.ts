@@ -981,7 +981,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download. A device in INIT or BOOT has no mailbox, so it answers 409 there, and nothing is written. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `sdoDownload`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
+   * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download. A device in INIT or BOOT has no mailbox, so it answers 409 there, and nothing is written. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `writeSdo`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
    *
    * @name WriteDeviceParameter
    * @summary Write a single parameter value (PDO-aware)
@@ -1695,11 +1695,11 @@ export class Api<
   /**
    * @description Performs a CoE SDO upload — reads the value of object `index:subindex` from the device at `slavePosition` and returns the raw bytes as a JSON array. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
    *
-   * @name SdoUpload
+   * @name ReadSdo
    * @summary Upload an object dictionary entry from a device (CoE SDO upload)
    * @request GET:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
-  sdoUpload = (
+  readSdo = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -1734,11 +1734,11 @@ export class Api<
   /**
    * @description Performs a CoE SDO download — writes the raw bytes in the request body to object `index:subindex` on the device at `slavePosition`. The byte count must match the object's length. Requires the device to be in PREOP, SAFEOP, or OP (mailbox communication active). Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676`).
    *
-   * @name SdoDownload
+   * @name WriteSdo
    * @summary Download an object dictionary entry to a device (CoE SDO download)
    * @request PUT:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
-  sdoDownload = (
+  writeSdo = (
     slavePosition: number,
     index: number,
     subindex: number,

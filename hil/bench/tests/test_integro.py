@@ -163,7 +163,7 @@ def _sdo_upload(bench: Bench, position: int, index: int, subindex: int):
     """Upload index:subindex, and return the response and the time it took in seconds."""
     start = time.monotonic()
     response = bench.client.call(
-        "sdoUpload",
+        "readSdo",
         path={"slavePosition": position, "index": index, "subindex": subindex},
         check=False,
     )

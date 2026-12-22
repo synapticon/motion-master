@@ -239,7 +239,7 @@ const ReadSdoCard = memo(function ReadSdoCard({
     clearReadStatus();
     const start = performance.now();
     try {
-      const res = await api.sdoUpload(slavePosition, indexNum!, subindexNum!);
+      const res = await api.readSdo(slavePosition, indexNum!, subindexNum!);
       setReadTiming(requestTiming(res, start));
       setResult(res.data.data);
     } catch (err) {
@@ -369,7 +369,7 @@ const WriteSdoCard = memo(function WriteSdoCard({
     clearDownloadStatus();
     const start = performance.now();
     try {
-      const res = await api.sdoDownload(slavePosition, dlIndexNum!, dlSubindexNum!, {
+      const res = await api.writeSdo(slavePosition, dlIndexNum!, dlSubindexNum!, {
         data: encodedBytes,
       });
       setWriteTiming(requestTiming(res, start));

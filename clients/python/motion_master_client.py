@@ -7,7 +7,7 @@ therefore never hardcode a URL or verb -- they name the operationId straight out
 of the spec the server itself is serving:
 
     client.call("init", body={"driver": "soem", "networkAdapter": "eth0"})
-    client.call("sdoUpload", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
+    client.call("readSdo", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
 
 Reading the spec from the live server (rather than a file in this repo) means
 the client is standalone -- no source checkout needed -- and always matches the
@@ -979,18 +979,18 @@ class MotionMasterClient:
         return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
 
     def read_sdo(self, position, index, subindex):
-        """Return the raw bytes of one object, read with an SDO upload (sdoUpload).
+        """Return the raw bytes of one object, read with an SDO upload (readSdo).
 
         read_value() decodes the value by its data type instead, and int.from_bytes(data, "little")
         turns bytes into an integer.
         """
         path = _path(position, index=index, subindex=subindex)
-        return bytes(self.call("sdoUpload", path=path).json()["data"])
+        return bytes(self.call("readSdo", path=path).json()["data"])
 
     def write_sdo(self, position, index, subindex, data):
         """Write raw bytes, a bytes object or a list of ints, to one object with an SDO download."""
         path = _path(position, index=index, subindex=subindex)
-        self.call("sdoDownload", path=path, body={"data": list(data)})
+        self.call("writeSdo", path=path, body={"data": list(data)})
 
     def list_files(self, position):
         """Return the files on a device (listDeviceFiles), each with the size the device reports.

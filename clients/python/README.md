@@ -231,7 +231,7 @@ the path parameters as `path`, a JSON body as `body`, and the query string as `q
 
 ```python
 client.call("init", body={"driver": "soem", "networkAdapter": "eth0"})
-client.call("sdoUpload", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
+client.call("readSdo", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
 ```
 
 ## Helpers
@@ -451,7 +451,7 @@ WebSocket.
 
 ## Why it reads the spec
 
-The scripts name an `operationId`, such as `init` or `sdoUpload`. They never name a URL or an
+The scripts name an `operationId`, such as `init` or `readSdo`. They never name a URL or an
 HTTP method. At startup the client reads `GET /api/swagger.yml` and builds one table from
 `operationId` to the method and the URL template. `call()` looks up the ID, fills the
 placeholders of the template from `path`, and sends the request. So the URLs and the methods

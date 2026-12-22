@@ -267,7 +267,7 @@ function throwingFetch(customFetch?: typeof fetch): typeof fetch {
 export class MotionMasterClient {
   /**
    * The generated HTTP API client. Flat method surface: `client.api.getVersion()`,
-   * `client.api.scan()`, `client.api.sdoUpload(...)`, ...
+   * `client.api.scan()`, `client.api.readSdo(...)`, ...
    */
   readonly api: Api;
 
@@ -439,21 +439,21 @@ export class MotionMasterClient {
   }
 
   /**
-   * Returns the raw bytes of one object, read with an SDO upload (`sdoUpload`). `readValue()`
+   * Returns the raw bytes of one object, read with an SDO upload (`readSdo`). `readValue()`
    * decodes the value by its data type instead, and `integerFromBytes()` turns bytes into an integer.
    */
   async readSdo(slavePosition: number, index: number, subindex: number): Promise<Uint8Array> {
-    return new Uint8Array((await this.api.sdoUpload(slavePosition, index, subindex)).data.data);
+    return new Uint8Array((await this.api.readSdo(slavePosition, index, subindex)).data.data);
   }
 
-  /** Writes raw bytes to one object with an SDO download (`sdoDownload`). */
+  /** Writes raw bytes to one object with an SDO download (`writeSdo`). */
   async writeSdo(
     slavePosition: number,
     index: number,
     subindex: number,
     data: Uint8Array | readonly number[],
   ): Promise<void> {
-    await this.api.sdoDownload(slavePosition, index, subindex, { data: [...data] });
+    await this.api.writeSdo(slavePosition, index, subindex, { data: [...data] });
   }
 
   /**

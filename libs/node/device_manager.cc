@@ -1646,17 +1646,17 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
   return {};
 }
 
-std::expected<void, std::string> DeviceManager::readAllDeviceParameters(uint16_t slavePosition) {
+std::expected<void, std::string> DeviceManager::readDeviceParameterValues(uint16_t slavePosition) {
   // Shared lock, like readDeviceParameter/deviceParameterView: serialise against the exclusive
   // mutators that rebuild set->devices/set->driver so the device pointer stays valid for the sweep,
-  // while still allowing concurrent off-thread reads. Device::readAllParameters re-takes the
+  // while still allowing concurrent off-thread reads. Device::readParameterValues re-takes the
   // per-device parametersMutex_ per entry, so this holds only the shared bus lock for the duration.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
     return std::unexpected("device " + std::to_string(slavePosition) + " not found");
   }
-  return device->readAllParameters(config_.useCompleteAccess);
+  return device->readParameterValues(config_.useCompleteAccess);
 }
 
 std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition, uint16_t index,

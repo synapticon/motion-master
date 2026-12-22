@@ -894,11 +894,11 @@ export class Api<
   /**
    * @description Re-reads the value of every readable parameter already loaded for the device at `slavePosition`, leaving the parameter list itself intact (it does not re-enumerate the object dictionary — use `POST …/parameters/init` for that).  Each value is read PDO-aware: from the live process image when the device is exchanging and the object is PDO-mapped, otherwise via an SDO upload over the mailbox.  Write-only objects are skipped.  Best-effort: an entry that fails to read keeps its cached value, a `synced` entry becomes `stale`, and the call still succeeds.  Returns the refreshed list, ordered by `(index, subindex)`.
    *
-   * @name ReadAllDeviceParameters
-   * @summary Refresh the cached value of every parameter without re-enumerating the dictionary
+   * @name ReadDeviceParameterValues
+   * @summary Read the value of every parameter of a device, and keep the list
    * @request POST:/api/devices/{slavePosition}/parameters/read
    */
-  readAllDeviceParameters = (
+  readDeviceParameterValues = (
     slavePosition: number,
     params: RequestParams = {},
   ) =>

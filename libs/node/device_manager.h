@@ -349,7 +349,7 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 /// - *the bus:* @c transitionToState, @c busConfig, @c deviceStates, @c deviceDiagnostics,
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
-///   and @c readAllDeviceParameters (they inject the manager's @c useCompleteAccess setting),
+///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
 ///   @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call so a
 ///   re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
@@ -865,13 +865,13 @@ class DeviceManager {
   ///
   /// Unlike @c initializeDeviceParameters this does not re-enumerate the object dictionary — it
   /// re-reads the values of the parameters already loaded (PDO-aware per entry). See
-  /// @c Device::readAllParameters for the per-entry semantics. Best-effort: a single object that
+  /// @c Device::readParameterValues for the per-entry semantics. Best-effort: a single object that
   /// fails to read is logged and the call still succeeds.
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @return Void on success, or an error string if the device is unknown or has no parameters
   ///         loaded yet.
-  std::expected<void, std::string> readAllDeviceParameters(uint16_t slavePosition);
+  std::expected<void, std::string> readDeviceParameterValues(uint16_t slavePosition);
 
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.
   ///

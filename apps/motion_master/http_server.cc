@@ -2163,7 +2163,7 @@ void HttpServer::run() {
                   return noDevice(*position);
                 }
                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                  if (auto r = deviceManager_.readAllDeviceParameters(*position); !r) {
+                  if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
                     return std::unexpected(r.error());
                   }
                   // Resolved again rather than reused: the read above may have re-enumerated.

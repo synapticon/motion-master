@@ -572,8 +572,8 @@ export default function DeviceParametersPage() {
     },
   });
 
-  const readAllMutation = useMutation({
-    mutationFn: () => bulkTiming.measure(() => api.readAllDeviceParameters(slavePosition)),
+  const readValuesMutation = useMutation({
+    mutationFn: () => bulkTiming.measure(() => api.readDeviceParameterValues(slavePosition)),
     onMutate: () => {
       bulkTiming.reset();
       setReloadElapsedMs(null);
@@ -688,10 +688,10 @@ export default function DeviceParametersPage() {
   const params: DeviceParameter[] = paramsQuery.data?.data ?? [];
   const listError = initMutation.error
     ? apiErrorMessage(initMutation.error)
-    : readAllMutation.error
-      ? apiErrorMessage(readAllMutation.error)
+    : readValuesMutation.error
+      ? apiErrorMessage(readValuesMutation.error)
       : null;
-  const listBusy = initMutation.isPending || readAllMutation.isPending || paramsQuery.isFetching;
+  const listBusy = initMutation.isPending || readValuesMutation.isPending || paramsQuery.isFetching;
 
   // The ESI describes a record or array once, on subindex 0, so a member without its own text shows
   // the object's.
@@ -811,10 +811,10 @@ export default function DeviceParametersPage() {
                 <button
                   className={btnGhostCls}
                   disabled={listBusy || params.length === 0}
-                  onClick={() => readAllMutation.mutate()}
-                  title="Re-read the value of every parameter without rebuilding the list (PDO-aware: live process image when exchanging, SDO otherwise). Write-only objects are skipped."
+                  onClick={() => readValuesMutation.mutate()}
+                  title="Read the value of every parameter without rebuilding the list (PDO-aware: live process image when exchanging, SDO otherwise). Write-only objects are skipped."
                 >
-                  {readAllMutation.isPending ? 'Reading…' : 'Read all values'}
+                  {readValuesMutation.isPending ? 'Reading…' : 'Read values'}
                 </button>
                 <button
                   className={btnGhostCls}
@@ -843,7 +843,7 @@ export default function DeviceParametersPage() {
             {params.length > 0 && (
               <p className="text-xs text-grey-500">
                 <strong>Re-initialize</strong> rebuilds the list from the object dictionary (slow,
-                SDO Info); <strong>Read all values</strong> refreshes every value in place without
+                SDO Info); <strong>Read values</strong> reads every value in place without
                 rebuilding (PDO-aware — live process image when exchanging, SDO otherwise);{' '}
                 <strong>Reload list</strong> re-fetches the cached list from the server (no bus
                 traffic). A row's <span className="font-mono">↻</span> reads one value live; edit a

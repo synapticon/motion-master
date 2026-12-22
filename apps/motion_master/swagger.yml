@@ -1400,8 +1400,8 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters/read:
     post:
-      summary: Refresh the cached value of every parameter without re-enumerating the dictionary
-      operationId: readAllDeviceParameters
+      summary: Read the value of every parameter of a device, and keep the list
+      operationId: readDeviceParameterValues
       description: >
         Re-reads the value of every readable parameter already loaded for the
         device at `slavePosition`, leaving the parameter list itself intact (it

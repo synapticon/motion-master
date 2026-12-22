@@ -331,7 +331,7 @@ std::expected<void, std::string> Device::readParameterDefinitions(bool readValue
     p.syncState = SyncState::Unknown;
   }
   if (readValues) {
-    readParameterValues(defs, useCompleteAccess);
+    readUnpublishedValues(defs, useCompleteAccess);
   }
 
   std::unordered_map<uint32_t, DeviceParameter> built;
@@ -600,7 +600,7 @@ bool Device::recordDeclaredSubindexRead(bool ok) {
   return ok;
 }
 
-void Device::readParameterValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess) {
+void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess) {
   // Reads one subindex the classic way: an individual SDO upload, decoded in place. Used for VARs,
   // for objects whose layout is not Complete-Access-decodable, and as the fallback when a CA read
   // or decode fails.
@@ -1240,7 +1240,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   return std::move(*decoded);
 }
 
-std::expected<void, std::string> Device::readAllParameters(bool useCompleteAccess) {
+std::expected<void, std::string> Device::readParameterValues(bool useCompleteAccess) {
   // Snapshot the readable subindices grouped by object index under the lock, then read with it
   // released — and the per-object reads below release it across their transfers too, so this sweep
   // never holds parametersMutex_ across any bus I/O at all. Write-only objects are skipped: an SDO
@@ -1416,7 +1416,7 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
   }
   std::ranges::sort(subindices);  // completeAccessEligible needs subindex order
 
-  // One Complete Access upload when possible (shared with readAllParameters' bulk path, which
+  // One Complete Access upload when possible (shared with readParameterValues' bulk path, which
   // applies the identical preconditions), then collect the decoded values out of the map. The
   // collect is a second short lock rather than part of the upload: readObjectComplete releases
   // parametersMutex_ across the transfer, so there are no entry pointers to reuse afterwards.

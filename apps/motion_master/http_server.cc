@@ -2566,8 +2566,8 @@ void HttpServer::run() {
   });
 
   router.del("/api/parameter-cache/:id", [this](const mm::api::Request& req) -> mm::api::Response {
-    if (!deviceManager_.parameterCache().remove(req.parameter("id"))) {
-      return mm::api::notFound("no cache entry with that id");
+    if (auto removed = deviceManager_.parameterCache().remove(req.parameter("id")); !removed) {
+      return mm::api::notFound(removed.error());
     }
     return mm::api::statusOnly("204 No Content");
   });

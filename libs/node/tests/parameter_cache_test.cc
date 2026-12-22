@@ -187,6 +187,7 @@ TEST(ParameterCacheTest, ListReportsStoredCaches) {
   EXPECT_EQ(a->vendorId, kSynapticonVendorId);
   EXPECT_EQ(a->firmwareVersion, "5.6.6");
   EXPECT_EQ(a->id, "000022d2-00000201-5.6.6");
+  EXPECT_EQ(a->fileName, "parameters-000022d2-00000201-5.6.6.json");
   EXPECT_EQ(a->parameterCount, 2u);
   EXPECT_GT(a->sizeBytes, 0u);
   EXPECT_EQ(byKey(0x0301)->parameterCount, 1u);

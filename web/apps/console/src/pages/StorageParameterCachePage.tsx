@@ -61,7 +61,7 @@ export default function StorageParameterCachePage() {
     setDownloadingId(entry.id);
     try {
       const bytes = await client.readParameterCacheFile(entry.id, { format: 'bytes' });
-      downloadBytes(bytes, `parameters-${entry.id}.json`);
+      downloadBytes(bytes, entry.fileName);
     } finally {
       setDownloadingId(null);
     }

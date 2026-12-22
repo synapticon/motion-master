@@ -421,6 +421,11 @@ export interface ParameterCacheFile {
    */
   id: string;
   /**
+   * The name of the file in the cache directory. Use it, for example, as the name of a downloaded copy.
+   * @example "parameters-000022d2-00000201-v5.6.6.json"
+   */
+  fileName: string;
+  /**
    * EtherCAT vendor ID (0x22D2 = Synapticon).
    * @example 8914
    */

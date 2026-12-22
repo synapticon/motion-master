@@ -107,6 +107,7 @@ class ParameterCache {
   /// @brief Summary of one cache file on disk, for the management UI.
   struct CacheFile {
     std::string id;                ///< Opaque "<vendor>-<product>-<version>" key (see @c makeId).
+    std::string fileName;          ///< The name of the file in the cache directory.
     uint32_t vendorId = 0;         ///< Vendor ID from the file header.
     uint32_t productCode = 0;      ///< Product code from the file header.
     std::string firmwareVersion;   ///< The full 0x100A string from the file header.
@@ -161,7 +162,8 @@ class ParameterCache {
   ParameterCacheConfig config_;
 };
 
-/// @brief Serialises a CacheFile to JSON (keys: id, vendorId, productCode, firmwareVersion,
+/// @brief Serialises a CacheFile to JSON (keys: id, fileName, vendorId, productCode,
+/// firmwareVersion,
 ///        parameterCount, sizeBytes). Participates in nlohmann ADL.
 void to_json(nlohmann::json& j, const ParameterCache::CacheFile& e);
 

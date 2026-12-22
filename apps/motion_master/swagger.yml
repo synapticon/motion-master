@@ -6299,7 +6299,7 @@ components:
     ParameterCacheFile:
       type: object
       description: Summary of one on-disk parameter-cache file (its identity, size, and count).
-      required: [id, vendorId, productCode, firmwareVersion, parameterCount, sizeBytes]
+      required: [id, fileName, vendorId, productCode, firmwareVersion, parameterCount, sizeBytes]
       properties:
         id:
           type: string
@@ -6308,6 +6308,12 @@ components:
             ("<vendor>-<product>-<version>", the version reduced to URL-safe characters). Use it
             verbatim — do not construct it client-side.
           example: "000022d2-00000201-v5.6.6"
+        fileName:
+          type: string
+          description: >
+            The name of the file in the cache directory. Use it, for example, as the name of a
+            downloaded copy.
+          example: "parameters-000022d2-00000201-v5.6.6.json"
         vendorId:
           type: integer
           description: EtherCAT vendor ID (0x22D2 = Synapticon).

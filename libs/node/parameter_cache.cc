@@ -268,6 +268,7 @@ std::vector<ParameterCache::CacheFile> ParameterCache::list() const {
       }
       entries.push_back(CacheFile{
           .id = std::move(id),
+          .fileName = dirEntry.path().filename().string(),
           .vendorId = vendorId,
           .productCode = productCode,
           .firmwareVersion = std::move(firmwareVersion),
@@ -316,6 +317,7 @@ std::expected<void, std::string> ParameterCache::remove(std::string_view id) con
 void to_json(nlohmann::json& j, const ParameterCache::CacheFile& e) {
   j = nlohmann::json{
       {"id", e.id},
+      {"fileName", e.fileName},
       {"vendorId", e.vendorId},
       {"productCode", e.productCode},
       {"firmwareVersion", e.firmwareVersion},

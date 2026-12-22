@@ -565,6 +565,7 @@ def test_write_sdo_refuses_a_bad_request(bench: Bench, record_property):
 
 _CACHE_ENTRY_FIELDS = {
     "id",
+    "fileName",
     "vendorId",
     "productCode",
     "firmwareVersion",

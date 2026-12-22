@@ -605,6 +605,28 @@ TEST(DeviceInitializeParameters, PassWithoutValuesKeepsSynced) {
   EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
 }
 
+// The value of a write-only object is the one the master wrote, so a value pass must neither upload
+// it nor mark it stale.
+TEST(DeviceInitializeParameters, ValuePassSkipsWriteOnlyObjects) {
+  SdoFakeDriver driver;
+  driver.programOd(0x6065, 0x00, kU32);
+  driver.programOd(0x6040, 0x00, kU32, /*access=*/0x38);  // write-only: no read bits
+  Device device(1, driver);
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(device.writeParameter(0x6040, 0x00, DeviceParameterValue{uint32_t{6}}).has_value());
+  const int readsBefore = driver.perSubReads;
+
+  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+
+  EXPECT_EQ(driver.perSubReads - readsBefore, 1);  // 0x6065 only
+  const auto written = device.parameter(0x6040, 0x00);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_EQ(written->currentValue(), DeviceParameterValue{uint32_t{6}});
+  EXPECT_EQ(written->syncState, SyncState::Synced);
+}
+
 TEST(DeviceReadParameterValues, ErrorsWhenNoParametersLoaded) {
   SdoFakeDriver driver;
   Device device(1, driver);

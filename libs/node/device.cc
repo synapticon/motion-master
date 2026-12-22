@@ -643,10 +643,15 @@ void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useC
     while (end < defs.size() && defs[end].index == defs[start].index) {
       ++end;
     }
+    // Write-only entries are left out, as readParameterValues leaves them out. An upload of one
+    // aborts, and the failure would mark the published cell stale although the master wrote its
+    // value. A gap that one leaves in a record makes the object ineligible for Complete Access.
     std::vector<DeviceParameter*> subs;
     subs.reserve(end - start);
     for (size_t k = start; k < end; ++k) {
-      subs.push_back(&defs[k]);
+      if (defs[k].isReadable()) {
+        subs.push_back(&defs[k]);
+      }
     }
 
     if (!(ca.enabled() && completeAccessEligible(subs) &&

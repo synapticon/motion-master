@@ -442,3 +442,53 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
     record_property(
         "message", f"{len(requests)} requests got 400 or 404, INIT got 409 and read-only 400"
     )
+
+
+def test_read_sdo_returns_the_raw_bytes(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+
+    for device in devices:
+        position = device["slavePosition"]
+        path = {"slavePosition": position, "index": 0x1018, "subindex": 1}
+        vendor = device["vendorId"].to_bytes(4, "little")
+
+        read = bench.client.call("readSdo", path=path)
+        assert read.status_code == 200, read.text
+        assert "fieldbus" in server_timing_metrics(read.headers["Server-Timing"])
+        assert bytes(read.json()["data"]) == vendor, device
+
+        hex_path = {"slavePosition": position, "index": "0x1018", "subindex": "0x01"}
+        assert bytes(bench.client.call("readSdo", path=hex_path).json()["data"]) == vendor
+        assert bench.client.read_sdo(position, 0x1018, 1) == vendor, device
+
+    record_property("message", f"0x1018:01 read as 4 raw bytes on {len(devices)} devices")
+
+
+def test_read_sdo_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    count = len(bench.description.devices)
+    vendor = {"slavePosition": 2, "index": 0x1018, "subindex": 1}
+    requests = {
+        "a position that is not a number": ({**vendor, "slavePosition": "x"}, 400),
+        "an index that is not a number": ({**vendor, "index": "x"}, 400),
+        "a position with no device": ({**vendor, "slavePosition": count + 1}, 404),
+        "an address the device does not have": ({**vendor, "index": 0x5FFF}, 500),
+    }
+    answers = {
+        name: bench.client.call("readSdo", path=p, check=False)
+        for name, (p, _) in requests.items()
+    }
+    bench.client.restart(AlState.INIT, positions=[2])
+    no_mailbox = bench.client.call("readSdo", path=vendor, check=False)
+
+    for name, (_, status) in requests.items():
+        assert answers[name].status_code == status, (name, answers[name].text)
+        assert answers[name].json()["error"], (name, answers[name].text)
+    assert no_mailbox.status_code == 409, no_mailbox.text
+    assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
+    record_property("message", f"{len(requests)} requests got 400, 404 or 500, and INIT got 409")

@@ -1693,10 +1693,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Performs a CoE SDO upload — reads the value of object `index:subindex` from the device at `slavePosition` and returns the raw bytes as a JSON array. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
+   * @description Reads object `index:subindex` of the device at `slavePosition` with a CoE SDO upload, and returns the bytes as the device sends them, little-endian. The read needs no parameter list, applies no data type, and changes no cached value. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is read. `GET /api/devices/{slavePosition}/parameters/{index}/{subindex}` returns the value decoded by its data type, and reads a PDO-mapped entry from the process image.
    *
    * @name ReadSdo
-   * @summary Upload an object dictionary entry from a device (CoE SDO upload)
+   * @summary Read the raw bytes of an object dictionary entry (CoE SDO upload)
    * @request GET:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
   readSdo = (

@@ -697,3 +697,35 @@ def test_delete_parameter_cache_file_deletes_the_file(bench: Bench, record_prope
     record_property(
         "message", f"device {position}: deleted {entry['id']}, kept its list, wrote it again"
     )
+
+
+def test_get_object_data_types_names_every_declared_type(bench: Bench, record_property):
+    response = bench.client.call("getObjectDataTypes")
+    assert response.status_code == 200, response.text
+    assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+    types = response.json()
+    codes = [t["code"] for t in types]
+    assert codes == sorted(set(codes)), codes
+    for t in types:
+        assert set(t) == {"code", "name", "bitSize"}, t
+    names = {t["code"]: t["name"] for t in types}
+    assert names[0x000B] == "UNICODE_STRING", names[0x000B]
+    assert names[0x0268] == "WSTRING", names[0x0268]
+
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    used = set()
+    for device in devices:
+        listed, _ = _initialize(bench, {"slavePosition": device["slavePosition"]}, False)
+        for p in listed:
+            expected = names.get(p["dataType"], "UNKNOWN")
+            assert p["dataTypeName"] == expected, (device["slavePosition"], p)
+            used.add(p["dataType"])
+    unknown = sorted(code for code in used if code not in names)
+    record_property(
+        "message",
+        f"{len(types)} types; {len(devices)} devices declare {len(used)} of them"
+        + (f", unknown {[hex(c) for c in unknown]}" if unknown else ""),
+    )

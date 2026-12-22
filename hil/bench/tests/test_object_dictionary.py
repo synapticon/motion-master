@@ -272,3 +272,84 @@ def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_proper
     assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
     assert after == before, "the refusal changed the parameter list"
     record_property("message", f"{len(requests)} requests got 400 or 404, INIT got 409")
+
+
+def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    lines = []
+
+    for device in devices:
+        position = device["slavePosition"]
+        vendor = {"slavePosition": position, "index": 0x1018, "subindex": 1}
+
+        live = bench.client.call("readParameter", path=vendor)
+        assert live.status_code == 200, live.text
+        assert "fieldbus" in server_timing_metrics(live.headers["Server-Timing"])
+        assert live.json()["value"] == device["vendorId"], device
+        assert live.json()["syncState"] == "synced", device
+
+        # The same object, with the index and the subindex in hex.
+        hex_path = {"slavePosition": position, "index": "0x1018", "subindex": "0x01"}
+        in_hex = bench.client.call("readParameter", path=hex_path).json()
+        assert in_hex["value"] == device["vendorId"], device
+
+        cached = bench.client.call("readParameter", path=vendor, query={"source": "cache"})
+        assert cached.status_code == 200, cached.text
+        assert server_timing_metrics(cached.headers["Server-Timing"]) == ["server"], device
+        assert cached.json()["value"] == device["vendorId"], device
+
+        helper = bench.client.read_value(position, Profile.IDENTITY_OBJECT_VENDOR_ID)
+        assert helper == device["vendorId"], device
+
+        # A write-only entry is refused before the bus with source=auto, and served from the cache.
+        listed = bench.client.call("getDeviceParameters", path={"slavePosition": position}).json()
+        write_only = [p for p in listed if not p["readable"]]
+        for p in write_only:
+            path = {"slavePosition": position, "index": p["index"], "subindex": p["subindex"]}
+            refused = bench.client.call("readParameter", path=path, check=False)
+            assert refused.status_code == 400, refused.text
+            assert "write-only" in refused.json()["error"], refused.text
+            served = bench.client.call("readParameter", path=path, query={"source": "cache"})
+            assert served.status_code == 200, served.text
+
+        skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
+        lines.append(f"{device['productName']}: write-only refused: {skipped or 'none'}")
+
+    record_property("message", "; ".join(lines))
+
+
+def test_read_parameter_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    count = len(bench.description.devices)
+    vendor = {"slavePosition": 2, "index": 0x1018, "subindex": 1}
+    requests = {
+        "a position that is not a number": ({**vendor, "slavePosition": "x"}, None, 400),
+        "an index that is not a number": ({**vendor, "index": "x"}, None, 400),
+        "source=cahce": (vendor, {"source": "cahce"}, 400),
+        "source=Cache": (vendor, {"source": "Cache"}, 400),
+        "a position with no device": ({**vendor, "slavePosition": count + 1}, None, 404),
+        "an address the device does not have": ({**vendor, "index": 0x5FFF}, None, 404),
+    }
+    answers = {
+        name: bench.client.call("readParameter", path=p, query=q, check=False)
+        for name, (p, q, _) in requests.items()
+    }
+    # In INIT the device has no mailbox, so source=auto is refused and source=cache still answers.
+    bench.client.restart(AlState.INIT, positions=[2])
+    no_mailbox = bench.client.call("readParameter", path=vendor, check=False)
+    cached = bench.client.call("readParameter", path=vendor, query={"source": "cache"}, check=False)
+
+    for name, (_, _, status) in requests.items():
+        assert answers[name].status_code == status, (name, answers[name].text)
+        assert answers[name].json()["error"], (name, answers[name].text)
+    assert no_mailbox.status_code == 409, no_mailbox.text
+    assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
+    assert cached.status_code == 200, cached.text
+    record_property(
+        "message", f"{len(requests)} requests got 400 or 404, INIT got 409 and cache 200"
+    )

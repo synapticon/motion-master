@@ -8900,11 +8900,16 @@ components:
           example: 7
         dataType:
           type: integer
-          description: ETG.1020 data type code (e.g. 7 = UNSIGNED32)
+          description: >-
+            The data type code that the device declares, such as 7 for UNSIGNED32.
+            `GET /api/meta/object-data-types` lists the codes that the server knows.
           example: 4
         dataTypeName:
           type: string
-          description: Symbolic name of the data type (resolved server-side from `dataType`)
+          description: >-
+            The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list
+            does not hold, such as one from the user-defined range 0x0800 to 0x0FFF, gives
+            "UNKNOWN".
           example: "INTEGER32"
         bitLength:
           type: integer

@@ -2588,12 +2588,12 @@ export interface DeviceParameter {
    */
   objectCode: number;
   /**
-   * ETG.1020 data type code (e.g. 7 = UNSIGNED32)
+   * The data type code that the device declares, such as 7 for UNSIGNED32. `GET /api/meta/object-data-types` lists the codes that the server knows.
    * @example 4
    */
   dataType: number;
   /**
-   * Symbolic name of the data type (resolved server-side from `dataType`)
+   * The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list does not hold, such as one from the user-defined range 0x0800 to 0x0FFF, gives "UNKNOWN".
    * @example "INTEGER32"
    */
   dataTypeName: string;

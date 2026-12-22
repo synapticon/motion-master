@@ -978,20 +978,23 @@ TEST(DeviceWriteParameter, OfflineCachesAsPendingAndSucceeds) {
   EXPECT_EQ(p->syncState, SyncState::Pending);
 }
 
-TEST(DeviceWriteParameter, OnlineDownloadFailureMarksPendingAndReturnsError) {
+TEST(DeviceWriteParameter, OnlineDownloadFailureKeepsTheValueAndMarksItStale) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);
   driver.state = kPreOp;
   driver.failWrites.insert(SdoFakeDriver::key(0x6065, 0x00));
 
+  driver.reads[SdoFakeDriver::key(0x6065, 0x00)] = std::vector<uint8_t>{0x0A, 0x00, 0x00, 0x00};
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+
   auto w = device.writeParameter(0x6065, 0x00, DeviceParameterValue{uint32_t{77}});
   EXPECT_FALSE(w.has_value());
 
+  // The drive did not confirm 77, so the cell keeps the value it last confirmed, marked stale.
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
-  // Cache still reflects the attempted value; flagged Pending for a later re-write.
-  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{77}});
-  EXPECT_EQ(p->syncState, SyncState::Pending);
+  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{10}});
+  EXPECT_EQ(p->syncState, SyncState::Stale);
 }
 
 TEST(DeviceWriteParameter, CoercesValueIntoDeclaredType) {
@@ -1698,12 +1701,14 @@ TEST(DeviceParameterLocking, CachedReadProceedsWhileAnSdoUploadIsInFlight) {
   uploader.join();
 }
 
-TEST(DeviceParameterLocking, CachedReadSeesTheNewValueWhileAnSdoDownloadIsInFlight) {
+TEST(DeviceParameterLocking, CachedReadSeesTheConfirmedValueWhileAnSdoDownloadIsInFlight) {
   SdoFakeDriver driver;
   driver.programOd(0x6065, 0x00, kU32);
   Device device(1, driver);
   ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
   driver.state = kPreOp;
+  driver.reads[SdoFakeDriver::key(0x6065, 0x00)] = std::vector<uint8_t>{0x0A, 0x00, 0x00, 0x00};
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
 
   std::atomic<bool> release{false};
   std::atomic<bool> parked{false};
@@ -1719,15 +1724,16 @@ TEST(DeviceParameterLocking, CachedReadSeesTheNewValueWhileAnSdoDownloadIsInFlig
     std::this_thread::yield();
   }
 
-  // writeParameter is cache-first: the value is committed before the bus call, so a reader mid-
-  // transfer sees the intended value rather than the stale one — and is not blocked to see it.
+  // The cell takes the value only when the device has confirmed it, so a reader during the transfer
+  // sees the value the device last confirmed, and is not blocked to see it.
   std::optional<DeviceParameterValue> seen;
   EXPECT_TRUE(completesWithin(
       std::chrono::seconds(5), [&] { seen = device.parameterValue(0x6065, 0x00); }, release))
       << "a cached read blocked behind an in-flight SDO download";
   downloader.join();
   ASSERT_TRUE(seen.has_value());
-  EXPECT_EQ(*seen, DeviceParameterValue{uint32_t{77}});
+  EXPECT_EQ(*seen, DeviceParameterValue{uint32_t{10}});
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->currentValue(), DeviceParameterValue{uint32_t{77}});
   EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
 }
 

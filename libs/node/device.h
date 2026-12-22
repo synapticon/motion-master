@@ -563,16 +563,15 @@ class Device {
 
   /// @brief Writes a parameter value, always updating the cache first.
   ///
-  /// @p value is coerced into the parameter's declared data type and stored in the cache
-  /// (the cache is the source of truth). Then, in order:
+  /// @p value is converted to the parameter's declared data type. Then, in order:
   /// - exchanging (SAFEOP/OP) with process-image access injected and the object output-mapped:
-  ///   the value is staged into the output image (sent next cycle), marked @c SyncState::Synced,
-  ///   and the call returns — no SDO download.
-  /// - online: the value is encoded and downloaded via SDO. On success the parameter is
-  ///   marked @c SyncState::Synced; on download failure it is marked @c SyncState::Pending
-  ///   and the error is returned.
-  /// - offline: the parameter is marked @c SyncState::Pending and the call succeeds — the
-  ///   edit lives in the cache until the device comes back online and it is re-written.
+  ///   the value is stored in the cell, which the RT loop sends on the next cycle, marked
+  ///   @c SyncState::Synced, and the call returns. No SDO download.
+  /// - no mailbox: the value is stored in the cell and marked @c SyncState::Pending, and the call
+  ///   succeeds. Nothing sends it later.
+  /// - otherwise: the value is downloaded by SDO, and stored in the cell only when the download
+  ///   succeeds, marked @c SyncState::Synced. On a failed download the cell keeps its value, is
+  ///   marked as @c markTransferFailed says, and the error is returned.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
@@ -834,11 +833,12 @@ class Device {
   /// new one.
   void readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess);
 
-  /// @brief Marks a parameter after a failed read (see @c DeviceParameter::markReadFailed).
+  /// @brief Marks a parameter after a failed read or write (see
+  /// @c DeviceParameter::markTransferFailed).
   ///
   /// Takes @c parametersMutex_. Does nothing when the object is gone or its data type is no longer
-  /// @p declaredType, because the map was replaced during the read.
-  void markReadFailed(uint16_t index, uint8_t subindex, uint16_t declaredType);
+  /// @p declaredType, because the map was replaced during the transfer.
+  void markTransferFailed(uint16_t index, uint8_t subindex, uint16_t declaredType);
 
   /// @brief Reports what a read of a subindex above its object's stated count did, and returns
   ///        whether the rest of that object is still worth asking for.

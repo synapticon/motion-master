@@ -389,7 +389,7 @@ void Device::publishParameters(std::unordered_map<uint32_t, DeviceParameter>&& b
         cell->esiFile = std::move(definition.esiFile);
         // A read that failed in this enumeration keeps the cell's value and marks it.
         if (definition.syncState == SyncState::Stale) {
-          cell->markReadFailed();
+          cell->markTransferFailed();
         } else if (definition.syncState != SyncState::Unknown) {
           cell->storeBits(definition.loadBits());
           cell->rawValue = std::move(definition.rawValue);
@@ -1168,13 +1168,13 @@ const DeviceParameter* Device::findParameter(uint16_t index, uint8_t subindex) c
   return it != parameters_.end() ? it->second : nullptr;
 }
 
-void Device::markReadFailed(uint16_t index, uint8_t subindex, uint16_t declaredType) {
+void Device::markTransferFailed(uint16_t index, uint8_t subindex, uint16_t declaredType) {
   // Re-found under the lock for the same reason readParameter's phase 3 re-finds: the map may
   // have been replaced during the read. A changed type means a different object, so it is left
   // alone.
   const std::lock_guard<std::mutex> lock(*parametersMutex_);
   if (DeviceParameter* p = findParameter(index, subindex); p && p->dataType == declaredType) {
-    p->markReadFailed();
+    p->markTransferFailed();
   }
 }
 
@@ -1199,7 +1199,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
       if (auto bytes = processData_->readPdo(slavePosition_, index, subindex)) {
         auto decoded = decodeSdoBytes(p->dataType, *bytes);
         if (!decoded) {
-          p->markReadFailed();
+          p->markTransferFailed();
           return std::unexpected(decoded.error());
         }
         p->setRawValue(*bytes);
@@ -1219,12 +1219,12 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   // which is what a background parameter refresh plus a user reading a file actually produces.
   auto bytes = readSdo(index, subindex);
   if (!bytes) {
-    markReadFailed(index, subindex, declaredType);
+    markTransferFailed(index, subindex, declaredType);
     return std::unexpected(bytes.error());
   }
   auto decoded = decodeSdoBytes(declaredType, *bytes);
   if (!decoded) {
-    markReadFailed(index, subindex, declaredType);
+    markTransferFailed(index, subindex, declaredType);
     return std::unexpected(decoded.error());
   }
 
@@ -1456,9 +1456,10 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
 
 std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t subindex,
                                                         const DeviceParameterValue& newValue) {
-  // Phase 1 — under the lock: coerce into the cache, and settle every path that needs no bus. Only
-  // the SDO download escapes this block, so an offline edit or a PDO stage costs a single lock.
+  // Phase 1, under the lock: convert the value, and settle every path that needs no bus. Only the
+  // SDO download leaves this block, so a PDO stage or a cache-only write costs one lock.
   std::vector<uint8_t> bytes;
+  uint16_t declaredType = 0;
   {
     const std::lock_guard<std::mutex> lock(*parametersMutex_);
     DeviceParameter* p = findParameter(index, subindex);
@@ -1466,18 +1467,12 @@ std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t 
       return std::unexpected(std::format("device {}: parameter 0x{:04X}:{:02X} not found",
                                          slavePosition_, index, subindex));
     }
-    // Cache-first: coerce and store into the cached parameter before any bus access, so the
-    // cache always reflects the latest intended value regardless of online state.
-    if (auto set = p->setValue(newValue); !set) {
-      return std::unexpected(set.error());
+    auto encoded = p->encode(newValue);
+    if (!encoded) {
+      return std::unexpected(std::move(encoded.error()));
     }
-    // While exchanging, an output-mapped object needs no SDO download at all: setValue above has
-    // already put the value in the parameter's cell, and the cell is what the RT composer sends on
-    // the next cycle. So all that is left to ask is whether the object is output-mapped —
-    // isOutputMapped answers false when it is not, or when no image is published, and we fall
-    // through to the SDO/offline paths below. No health gate here (unlike the read path): our own
-    // setpoint is always safe to send.
-    bytes = p->rawValueBytes();
+    bytes = std::move(*encoded);
+    declaredType = p->dataType;
     // A string or a blob longer than the object goes out as it is, because testing a drive needs
     // that. The warning is what a support log shows when the drive keeps a cut value.
     if (!isScalarDataType(p->dataType) && p->bitLength > 0 && bytes.size() * 8 > p->bitLength) {
@@ -1485,32 +1480,40 @@ std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t 
           "Device {}: the value written to 0x{:04X}:{:02X} has {} bytes and the object holds {}",
           slavePosition_, index, subindex, bytes.size(), p->bitLength / 8);
     }
+    // While exchanging, an output-mapped object needs no SDO download: the cell is what the RT
+    // composer sends on the next cycle, so storing it is the write. isOutputMapped answers false
+    // when no image is published. No health gate here, unlike the read path: our own setpoint is
+    // always safe to send.
     if (processData_ && exchangesProcessData() &&
         processData_->isOutputMapped(slavePosition_, index, subindex)) {
+      p->setRawValue(bytes);
       p->syncState = SyncState::Synced;
       return {};
     }
     if (!mailboxActive()) {
-      // No mailbox: hold the change in the cache, to be flushed when the device returns.
+      p->setRawValue(bytes);
       p->syncState = SyncState::Pending;
       return {};
     }
   }
 
-  // Phase 2 — lock released: the mailbox round-trip, for the same reason as readParameter's. The
-  // value is already in the cache, so a concurrent reader sees the intended value throughout; only
-  // syncState is still provisional.
+  // Phase 2, lock released: the mailbox round trip, for the same reason as readParameter's. The
+  // cell keeps the value the device last confirmed until the device takes the new one. A cell that
+  // took the value first would keep it after a failed download, and putting the old value back
+  // could undo a concurrent write that succeeded.
   auto written = writeSdo(index, subindex, bytes);
-
-  // Phase 3 — under the lock: re-find and settle syncState. A miss means the dictionary was
-  // re-enumerated while we were on the wire, so there is no entry left to mark — the download
-  // itself still happened, and its outcome is what we report.
-  const std::lock_guard<std::mutex> lock(*parametersMutex_);
-  if (DeviceParameter* p = findParameter(index, subindex)) {
-    p->syncState = written ? SyncState::Synced : SyncState::Pending;
-  }
   if (!written) {
+    markTransferFailed(index, subindex, declaredType);
     return std::unexpected(written.error());
+  }
+
+  // Phase 3, under the lock: re-find and store. A miss or a changed data type means the dictionary
+  // was re-enumerated during the download, so the bytes belong to no cell. The download still
+  // happened, and its outcome is what is reported.
+  const std::lock_guard<std::mutex> lock(*parametersMutex_);
+  if (DeviceParameter* p = findParameter(index, subindex); p && p->dataType == declaredType) {
+    p->setRawValue(bytes);
+    p->syncState = SyncState::Synced;
   }
   return {};
 }

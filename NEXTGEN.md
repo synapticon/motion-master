@@ -5500,3 +5500,30 @@ such a browser a GET from a tag still runs.
 
 **Preflight status.** The preflight wrote its headers before `writeStatus`, so uWS answered 200, not
 204. It now writes the status first.
+
+## Session 2026-12-22 — A parameter write takes the value only when the drive confirms it (#300)
+
+**The trigger.** The review of `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}`
+found that a failed SDO download left the new value in the cell, marked `pending`. Nothing sends a
+`pending` value later, so the server showed a value that the drive did not take.
+
+**The decision reverses part of Session 2026-08-19.** That session made `Device::writeParameter`
+cache-first: the cell took the value before the download, so a reader during the download saw the
+value being written. Now the SDO path stores the value only after a successful download. During the
+download a reader sees the value the drive last confirmed. A failed download keeps that value and
+marks it `stale`, by the rule a failed read uses (`markTransferFailed`).
+
+**The rejected fix: put the old value back after a failure.** The lock is released during the
+download, so another write to the same object can succeed in that time. Putting the old value back
+would then undo it, and the cell has nothing that tells whether another writer touched it. When
+the cell takes only confirmed values, there is nothing to put back.
+
+**Two paths stay cache-first, because for them storing the value is the write.** An output-mapped
+object of a device that exchanges process data is sent from its cell by the RT loop. For a device
+without a mailbox, `Device::writeParameter` puts the value in the cell, marked `pending`, for its
+other callers, such as `stageProcessDataOutputs`. The parameter route refuses that case with 409 in
+`DeviceManager::writeDeviceParameter`.
+
+**`stale` now means that the latest read or write failed.** After a failed write the drive may hold
+the old value or the new one. A mailbox timeout does not tell which, so the cell does not claim
+either.

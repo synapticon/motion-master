@@ -233,6 +233,25 @@ TEST(ParameterCacheTest, ListSkipsAFileNamedOtherwiseThanItsContents) {
   EXPECT_TRUE(cache.readRaw(id).has_value());
 }
 
+// A name from the drive can hold a byte that is not valid UTF-8. The file is still written, with
+// U+FFFD in place of that byte.
+TEST(ParameterCacheTest, ANameWithAnInvalidUtf8ByteIsStored) {
+  ParameterCache cache(
+      {.cacheAllVendors = false, .directory = makeTempDir("utf8").string(), .enabled = true});
+  DeviceParameter p = makeParam(0x6040, 0, kUnsigned32);
+  p.name =
+      "a\xFF"
+      "b";
+  cache.store(kSynapticonVendorId, 0x0201, "5.6.6", {p});
+
+  const auto loaded = cache.load(kSynapticonVendorId, 0x0201, "5.6.6");
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_EQ(loaded->size(), 1u);
+  EXPECT_EQ((*loaded)[0].name,
+            "a\xEF\xBF\xBD"
+            "b");
+}
+
 // readRaw returns the JSON file verbatim; remove deletes it. Both are addressed by the opaque id
 // (the same one list() reports), and reject a malformed id.
 TEST(ParameterCacheTest, ReadRawAndRemove) {

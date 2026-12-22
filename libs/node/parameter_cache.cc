@@ -218,11 +218,13 @@ void ParameterCache::store(uint32_t vendorId, uint32_t productCode,
       doc["parameters"].push_back(definitionToJson(p));
     }
     // Atomic install: write a sibling temp file then rename over the target, so a reader never sees
-    // a half-written file (mirrors the cert installer). dump(2) keeps the file human-readable.
+    // a half-written file (mirrors the cert installer). dump(2) keeps the file human-readable. A
+    // name from the drive that is not valid UTF-8 gets U+FFFD in place of each invalid byte,
+    // because dump would otherwise throw and the device would never be cached.
     const fs::path tmp = path.string() + ".tmp";
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      out << doc.dump(2) << '\n';
+      out << doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     }
     fs::rename(tmp, path);
     spdlog::debug("Parameter cache: wrote {} definitions for {:#010x}/{:#010x}/{} to {}",

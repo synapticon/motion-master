@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from motion_master_client import AlState, Profile
+from motion_master_client import AlState, Cia402, Profile
 
 from bench import Bench, server_timing_metrics
 
@@ -354,4 +354,91 @@ def test_read_parameter_refuses_a_bad_request(bench: Bench, record_property):
     assert cached.status_code == 200, cached.text
     record_property(
         "message", f"{len(requests)} requests got 400 or 404, INIT got 409 and cache 200"
+    )
+
+
+def _entry(bench: Bench, position: int, index: int, subindex: int) -> dict | None:
+    listed = bench.client.call("getDeviceParameters", path={"slavePosition": position}).json()
+    return next((p for p in listed if (p["index"], p["subindex"]) == (index, subindex)), None)
+
+
+def test_write_parameter_writes_the_value_it_read(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    lines = []
+
+    for device in devices:
+        position = device["slavePosition"]
+        window = _entry(bench, position, 0x6065, 0)
+        if window is None or not (window["readable"] and window["writable"]):
+            lines.append(f"{device['productName']}: no writable 0x6065:00")
+            continue
+        path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
+        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+
+        written = bench.client.call("writeDeviceParameter", path=path, body={"value": value})
+        assert written.status_code == 200, written.text
+        assert "fieldbus" in server_timing_metrics(written.headers["Server-Timing"])
+        assert written.json()["value"] == value, device
+        assert written.json()["syncState"] == "synced", device
+
+        helper = bench.client.write_value(position, Cia402.FOLLOWING_ERROR_WINDOW, value)
+        assert helper == value, device
+        assert bench.client.read_value(position, Cia402.FOLLOWING_ERROR_WINDOW) == value
+        lines.append(f"{device['productName']}: 0x6065:00 = {value} written back")
+
+    record_property("message", "; ".join(lines))
+
+
+def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    count = len(bench.description.devices)
+    window = {"slavePosition": 2, "index": 0x6065, "subindex": 0}
+    device_type = {"slavePosition": 2, "index": 0x1000, "subindex": 0}
+    entry = _entry(bench, 2, 0x1000, 0)
+    assert entry is not None and entry["readable"] and not entry["writable"], entry
+    # -1 is refused below because 0x6065:00 is unsigned.
+    assert _entry(bench, 2, 0x6065, 0)["dataTypeName"] == "UNSIGNED32"
+    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+
+    requests = {
+        "a position that is not a number": ({**window, "slavePosition": "x"}, {"value": 1}, 400),
+        "a body without value": (window, {"val": 1}, 400),
+        "a byte above 255": (window, {"value": [300]}, 400),
+        "a negative byte": (window, {"value": [-1]}, 400),
+        "a byte with a fraction": (window, {"value": [1.5]}, 400),
+        "a byte that is a string": (window, {"value": ["a"]}, 400),
+        "a value the type cannot hold": (window, {"value": -1}, 400),
+        "a read-only entry": (device_type, {"value": 1}, 400),
+        "a position with no device": ({**window, "slavePosition": count + 1}, {"value": 1}, 404),
+        "an address the device does not have": ({**window, "index": 0x5FFF}, {"value": 1}, 404),
+    }
+    answers = {
+        name: bench.client.call("writeDeviceParameter", path=p, body=b, check=False)
+        for name, (p, b, _) in requests.items()
+    }
+    # In INIT the device has no mailbox, so a write is refused. A read-only entry is still 400.
+    bench.client.restart(AlState.INIT, positions=[2])
+    no_mailbox = bench.client.call(
+        "writeDeviceParameter", path=window, body={"value": before["value"]}, check=False
+    )
+    read_only = bench.client.call(
+        "writeDeviceParameter", path=device_type, body={"value": 1}, check=False
+    )
+    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+
+    for name, (_, _, status) in requests.items():
+        assert answers[name].status_code == status, (name, answers[name].text)
+        assert answers[name].json()["error"], (name, answers[name].text)
+    assert "read-only" in answers["a read-only entry"].json()["error"]
+    assert no_mailbox.status_code == 409, no_mailbox.text
+    assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
+    assert read_only.status_code == 400, read_only.text
+    assert (after["value"], after["syncState"]) == (before["value"], before["syncState"])
+    record_property(
+        "message", f"{len(requests)} requests got 400 or 404, INIT got 409 and read-only 400"
     )

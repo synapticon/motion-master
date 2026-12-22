@@ -5527,3 +5527,26 @@ other callers, such as `stageProcessDataOutputs`. The parameter route refuses th
 **`stale` now means that the latest read or write failed.** After a failed write the drive may hold
 the old value or the new one. A mailbox timeout does not tell which, so the cell does not claim
 either.
+
+## Session 2026-12-22 — A reader off the RT thread holds the published image (#302)
+
+**The trigger.** ThreadSanitizer reported a data race in
+`Concurrency.RefresherWorkersAgainstRescanAndTheCycle` in about one run in six. `scan()` freed the
+retained process images while the parameter refresher walked one of them in `ProcessData::readPdo`.
+Four readers off the RT thread used the published image with no lock and no reference: `readPdo`,
+`isOutputMapped`, `pdoSampleSpec` and `stageProcessDataOutputs`. `scan()` and `reset()` drain the
+RT thread before they free the images, but nothing drains these readers.
+
+**The decision: a reader off the RT thread holds a reference.** `ProcessData` keeps a `shared_ptr`
+to the published image beside the raw pointer that the RT thread reads. `currentImage()` copies it
+under a leaf mutex, and the reader holds the copy while it uses the image. A `scan()` or a `reset()`
+drops its own reference and does not wait. The last holder frees the image. This is the model of
+the device set (Session 2026-08-19): a reference off the RT thread, a raw pointer on it.
+
+**The rejected fix: take `processDataMutex_` shared in each reader.** It is smaller, and the two
+readers that walk the retained generations already do it. But a `scan()` would then wait for every
+reader inside the image, and a rescan never waits for a reader.
+
+**A paused cycle has no image for these readers either.** `currentImage()` answers with no image
+when its copy is not the image the raw pointer names, so a reader during a re-map falls back to SDO,
+as it did before.

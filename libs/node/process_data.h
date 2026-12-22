@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -37,9 +38,16 @@ struct ProcessData {
   // The currently published image layout, or nullptr when no image is published (exchange is then
   // a no-op). Loaded lock-free by readers; published with release ordering by the control plane.
   std::atomic<const ProcessImage*> image{nullptr};
-  // Every image ever published since the last reset(), retained so a lock-free reader can never
+  // Every image published since the last scan() or reset(), retained so the RT thread can never
   // dereference a freed image after a re-map republishes a new one.
   std::vector<std::shared_ptr<const ProcessImage>> generations;
+  // The image published last, for the readers off the RT thread. A reader copies it with
+  // currentImage() and holds the copy while it uses the image, so a scan or a reset that frees the
+  // generations does not free an image under it, and does not wait for it either. The RT thread
+  // reads the raw pointer above instead, because it is drained before anything is freed.
+  std::shared_ptr<const ProcessImage> published;
+  // Guards published. A leaf lock, held only to copy or replace the pointer.
+  mutable std::mutex publishedMutex;
   // The lossless flight-data recorder: the RT loop appends one record per cycle (raw input + output
   // IOmap, timestamp, working counter), the source for both the live monitoring stream and point
   // reads of the freshest value (head()-1). Allocated at configureProcessData (sizes known then),
@@ -117,7 +125,18 @@ struct ProcessData {
            lastWkc.load(std::memory_order_relaxed) >= expectedWkc.load(std::memory_order_relaxed);
   }
 
-  /// @brief Reads a PDO-mapped object's current bytes from the live image. Lock-free.
+  /// @brief Sets the image that currentImage() hands out, or null to hand out none.
+  ///
+  /// Called before the raw pointer is published and before the retained images are freed. Takes
+  /// publishedMutex, so it must not be called with processDataMutex_ held.
+  void setPublished(std::shared_ptr<const ProcessImage> held);
+
+  /// @brief The published image, held, or null when none is published or the cycle is paused.
+  ///
+  /// For readers off the RT thread. The copy keeps the image alive while the caller holds it.
+  std::shared_ptr<const ProcessImage> currentImage() const;
+
+  /// @brief Reads a PDO-mapped object's current bytes from the live image.
   ///
   /// Outputs come from the parameter's own cell (our current setpoint — always valid); inputs from
   /// the newest recorded cycle (@c ring head()-1), gated on @c healthy(). Returns @c nullopt when

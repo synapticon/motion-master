@@ -237,7 +237,8 @@ class Device {
   /// @brief Whether the device exchanges process data and the object is in its outputs.
   ///
   /// Then the RT loop sends the object's cell every cycle, so a value that reaches the device by
-  /// another path is overwritten on the next cycle unless the cell holds it too.
+  /// another path is overwritten on the next cycle unless the cell holds it too. Not for the RT
+  /// thread, because it takes a lock to hold the published image.
   bool isOutputMapped(uint16_t index, uint8_t subindex) const;
 
   /// @brief The AL state of the device, from the driver's cached AL status.

@@ -24,6 +24,7 @@
 #include "fake_bus.h"
 #include "node/device.h"
 #include "node/device_manager.h"
+#include "node/process_data.h"
 
 namespace {
 
@@ -1716,3 +1717,43 @@ TEST(DeviceManagerSampling, ValueReturnsCachedValueWithoutBus) {
 }
 
 }  // namespace
+
+TEST(ProcessDataCurrentImage, AHeldImageOutlivesItsRemoval) {
+  mm::node::ProcessData pd;
+  EXPECT_EQ(pd.currentImage(), nullptr);
+
+  mm::node::ProcessImage image;
+  image.inputBytes = 6;
+  auto published = std::make_shared<const mm::node::ProcessImage>(std::move(image));
+  pd.generations.push_back(published);
+  pd.setPublished(published);
+  pd.image.store(published.get());
+  published.reset();
+
+  const auto held = pd.currentImage();
+  ASSERT_NE(held, nullptr);
+
+  // What a scan does: the image is unpublished and every reference of ProcessData is dropped.
+  pd.image.store(nullptr);
+  pd.setPublished(nullptr);
+  pd.generations.clear();
+
+  EXPECT_EQ(held.use_count(), 1);
+  EXPECT_EQ(held->inputBytes, 6u);
+  EXPECT_EQ(pd.currentImage(), nullptr);
+}
+
+TEST(ProcessDataCurrentImage, APausedCycleHasNoImage) {
+  mm::node::ProcessData pd;
+  auto published = std::make_shared<const mm::node::ProcessImage>();
+  pd.generations.push_back(published);
+  pd.setPublished(published);
+  pd.image.store(published.get());
+  ASSERT_NE(pd.currentImage(), nullptr);
+
+  // pauseCycle stores null in the raw pointer only, and a reader then falls back to SDO.
+  const auto pause = pd.pauseCycle();
+  EXPECT_EQ(pd.currentImage(), nullptr);
+  pd.resumeCycle(pause.previous);
+  EXPECT_EQ(pd.currentImage(), published);
+}

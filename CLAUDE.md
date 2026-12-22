@@ -384,11 +384,13 @@ SOEM driver locks:   bus lock (shared or exclusive) → one drive lock → one f
   parameter list, firmware activation or state change, because the netX keeps one packet state
   for all of them.
 
-Three leaf locks sit outside that order and are never held while anything else is acquired:
+Four leaf locks sit outside that order and are never held while anything else is acquired:
 `DeviceManager::currentSetMutex_`, held only long enough to copy a `shared_ptr`;
 `processDataMutex_`, which guards the recorder ring's storage and the retained image
-generations against `allocate`/`clear`; and the SPoE connection's mutex, held for one request and
-its reply, which the control plane and that drive's exchange thread share.
+generations against `allocate`/`clear`; `ProcessData::publishedMutex`, held only long enough to
+copy the published image for a reader off the RT thread, which then holds that copy and no lock;
+and the SPoE connection's mutex, held for one request and its reply, which the control plane and
+that drive's exchange thread share.
 
 **The PDO path runs lock-free.** `exchangeProcessData` touches the IOmap, which is disjoint
 from the control plane, and SOEM's port layer is internally thread-safe. A slow SDO never

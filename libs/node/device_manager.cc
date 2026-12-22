@@ -38,7 +38,8 @@ namespace mm::node {
 // working-counter health) is defined in node/process_data.h so device.cc can use it too — a Device
 // reaches its live IOmap objects through ProcessData::readPdo / writePdo. Those two accessors are
 // defined out-of-line below, after the bit/byte helpers they use. Published images are retained in
-// ProcessData::generations until reset() so a lock-free reader never dereferences a freed image.
+// ProcessData::generations until scan() or reset(), so the RT thread never dereferences a freed
+// image. A reader off the RT thread is not drained, so it holds the image through currentImage().
 
 DeviceManager::DeviceManager()
     : currentSet_(std::make_shared<DeviceSet>()), pd_(std::make_unique<ProcessData>()) {
@@ -224,6 +225,7 @@ std::expected<int, std::string> DeviceManager::scan() {
         "the real-time loop did not leave its cycle within 200 ms, so nothing was changed — check "
         "GET /api/game-loop for a stalled loop or a cyclic task that overruns");
   }
+  pd_->setPublished(nullptr);
   {
     // The recording and the retained images describe a device set that is about to be replaced, so
     // both are discarded. Exclusive, because readers hold this shared while they walk either one.
@@ -280,6 +282,7 @@ void DeviceManager::reset() {
   pd_->shortWkcCycles.store(0, std::memory_order_relaxed);
   pd_->firstShortWkcNs.store(0, std::memory_order_relaxed);
   pd_->lastShortWkcNs.store(0, std::memory_order_relaxed);
+  pd_->setPublished(nullptr);
   {
     const std::unique_lock processDataLock(processDataMutex_);
     if (drained) {
@@ -432,16 +435,18 @@ std::expected<void, std::string> DeviceManager::remapProcessImage() {
   // predecessors are retained. Everything above (the IOmap rebuild, the per-device PDO-mapping SDO
   // reads and building the image) ran under busOperationMutex_ alone, so the sampler kept flushing
   // throughout.
-  std::shared_ptr<const ProcessImage> shared;
+  const auto shared = std::make_shared<const ProcessImage>(std::move(*image));
+  // Before the raw pointer, so a reader off the RT thread finds the image held as soon as the RT
+  // thread can see it. Until then the two differ, and currentImage() answers with no image.
+  pd_->setPublished(shared);
   {
     const std::unique_lock recorderLock(processDataMutex_);
     // (Re)allocate the recorder for this image's per-cycle byte size and the configured depth. A
     // layout-changing re-map restarts the recording — records under the old layout are undecodable
     // under the new one. Exchange is drained (stopExchange above) and the image is not yet
     // published, so the RT writer cannot touch the ring while it is being rebuilt.
-    pd_->ring.allocate(image->inputBytes, image->outputBytes, config_.recorderCapacity);
+    pd_->ring.allocate(shared->inputBytes, shared->outputBytes, config_.recorderCapacity);
 
-    shared = std::make_shared<const ProcessImage>(std::move(*image));
     pd_->generations.push_back(shared);
     pd_->image.store(shared.get(), std::memory_order_release);
     // A new image is published: object offsets may differ from the previous one, so signal
@@ -1682,9 +1687,29 @@ std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
   return {};
 }
 
+void ProcessData::setPublished(std::shared_ptr<const ProcessImage> held) {
+  const std::lock_guard lock(publishedMutex);
+  published = std::move(held);
+}
+
+std::shared_ptr<const ProcessImage> ProcessData::currentImage() const {
+  std::shared_ptr<const ProcessImage> held;
+  {
+    const std::lock_guard lock(publishedMutex);
+    held = published;
+  }
+  // A paused or torn-down cycle has no image, and a reader then falls back to SDO, as the RT thread
+  // does. The copy keeps the image alive even if it is unpublished after this check.
+  if (held.get() != image.load(std::memory_order_acquire)) {
+    return nullptr;
+  }
+  return held;
+}
+
 std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition, uint16_t index,
                                                          uint8_t subindex) const {
-  const ProcessImage* img = image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = currentImage();
+  const ProcessImage* img = held.get();
   if (!img) {
     return std::nullopt;  // no image published — caller uses SDO
   }
@@ -1724,7 +1749,8 @@ std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition,
 }
 
 bool ProcessData::isOutputMapped(uint16_t slavePosition, uint16_t index, uint8_t subindex) const {
-  const ProcessImage* img = image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = currentImage();
+  const ProcessImage* img = held.get();
   if (!img) {
     return false;
   }
@@ -1740,7 +1766,8 @@ std::optional<DeviceManager::PdoSampleSpec> DeviceManager::pdoSampleSpec(uint16_
                                                                          uint16_t index,
                                                                          uint8_t subindex) const {
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  const ProcessImage* image = pd_->image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
+  const ProcessImage* image = held.get();
   if (!image) {
     return std::nullopt;
   }
@@ -1954,7 +1981,8 @@ std::vector<OutputStageResult> DeviceManager::stageProcessDataOutputs(
   // set->devices/set->driver, so every item in the batch sees one consistent device set and a
   // stable published image.
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  const ProcessImage* image = pd_->image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
+  const ProcessImage* image = held.get();
   std::vector<OutputStageResult> results;
   results.reserve(requests.size());
   for (const auto& req : requests) {

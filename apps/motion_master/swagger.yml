@@ -5654,16 +5654,24 @@ paths:
           description: >-
             The id has the wrong form, or no file has this id. The `error` says which.
     delete:
-      summary: Delete a parameter-cache file
+      summary: Delete one file of the parameter cache
       operationId: deleteParameterCacheFile
       description: >
-        Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful
-        when a firmware changed its object dictionary and kept its version string.
+        Deletes the file that `id` names. The id comes from `GET /api/parameter-cache`. Use it when
+        a firmware changed its object dictionary and kept its version string.
+
+
+        A device that already has its parameter list keeps it. The device reads its object
+        dictionary from the device again at the next scan, or at
+        `POST /api/devices/{slavePosition}/parameters/init`. The route deletes the file also when
+        the cache is turned off in the configuration. It does not touch the bus.
       responses:
         "204":
-          description: Cache file deleted.
+          description: The file is deleted.
         "404":
-          description: No cache file with this id (or the id is malformed).
+          description: >-
+            The id has the wrong form, no file has this id, or the file system refused the delete.
+            The `error` says which.
   /api/user-cache:
     get:
       summary: List the files in the user cache

@@ -3363,10 +3363,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful when a firmware changed its object dictionary and kept its version string.
+   * @description Deletes the file that `id` names. The id comes from `GET /api/parameter-cache`. Use it when a firmware changed its object dictionary and kept its version string. A device that already has its parameter list keeps it. The device reads its object dictionary from the device again at the next scan, or at `POST /api/devices/{slavePosition}/parameters/init`. The route deletes the file also when the cache is turned off in the configuration. It does not touch the bus.
    *
    * @name DeleteParameterCacheFile
-   * @summary Delete a parameter-cache file
+   * @summary Delete one file of the parameter cache
    * @request DELETE:/api/parameter-cache/{id}
    */
   deleteParameterCacheFile = (id: string, params: RequestParams = {}) =>

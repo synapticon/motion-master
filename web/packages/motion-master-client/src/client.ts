@@ -1278,8 +1278,9 @@ export class MotionMasterClient {
   }
 
   /**
-   * Removes one file of the parameter cache (`deleteParameterCacheFile`). The next scan of such a
-   * device reads its object dictionary from the device again.
+   * Removes one file of the parameter cache (`deleteParameterCacheFile`). A device that already has
+   * its parameter list keeps it. Such a device reads its object dictionary from the device again at
+   * the next scan or `initializeParameters()`.
    */
   async removeParameterCacheFile(
     id: string,

@@ -893,7 +893,8 @@ class MotionMasterClient:
     def remove_parameter_cache_file(self, id):
         """Remove one file of the parameter cache (deleteParameterCacheFile).
 
-        The next scan of such a device reads its object dictionary from the device again.
+        A device that already has its parameter list keeps it. Such a device reads its object
+        dictionary from the device again at the next scan or initialize_parameters().
         """
         self.call("deleteParameterCacheFile", path={"id": id})
 

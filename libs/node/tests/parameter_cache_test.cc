@@ -187,9 +187,21 @@ TEST(ParameterCacheTest, ListReportsStoredCaches) {
   EXPECT_EQ(a->vendorId, kSynapticonVendorId);
   EXPECT_EQ(a->firmwareVersion, "5.6.6");
   EXPECT_EQ(a->id, "000022d2-00000201-5.6.6");
+  EXPECT_EQ(a->fileName, "parameters-000022d2-00000201-5.6.6.json");
   EXPECT_EQ(a->parameterCount, 2u);
   EXPECT_GT(a->sizeBytes, 0u);
   EXPECT_EQ(byKey(0x0301)->parameterCount, 1u);
+}
+
+TEST(ParameterCacheTest, ListIsSortedById) {
+  ParameterCache cache(
+      {.cacheAllVendors = false, .directory = makeTempDir("list-order").string(), .enabled = true});
+  for (const uint32_t product : {0x0301u, 0x0101u, 0x0401u, 0x0201u}) {
+    cache.store(kSynapticonVendorId, product, "5.6.6", {makeParam(0x6040, 0, kUnsigned32)});
+  }
+  const auto entries = cache.list();
+  ASSERT_EQ(entries.size(), 4u);
+  EXPECT_TRUE(std::ranges::is_sorted(entries, {}, &ParameterCache::CacheFile::id));
 }
 
 // Listing is policy-independent: a disabled cache still reports files already on disk so they can
@@ -201,6 +213,44 @@ TEST(ParameterCacheTest, ListIgnoresPolicy) {
 
   ParameterCache disabled({.cacheAllVendors = false, .directory = dir.string(), .enabled = false});
   EXPECT_EQ(disabled.list().size(), 1u);
+}
+
+// A copy of a cache file under another name would be listed with the id of the original, which
+// readRaw and remove resolve to the original's name. So only a file named by its contents is
+// listed.
+TEST(ParameterCacheTest, ListSkipsAFileNamedOtherwiseThanItsContents) {
+  const fs::path dir = makeTempDir("list-name");
+  ParameterCache cache({.cacheAllVendors = false, .directory = dir.string(), .enabled = true});
+  cache.store(kSynapticonVendorId, 0x0201, "5.6.6", {makeParam(0x6040, 0, kUnsigned32)});
+  const std::string id = ParameterCache::makeId(kSynapticonVendorId, 0x0201, "5.6.6");
+  fs::rename(dir / ("parameters-" + id + ".json"), dir / "copy.json");
+
+  EXPECT_TRUE(cache.list().empty());
+  EXPECT_FALSE(cache.readRaw(id).has_value());
+
+  fs::copy_file(dir / "copy.json", dir / ("parameters-" + id + ".json"));
+  ASSERT_EQ(cache.list().size(), 1u);
+  EXPECT_EQ(cache.list()[0].id, id);
+  EXPECT_TRUE(cache.readRaw(id).has_value());
+}
+
+// A name from the drive can hold a byte that is not valid UTF-8. The file is still written, with
+// U+FFFD in place of that byte.
+TEST(ParameterCacheTest, ANameWithAnInvalidUtf8ByteIsStored) {
+  ParameterCache cache(
+      {.cacheAllVendors = false, .directory = makeTempDir("utf8").string(), .enabled = true});
+  DeviceParameter p = makeParam(0x6040, 0, kUnsigned32);
+  p.name =
+      "a\xFF"
+      "b";
+  cache.store(kSynapticonVendorId, 0x0201, "5.6.6", {p});
+
+  const auto loaded = cache.load(kSynapticonVendorId, 0x0201, "5.6.6");
+  ASSERT_TRUE(loaded.has_value());
+  ASSERT_EQ(loaded->size(), 1u);
+  EXPECT_EQ((*loaded)[0].name,
+            "a\xEF\xBF\xBD"
+            "b");
 }
 
 // readRaw returns the JSON file verbatim; remove deletes it. Both are addressed by the opaque id

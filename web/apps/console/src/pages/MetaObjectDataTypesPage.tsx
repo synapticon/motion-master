@@ -22,11 +22,12 @@ export default function MetaObjectDataTypesPage() {
         title="Object Data Types"
         description={
           <>
-            CANopen-over-EtherCAT (CoE) object dictionary data type codes. Base numbering follows{' '}
-            SOEM / <span className="font-mono">CiA 301</span> (what the wire reports), extended with
-            the record and array types from <span className="font-mono">ETG.1020 §26</span> (Base
-            Data Types). The code is the 16-bit DataType field returned when reading an object's
-            metadata from the dictionary.
+            The data type codes of the CANopen over EtherCAT (CoE) object dictionary. The code is
+            the 16-bit DataType field that a device returns with the description of an object. The
+            codes come from <span className="font-mono">ETG.1000.6</span> Table 64 and{' '}
+            <span className="font-mono">ETG.1020</span> Tables 119 to 121. The two documents
+            disagree about 0x000B, and this list keeps the ETG.1000.6 meaning, UNICODE_STRING.
+            ETG.1020 gives UNICODE_STRING the code 0x0268, which this list names WSTRING.
           </>
         }
       />

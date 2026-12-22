@@ -236,6 +236,8 @@ paths:
                         on. `wiredOnly=true` lists only these. The rule for each operating system is
                         in the description of `wiredOnly`.
                       example: true
+        "400":
+          description: wiredOnly is not true or false
   /api/ethernet/discovery:
     get:
       summary: Find the drives on a network adapter
@@ -1316,12 +1318,14 @@ paths:
                   $ref: "#/components/schemas/MailboxErrorCode"
   /api/meta/object-data-types:
     get:
-      summary: List all known CoE object dictionary data types
+      summary: List the data types of the CoE object dictionary
       operationId: getObjectDataTypes
       description: >
-        Returns the static catalogue of ETG.1020 data type codes used in CoE object
-        dictionary entries.  Each entry of a `DeviceParameter` carries a `dataType`
-        field whose value is one of the codes listed here.
+        Returns the data type codes that the server knows, sorted by code. The codes come from
+        ETG.1000.6 Table 64 and ETG.1020 Tables 119 to 121. The two documents disagree about
+        0x000B: ETG.1000.6 names it UNICODE_STRING, and ETG.1020 names it ARRAY_OF_UINT and gives
+        UNICODE_STRING the code 0x0268. The list keeps the ETG.1000.6 meaning of 0x000B and names
+        0x0268 WSTRING. The list is the same on every call, and the route does not touch the bus.
       responses:
         "200":
           description: Array of data-type descriptors
@@ -1333,14 +1337,23 @@ paths:
                   $ref: "#/components/schemas/ObjectDataTypeInfo"
   /api/devices/{slavePosition}/parameters/init:
     post:
-      summary: Initialise the parameter list for a device by enumerating its object dictionary
+      summary: Initialise the parameter list for a device from its object dictionary
       operationId: initializeDeviceParameters
       description: >
-        Enumerates the entire CoE object dictionary of the device at
-        `slavePosition` via the SDO Info service ("Get Object List" → "Get Object
-        Description" → "Get Entry Description") and rebuilds its parameter map.
+        Rebuilds the parameter list of the device at `slavePosition`. The
+        definitions come from one of three sources. A device without CoE gets
+        them from the process data objects in its SII. Otherwise, when the
+        parameter cache holds a file for the vendor ID, the product code and the
+        firmware version (0x100A) of the device, the definitions come from that
+        file and no object dictionary is read. Otherwise the server reads the
+        whole CoE object dictionary with the SDO Information service and
+        writes the definitions to the parameter cache, unless an entry was not
+        read. On a fully populated drive that read takes several seconds.
+        When the ESI cache holds the ESI of the device, the server then adds the
+        description and the options of each entry from it, and the unit, the
+        default, the minimum and the maximum where CoE gave none.
         The device must be in PREOP, SAFEOP, or OP (mailbox communication
-        active).  On a fully populated drive the call can take several seconds.
+        active).
         When `readValues=true` each entry is additionally read via SDO upload and
         the decoded value is stored on the parameter. An entry that fails to read
         keeps the value of an earlier read with `syncState` `stale`, or the
@@ -1378,26 +1391,40 @@ paths:
                 items:
                   $ref: "#/components/schemas/DeviceParameter"
         "400":
-          description: slavePosition is not a valid integer
+          description: slavePosition is not a valid integer, or readValues is not true or false
         "404":
           $ref: "#/components/responses/NoDevice"
+        "409":
+          description: >-
+            A device with CoE in INIT or BOOT, which has no mailbox. The message names the
+            state. Nothing is read, and the parameter list stays as it was.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters/read:
     post:
-      summary: Refresh the cached value of every parameter without re-enumerating the dictionary
-      operationId: readAllDeviceParameters
+      summary: Read the value of every parameter of a device, and keep the list
+      operationId: readDeviceParameterValues
       description: >
-        Re-reads the value of every readable parameter already loaded for the
-        device at `slavePosition`, leaving the parameter list itself intact (it
-        does not re-enumerate the object dictionary — use
-        `POST …/parameters/init` for that).  Each value is read PDO-aware: from
-        the live process image when the device is exchanging and the object is
-        PDO-mapped, otherwise via an SDO upload over the mailbox.  Write-only
-        objects are skipped.  Best-effort: an entry that fails to read keeps its
-        cached value, a `synced` entry becomes `stale`, and the call still
-        succeeds.  Returns the refreshed list,
-        ordered by `(index, subindex)`.
+        Reads the value of every readable entry in the parameter list of the
+        device at `slavePosition`, and returns the list ordered by
+        `(index, subindex)`. The list itself stays as it is. To build it again,
+        use `POST /api/devices/{slavePosition}/parameters/init`.
+
+
+        Each value comes from one of two places:
+
+
+        - A PDO-mapped entry comes from the process image while the device
+          exchanges process data.
+
+        - Every other entry is read by SDO. A record or an array is read with
+          one Complete Access upload when the device supports it and
+          `parameters.useCompleteAccess` is on.
+
+
+        Write-only entries are skipped. An entry that fails to read keeps its
+        value, and a `synced` entry becomes `stale`. The call still answers 200,
+        so check `syncState` to find the entries that were not read.
       parameters:
         - name: slavePosition
           in: path
@@ -1423,16 +1450,45 @@ paths:
           description: slavePosition is not a valid integer
         "404":
           $ref: "#/components/responses/NoDevice"
+        "409":
+          description: >-
+            Nothing is read, and every value stays as it was. The message gives the cause:
+
+
+            - The device has CoE and is in INIT or BOOT, where it has no mailbox. The message
+              names the state.
+
+            - The device has no parameter list yet. Call
+              `POST /api/devices/{slavePosition}/parameters/init` first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/parameters:
     get:
-      summary: Read the previously initialised parameter list for a device
+      summary: Get the parameter list of a device, with no bus access
       operationId: getDeviceParameters
       description: >
-        Returns the parameter list populated by the most recent call to
-        `POST /api/devices/{slavePosition}/parameters/init`.  Empty before the
-        first call.  Entries are ordered ascending by `(index, subindex)`.
+        Returns the parameter list that the server holds for the device at
+        `slavePosition`. The entries are ordered ascending by `(index, subindex)`.
+        The route does not touch the bus. Each `value` is the last known value,
+        and its `syncState` tells how fresh it is.
+
+
+        These calls fill the list:
+
+        - `POST /api/devices/{slavePosition}/parameters/init`.
+
+        - The automatic read when the device reaches PREOP, SAFEOP or OP, or when
+          a scan finds it in one of these states. The setting
+          `parameters.readObjectDictionaryOnPreop` turns it on, and it is on by
+          default.
+
+        - `POST /api/monitorings` with an object of a device that has no list yet.
+
+
+        A device without CoE gets its list from the PDO categories of its SII.
+        The list is empty until one of these calls succeeds. When the automatic
+        read fails, `parametersUnavailable` of the device in `GET /api/devices`
+        is true.
       parameters:
         - name: slavePosition
           in: path
@@ -1458,20 +1514,26 @@ paths:
   /api/devices/{slavePosition}/parameters/{index}/{subindex}:
     get:
       summary: Read a single parameter value (PDO-aware, with optional cache-only mode)
-      operationId: readParameter
+      operationId: readDeviceParameter
       description: >
-        Reads one parameter of the device at `slavePosition` and returns the full
-        `DeviceParameter` (value plus metadata: data type, access, sync state).
+        Reads one parameter of the device at `slavePosition`, and returns the whole
+        `DeviceParameter`: the value with its definition and `syncState`.
 
-        Unlike the raw `GET …/sdo/{index}/{subindex}` endpoint, this is PDO-aware.
-        With `source=auto` (the default) the value is taken from the live process
-        image when the device is exchanging and the object is PDO-mapped, otherwise
-        via an SDO upload. A device with no mailbox, in INIT or BOOT, answers no read, so
-        `auto` answers 409 there rather than a cached value that looks live. With
-        `source=cache` the cached value is served with no bus access at all.
 
-        Both `index` and `subindex` accept decimal or hexadecimal notation; prefix
-        with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
+        `source` says where the value comes from:
+
+
+        - `auto`, the default, reads the device. A PDO-mapped entry comes from the
+          process image while the device exchanges process data. Every other entry is
+          read by SDO. A device in INIT or BOOT has no mailbox, so `auto` answers 409
+          there. A write-only entry answers 400.
+
+        - `cache` returns the value that the server holds, with no bus access. The
+          answer carries no `fieldbus` metric in `Server-Timing`.
+
+
+        `GET /api/devices/{slavePosition}/sdo/{index}/{subindex}` reads by SDO only,
+        and returns the raw bytes.
       parameters:
         - name: slavePosition
           in: path
@@ -1488,7 +1550,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: CoE object index in decimal (e.g. 24676 for 0x6064)
+          description: >-
+            CoE object index. The server also takes hex with a `0x` prefix, such as `0x6064`.
           example: 24676
         - name: subindex
           in: path
@@ -1497,7 +1560,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 255
-          description: CoE object subindex in decimal
+          description: >-
+            CoE object subindex. The server also takes hex with a `0x` prefix, such as `0x01`.
           example: 0
         - name: source
           in: query
@@ -1507,8 +1571,8 @@ paths:
             enum: [auto, cache]
             default: auto
           description: >-
-            `auto` (default) reads PDO-when-exchanging else SDO, and answers 409 for a
-            device with no mailbox; `cache` returns the cached value with no bus access.
+            `auto`, the default, reads the device. `cache` returns the value that the
+            server holds, with no bus access. Any other value answers 400.
       responses:
         "200":
           description: The parameter (value plus metadata)
@@ -1520,7 +1584,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeviceParameter"
         "400":
-          description: slavePosition, index, or subindex is missing or not a valid integer
+          description: >-
+            slavePosition, index, or subindex is missing or not a valid integer, or `source`
+            is neither `auto` nor `cache`, or the entry is write-only and `source` is `auto`.
+            `source=cache` serves the last value written to a write-only entry.
         "404":
           description: >-
             No device at the given bus position, or the device has no parameter at that
@@ -1537,13 +1604,13 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Write a single parameter value (PDO-aware)
-      operationId: writeParameter
+      operationId: writeDeviceParameter
       description: >
         Writes one parameter of the device at `slavePosition`. The value is converted
         to the parameter's declared data type, then routed: staged into the process
         image when the device is exchanging and the object is output (RxPDO) mapped —
-        sent on the next cycle — otherwise written via an SDO download, otherwise held
-        in the cache as pending until the device is back online.
+        sent on the next cycle — otherwise written via an SDO download. A device in INIT
+        or BOOT has no mailbox, so it answers 409 there, and nothing is written.
 
         This is the endpoint to set a target (e.g. target torque 0x6071) or the operation
         mode (0x6060): it knows which objects are PDO-mapped and stages them into the
@@ -1556,7 +1623,7 @@ paths:
         the range of a REAL32. Every value that fits the data type is sent unchanged,
         even one outside the object's documented range, because the drive decides
         whether a value is valid. A string longer than its object is sent unchanged too,
-        and the server logs a warning. To send arbitrary bytes, use `sdoDownload`.
+        and the server logs a warning. To send arbitrary bytes, use `writeSdo`.
 
         Both `index` and `subindex` accept decimal or hexadecimal notation; prefix
         with `0x` for hex.
@@ -1576,7 +1643,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: CoE object index in decimal (e.g. 24676 for 0x6064)
+          description: >-
+            CoE object index. The server also takes hex with a `0x` prefix, such as `0x6064`.
           example: 24676
         - name: subindex
           in: path
@@ -1585,7 +1653,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 255
-          description: CoE object subindex in decimal
+          description: >-
+            CoE object subindex. The server also takes hex with a `0x` prefix, such as `0x01`.
           example: 0
       requestBody:
         required: true
@@ -1614,8 +1683,9 @@ paths:
                 $ref: "#/components/schemas/DeviceParameter"
         "400":
           description: >-
-            slavePosition, index, or subindex is invalid, the body is malformed, or the
-            value cannot be held by the parameter's data type
+            slavePosition, index, or subindex is invalid, the body is malformed, the
+            entry is read-only, or the value cannot be held by the parameter's data type.
+            Nothing is written.
         "404":
           description: >-
             No device at the given bus position, or the device has no parameter at that
@@ -1624,6 +1694,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: >-
+            The device is in INIT or BOOT and has no mailbox, so nothing is written. Bring
+            it to PREOP first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/registers/{address}:
@@ -1633,7 +1707,7 @@ paths:
       description: >
         Reads `length` bytes from the ESC register at `address` on the slave at `slavePosition`
         using a Configured-Address Read (FPRD) datagram.
-        Pass `address` in decimal (e.g. 272 for DL Status at 0x0110).
+        `address` takes decimal or hex, such as `272` or `0x0110` for DL Status.
       parameters:
         - name: slavePosition
           in: path
@@ -1650,7 +1724,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: ESC register address in decimal (e.g. 272 for 0x0110)
+          description: >-
+            ESC register address. The server also takes hex with a `0x` prefix, such as `0x0110`.
           example: 272
         - name: length
           in: query
@@ -1704,7 +1779,7 @@ paths:
       description: >
         Writes bytes to the ESC register at `address` on the slave at `slavePosition`
         using a Configured-Address Write (FPWR) datagram.
-        Pass `address` in decimal (e.g. 272 for DL Status at 0x0110).
+        `address` takes decimal or hex, such as `272` or `0x0110` for DL Status.
       parameters:
         - name: slavePosition
           in: path
@@ -1721,7 +1796,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: ESC register address in decimal
+          description: >-
+            ESC register address. The server also takes hex with a `0x` prefix, such as `0x0110`.
           example: 288
       requestBody:
         required: true
@@ -2791,13 +2867,21 @@ paths:
           description: The device is not a SOMANET drive, or the command failed
   /api/devices/{slavePosition}/sdo/{index}/{subindex}:
     get:
-      summary: Upload an object dictionary entry from a device (CoE SDO upload)
-      operationId: sdoUpload
+      summary: Read the raw bytes of an object dictionary entry (CoE SDO upload)
+      operationId: readSdo
       description: >
-        Performs a CoE SDO upload — reads the value of object `index:subindex` from
-        the device at `slavePosition` and returns the raw bytes as a JSON array.
-        Both `index` and `subindex` accept decimal or hexadecimal notation;
-        prefix with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
+        Reads object `index:subindex` of the device at `slavePosition` with a CoE SDO
+        upload, and returns the bytes as the device sends them, little-endian.
+
+
+        The read needs no parameter list, applies no data type, and changes no cached
+        value. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing
+        is read.
+
+
+        `GET /api/devices/{slavePosition}/parameters/{index}/{subindex}` returns the
+        value decoded by its data type, and reads a PDO-mapped entry from the process
+        image.
       parameters:
         - name: slavePosition
           in: path
@@ -2814,7 +2898,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: CoE object index in decimal (e.g. 24676 for 0x6064)
+          description: >-
+            CoE object index. The server also takes hex with a `0x` prefix, such as `0x6064`.
           example: 24676
         - name: subindex
           in: path
@@ -2823,7 +2908,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 255
-          description: CoE object subindex in decimal
+          description: >-
+            CoE object subindex. The server also takes hex with a `0x` prefix, such as `0x01`.
           example: 0
       responses:
         "200":
@@ -2849,17 +2935,34 @@ paths:
           description: slavePosition, index, or subindex is missing or not a valid integer
         "404":
           $ref: "#/components/responses/NoDevice"
+        "409":
+          description: >-
+            The device is in INIT or BOOT and has no mailbox, so nothing is read. Bring it
+            to PREOP first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
     put:
-      summary: Download an object dictionary entry to a device (CoE SDO download)
-      operationId: sdoDownload
+      summary: Write raw bytes to an object dictionary entry (CoE SDO download)
+      operationId: writeSdo
       description: >
-        Performs a CoE SDO download — writes the raw bytes in the request body to
-        object `index:subindex` on the device at `slavePosition`. The byte count must
-        match the object's length. Requires the device to be in PREOP, SAFEOP, or OP
-        (mailbox communication active). Both `index` and `subindex` accept decimal or
-        hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676`).
+        Writes the bytes in `data` to object `index:subindex` of the device at
+        `slavePosition` with a CoE SDO download. The bytes are sent unchanged, in the
+        order given, so a value of more than one byte is given little-endian.
+
+
+        The server does not check the bytes against the object. The write needs no
+        parameter list and applies no data type. The device can refuse the bytes with
+        an SDO abort, which answers 500. A device in INIT or BOOT has no mailbox, so it
+        answers 409, and nothing is written.
+
+
+        The cached value of the object does not take the bytes. After a successful
+        write, a `synced` cached value becomes `stale`, because the device may now hold
+        something else. Read the parameter again to see the value the device holds.
+
+
+        `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` writes a value
+        that the server encodes by the data type of the object.
       parameters:
         - name: slavePosition
           in: path
@@ -2876,7 +2979,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 65535
-          description: CoE object index in decimal (e.g. 24676 for 0x6064)
+          description: >-
+            CoE object index. The server also takes hex with a `0x` prefix, such as `0x6064`.
           example: 24676
         - name: subindex
           in: path
@@ -2885,7 +2989,8 @@ paths:
             type: integer
             minimum: 0
             maximum: 255
-          description: CoE object subindex in decimal
+          description: >-
+            CoE object subindex. The server also takes hex with a `0x` prefix, such as `0x01`.
           example: 0
       requestBody:
         required: true
@@ -2901,7 +3006,7 @@ paths:
                     type: integer
                     minimum: 0
                     maximum: 255
-                  description: Object bytes to write (little-endian, must match the object length)
+                  description: The bytes to write, sent unchanged. The server does not check their count.
                   example: [100, 0, 0, 0]
       responses:
         "200":
@@ -2922,6 +3027,10 @@ paths:
           description: slavePosition, index, or subindex is invalid, or the request body is malformed
         "404":
           $ref: "#/components/responses/NoDevice"
+        "409":
+          description: >-
+            The device is in INIT or BOOT and has no mailbox, so nothing is written. Bring it
+            to PREOP first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/files:
@@ -3124,7 +3233,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ConfigFileView"
         "400":
-          description: slavePosition is invalid
+          description: slavePosition is invalid, or live is not true or false
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":
@@ -5213,7 +5322,7 @@ paths:
         staged (unknown device, a value the data type cannot hold, object not output-mapped, or
         bus not exchanging; in the last two cases the value is still written via SDO/cache, just
         not cyclically driven). A value the data type cannot hold is refused in its own result
-        and nothing is written for it, by the same rule as `writeParameter`.
+        and nothing is written for it, by the same rule as `writeDeviceParameter`.
       requestBody:
         required: true
         content:
@@ -5494,14 +5603,19 @@ paths:
           description: No monitoring with this topic
   /api/parameter-cache:
     get:
-      summary: List on-disk parameter caches
-      operationId: listParameterCacheEntries
+      summary: List the files of the parameter cache
+      operationId: listParameterCacheFiles
       description: >
-        Returns one entry per cached parameter-definition file on disk, keyed by vendor ID, product
-        code and firmware version (object 0x100A). A device without 0x100A is not cached. The cache
-        stores only the object-dictionary *definitions* (not
-        live values), so a scan of previously-seen hardware can skip the slow SDO enumeration.
-        Independent of the bus — works whether or not a driver is initialised.
+        Returns one entry per file of the parameter cache, sorted by `id`. A file holds the object
+        dictionary definitions of one device kind, keyed by vendor ID, product code and firmware
+        version (object 0x100A), and no values. With it, a later scan of the same hardware skips the
+        enumeration over SDO Information. A device without 0x100A is not cached.
+
+
+        The list includes every file in the cache directory, also when the cache is turned off in
+        the configuration, so that a file can still be read and deleted. A file of another format
+        version, a file that is not valid JSON, and a file whose name does not match its contents
+        are left out. The route does not touch the bus.
       responses:
         "200":
           description: The cache files currently on disk.
@@ -5510,7 +5624,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/ParameterCacheEntry"
+                  $ref: "#/components/schemas/ParameterCacheFile"
   /api/parameter-cache/{id}:
     parameters:
       - name: id
@@ -5518,33 +5632,48 @@ paths:
         required: true
         schema:
           type: string
-        description: Opaque cache id from listParameterCacheEntries ("<vendor>-<product>-<version>").
+        description: Opaque cache id from listParameterCacheFiles ("<vendor>-<product>-<version>").
     get:
-      summary: Download a parameter-cache file
-      operationId: getParameterCache
+      summary: Read one file of the parameter cache
+      operationId: getParameterCacheFile
       description: >
-        Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected
-        offline.
+        Returns the file that `id` names, unchanged, so that it can be saved or read offline. The
+        id comes from `GET /api/parameter-cache`. The file holds `formatVersion`, `vendorId`,
+        `productCode`, `firmwareVersion` and `parameters`, the object dictionary definitions of
+        one device kind, with no values.
+
+
+        The route reads the file also when the cache is turned off in the configuration. It does
+        not touch the bus.
       responses:
         "200":
-          description: The cache file (JSON).
+          description: The file, as it is on disk.
           content:
             application/json:
               schema:
                 type: object
         "404":
-          description: No cache file with this id (or the id is malformed).
+          description: >-
+            The id has the wrong form, or no file has this id. The `error` says which.
     delete:
-      summary: Delete a parameter-cache file
-      operationId: deleteParameterCache
+      summary: Delete one file of the parameter cache
+      operationId: deleteParameterCacheFile
       description: >
-        Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful
-        when a firmware changed its object dictionary and kept its version string.
+        Deletes the file that `id` names. The id comes from `GET /api/parameter-cache`. Use it when
+        a firmware changed its object dictionary and kept its version string.
+
+
+        A device that already has its parameter list keeps it. The device reads its object
+        dictionary from the device again at the next scan, or at
+        `POST /api/devices/{slavePosition}/parameters/init`. The route deletes the file also when
+        the cache is turned off in the configuration. It does not touch the bus.
       responses:
         "204":
-          description: Cache file deleted.
+          description: The file is deleted.
         "404":
-          description: No cache file with this id (or the id is malformed).
+          description: >-
+            The id has the wrong form, no file has this id, or the file system refused the delete.
+            The `error` says which.
   /api/user-cache:
     get:
       summary: List the files in the user cache
@@ -6184,10 +6313,10 @@ components:
             client should not offer the action. Rotated copies are closed and remain deletable,
             which is how the space is reclaimed.
           example: true
-    ParameterCacheEntry:
+    ParameterCacheFile:
       type: object
       description: Summary of one on-disk parameter-cache file (its identity, size, and count).
-      required: [id, vendorId, productCode, firmwareVersion, parameterCount, sizeBytes]
+      required: [id, fileName, vendorId, productCode, firmwareVersion, parameterCount, sizeBytes]
       properties:
         id:
           type: string
@@ -6196,6 +6325,12 @@ components:
             ("<vendor>-<product>-<version>", the version reduced to URL-safe characters). Use it
             verbatim — do not construct it client-side.
           example: "000022d2-00000201-v5.6.6"
+        fileName:
+          type: string
+          description: >
+            The name of the file in the cache directory. Use it, for example, as the name of a
+            downloaded copy.
+          example: "parameters-000022d2-00000201-v5.6.6.json"
         vendorId:
           type: integer
           description: EtherCAT vendor ID (0x22D2 = Synapticon).
@@ -8765,11 +8900,17 @@ components:
           example: 7
         dataType:
           type: integer
-          description: ETG.1020 data type code (e.g. 7 = UNSIGNED32)
+          description: >-
+            The data type code that the device declares, such as 7 for UNSIGNED32.
+            `GET /api/meta/object-data-types` lists the codes that the server knows.
           example: 4
         dataTypeName:
           type: string
-          description: Symbolic name of the data type (resolved server-side from `dataType`)
+          description: >-
+            The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list
+            does not hold gives "UNKNOWN". So does a code from 0x0800 to 0x0FFF, the Enumerated
+            Data Type Area of ETG.1000.6: each such code is an enumeration that the device defines
+            for itself.
           example: "INTEGER32"
         bitLength:
           type: integer
@@ -8893,12 +9034,13 @@ components:
           description: >-
             Freshness of `value` relative to the device. `synced` — matches the
             device (last successful read or write); `pending` — set locally while
-            offline or after a failed write, not yet confirmed on the device;
-            `stale` — came from an earlier read or write, and the latest read of
-            the object failed; `unknown` — never read, `value` is the
-            type-appropriate default. A failed read turns `synced` into `stale`
+            the device had no mailbox, not confirmed on the device; `stale` — came
+            from an earlier read or write and may no longer match the device: the
+            latest read or write of the object failed, or a raw SDO write changed
+            it; `unknown` — never read, `value` is the type-appropriate default. A
+            failed read or write, or a raw SDO write, turns `synced` into `stale`
             and keeps the value. It leaves `unknown` and `pending` unchanged. The
-            next successful read sets `synced` again.
+            next successful read or write sets `synced` again.
           example: "synced"
     SlaveInformationInterface:
       type: object

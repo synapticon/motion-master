@@ -49,7 +49,7 @@ import {
   ObjectDataTypeInfo,
   OperationModes,
   OutputStageResult,
-  ParameterCacheEntry,
+  ParameterCacheFile,
   ParameterValue,
   PdoMapping,
   PdoMappingRequest,
@@ -113,7 +113,7 @@ export class Api<
          */
         wired: boolean;
       }[],
-      any
+      void
     >({
       path: `/api/network-adapters`,
       method: "GET",
@@ -839,10 +839,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the static catalogue of ETG.1020 data type codes used in CoE object dictionary entries.  Each entry of a `DeviceParameter` carries a `dataType` field whose value is one of the codes listed here.
+   * @description Returns the data type codes that the server knows, sorted by code. The codes come from ETG.1000.6 Table 64 and ETG.1020 Tables 119 to 121. The two documents disagree about 0x000B: ETG.1000.6 names it UNICODE_STRING, and ETG.1020 names it ARRAY_OF_UINT and gives UNICODE_STRING the code 0x0268. The list keeps the ETG.1000.6 meaning of 0x000B and names 0x0268 WSTRING. The list is the same on every call, and the route does not touch the bus.
    *
    * @name GetObjectDataTypes
-   * @summary List all known CoE object dictionary data types
+   * @summary List the data types of the CoE object dictionary
    * @request GET:/api/meta/object-data-types
    */
   getObjectDataTypes = (params: RequestParams = {}) =>
@@ -853,10 +853,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Enumerates the entire CoE object dictionary of the device at `slavePosition` via the SDO Info service ("Get Object List" → "Get Object Description" → "Get Entry Description") and rebuilds its parameter map. The device must be in PREOP, SAFEOP, or OP (mailbox communication active).  On a fully populated drive the call can take several seconds. When `readValues=true` each entry is additionally read via SDO upload and the decoded value is stored on the parameter. An entry that fails to read keeps the value of an earlier read with `syncState` `stale`, or the type-appropriate default with `syncState` `unknown`, and the call still succeeds. Check `syncState` to find the entries that were not read.
+   * @description Rebuilds the parameter list of the device at `slavePosition`. The definitions come from one of three sources. A device without CoE gets them from the process data objects in its SII. Otherwise, when the parameter cache holds a file for the vendor ID, the product code and the firmware version (0x100A) of the device, the definitions come from that file and no object dictionary is read. Otherwise the server reads the whole CoE object dictionary with the SDO Information service and writes the definitions to the parameter cache, unless an entry was not read. On a fully populated drive that read takes several seconds. When the ESI cache holds the ESI of the device, the server then adds the description and the options of each entry from it, and the unit, the default, the minimum and the maximum where CoE gave none. The device must be in PREOP, SAFEOP, or OP (mailbox communication active). When `readValues=true` each entry is additionally read via SDO upload and the decoded value is stored on the parameter. An entry that fails to read keeps the value of an earlier read with `syncState` `stale`, or the type-appropriate default with `syncState` `unknown`, and the call still succeeds. Check `syncState` to find the entries that were not read.
    *
    * @name InitializeDeviceParameters
-   * @summary Initialise the parameter list for a device by enumerating its object dictionary
+   * @summary Initialise the parameter list for a device from its object dictionary
    * @request POST:/api/devices/{slavePosition}/parameters/init
    */
   initializeDeviceParameters = (
@@ -892,13 +892,13 @@ export class Api<
       ...params,
     });
   /**
-   * @description Re-reads the value of every readable parameter already loaded for the device at `slavePosition`, leaving the parameter list itself intact (it does not re-enumerate the object dictionary — use `POST …/parameters/init` for that).  Each value is read PDO-aware: from the live process image when the device is exchanging and the object is PDO-mapped, otherwise via an SDO upload over the mailbox.  Write-only objects are skipped.  Best-effort: an entry that fails to read keeps its cached value, a `synced` entry becomes `stale`, and the call still succeeds.  Returns the refreshed list, ordered by `(index, subindex)`.
+   * @description Reads the value of every readable entry in the parameter list of the device at `slavePosition`, and returns the list ordered by `(index, subindex)`. The list itself stays as it is. To build it again, use `POST /api/devices/{slavePosition}/parameters/init`. Each value comes from one of two places: - A PDO-mapped entry comes from the process image while the device exchanges process data. - Every other entry is read by SDO. A record or an array is read with one Complete Access upload when the device supports it and `parameters.useCompleteAccess` is on. Write-only entries are skipped. An entry that fails to read keeps its value, and a `synced` entry becomes `stale`. The call still answers 200, so check `syncState` to find the entries that were not read.
    *
-   * @name ReadAllDeviceParameters
-   * @summary Refresh the cached value of every parameter without re-enumerating the dictionary
+   * @name ReadDeviceParameterValues
+   * @summary Read the value of every parameter of a device, and keep the list
    * @request POST:/api/devices/{slavePosition}/parameters/read
    */
-  readAllDeviceParameters = (
+  readDeviceParameterValues = (
     slavePosition: number,
     params: RequestParams = {},
   ) =>
@@ -923,10 +923,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the parameter list populated by the most recent call to `POST /api/devices/{slavePosition}/parameters/init`.  Empty before the first call.  Entries are ordered ascending by `(index, subindex)`.
+   * @description Returns the parameter list that the server holds for the device at `slavePosition`. The entries are ordered ascending by `(index, subindex)`. The route does not touch the bus. Each `value` is the last known value, and its `syncState` tells how fresh it is. These calls fill the list: - `POST /api/devices/{slavePosition}/parameters/init`. - The automatic read when the device reaches PREOP, SAFEOP or OP, or when a scan finds it in one of these states. The setting `parameters.readObjectDictionaryOnPreop` turns it on, and it is on by default. - `POST /api/monitorings` with an object of a device that has no list yet. A device without CoE gets its list from the PDO categories of its SII. The list is empty until one of these calls succeeds. When the automatic read fails, `parametersUnavailable` of the device in `GET /api/devices` is true.
    *
    * @name GetDeviceParameters
-   * @summary Read the previously initialised parameter list for a device
+   * @summary Get the parameter list of a device, with no bus access
    * @request GET:/api/devices/{slavePosition}/parameters
    */
   getDeviceParameters = (slavePosition: number, params: RequestParams = {}) =>
@@ -943,19 +943,19 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reads one parameter of the device at `slavePosition` and returns the full `DeviceParameter` (value plus metadata: data type, access, sync state). Unlike the raw `GET …/sdo/{index}/{subindex}` endpoint, this is PDO-aware. With `source=auto` (the default) the value is taken from the live process image when the device is exchanging and the object is PDO-mapped, otherwise via an SDO upload. A device with no mailbox, in INIT or BOOT, answers no read, so `auto` answers 409 there rather than a cached value that looks live. With `source=cache` the cached value is served with no bus access at all. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
+   * @description Reads one parameter of the device at `slavePosition`, and returns the whole `DeviceParameter`: the value with its definition and `syncState`. `source` says where the value comes from: - `auto`, the default, reads the device. A PDO-mapped entry comes from the process image while the device exchanges process data. Every other entry is read by SDO. A device in INIT or BOOT has no mailbox, so `auto` answers 409 there. A write-only entry answers 400. - `cache` returns the value that the server holds, with no bus access. The answer carries no `fieldbus` metric in `Server-Timing`. `GET /api/devices/{slavePosition}/sdo/{index}/{subindex}` reads by SDO only, and returns the raw bytes.
    *
-   * @name ReadParameter
+   * @name ReadDeviceParameter
    * @summary Read a single parameter value (PDO-aware, with optional cache-only mode)
    * @request GET:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  readParameter = (
+  readDeviceParameter = (
     slavePosition: number,
     index: number,
     subindex: number,
     query?: {
       /**
-       * `auto` (default) reads PDO-when-exchanging else SDO, and answers 409 for a device with no mailbox; `cache` returns the cached value with no bus access.
+       * `auto`, the default, reads the device. `cache` returns the value that the server holds, with no bus access. Any other value answers 400.
        * @default "auto"
        */
       source?: "auto" | "cache";
@@ -981,13 +981,13 @@ export class Api<
       ...params,
     });
   /**
-   * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download, otherwise held in the cache as pending until the device is back online. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `sdoDownload`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
+   * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download. A device in INIT or BOOT has no mailbox, so it answers 409 there, and nothing is written. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `writeSdo`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
    *
-   * @name WriteParameter
+   * @name WriteDeviceParameter
    * @summary Write a single parameter value (PDO-aware)
    * @request PUT:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  writeParameter = (
+  writeDeviceParameter = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -1020,7 +1020,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reads `length` bytes from the ESC register at `address` on the slave at `slavePosition` using a Configured-Address Read (FPRD) datagram. Pass `address` in decimal (e.g. 272 for DL Status at 0x0110).
+   * @description Reads `length` bytes from the ESC register at `address` on the slave at `slavePosition` using a Configured-Address Read (FPRD) datagram. `address` takes decimal or hex, such as `272` or `0x0110` for DL Status.
    *
    * @name ReadRegister
    * @summary Read bytes from an ESC register
@@ -1070,7 +1070,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Writes bytes to the ESC register at `address` on the slave at `slavePosition` using a Configured-Address Write (FPWR) datagram. Pass `address` in decimal (e.g. 272 for DL Status at 0x0110).
+   * @description Writes bytes to the ESC register at `address` on the slave at `slavePosition` using a Configured-Address Write (FPWR) datagram. `address` takes decimal or hex, such as `272` or `0x0110` for DL Status.
    *
    * @name WriteRegister
    * @summary Write bytes to an ESC register
@@ -1693,13 +1693,13 @@ export class Api<
       ...params,
     });
   /**
-   * @description Performs a CoE SDO upload — reads the value of object `index:subindex` from the device at `slavePosition` and returns the raw bytes as a JSON array. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).
+   * @description Reads object `index:subindex` of the device at `slavePosition` with a CoE SDO upload, and returns the bytes as the device sends them, little-endian. The read needs no parameter list, applies no data type, and changes no cached value. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is read. `GET /api/devices/{slavePosition}/parameters/{index}/{subindex}` returns the value decoded by its data type, and reads a PDO-mapped entry from the process image.
    *
-   * @name SdoUpload
-   * @summary Upload an object dictionary entry from a device (CoE SDO upload)
+   * @name ReadSdo
+   * @summary Read the raw bytes of an object dictionary entry (CoE SDO upload)
    * @request GET:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
-  sdoUpload = (
+  readSdo = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -1732,19 +1732,19 @@ export class Api<
       ...params,
     });
   /**
-   * @description Performs a CoE SDO download — writes the raw bytes in the request body to object `index:subindex` on the device at `slavePosition`. The byte count must match the object's length. Requires the device to be in PREOP, SAFEOP, or OP (mailbox communication active). Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex (e.g. `0x6064` or `24676`).
+   * @description Writes the bytes in `data` to object `index:subindex` of the device at `slavePosition` with a CoE SDO download. The bytes are sent unchanged, in the order given, so a value of more than one byte is given little-endian. The server does not check the bytes against the object. The write needs no parameter list and applies no data type. The device can refuse the bytes with an SDO abort, which answers 500. A device in INIT or BOOT has no mailbox, so it answers 409, and nothing is written. The cached value of the object does not take the bytes. After a successful write, a `synced` cached value becomes `stale`, because the device may now hold something else. Read the parameter again to see the value the device holds. `PUT /api/devices/{slavePosition}/parameters/{index}/{subindex}` writes a value that the server encodes by the data type of the object.
    *
-   * @name SdoDownload
-   * @summary Download an object dictionary entry to a device (CoE SDO download)
+   * @name WriteSdo
+   * @summary Write raw bytes to an object dictionary entry (CoE SDO download)
    * @request PUT:/api/devices/{slavePosition}/sdo/{index}/{subindex}
    */
-  sdoDownload = (
+  writeSdo = (
     slavePosition: number,
     index: number,
     subindex: number,
     data: {
       /**
-       * Object bytes to write (little-endian, must match the object length)
+       * The bytes to write, sent unchanged. The server does not check their count.
        * @example [100,0,0,0]
        */
       data: number[];
@@ -3182,7 +3182,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeParameter`.
+   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeDeviceParameter`.
    *
    * @name StageProcessDataOutputs
    * @summary Stage a batch of output values into the process image
@@ -3335,27 +3335,27 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns one entry per cached parameter-definition file on disk, keyed by vendor ID, product code and firmware version (object 0x100A). A device without 0x100A is not cached. The cache stores only the object-dictionary *definitions* (not live values), so a scan of previously-seen hardware can skip the slow SDO enumeration. Independent of the bus — works whether or not a driver is initialised.
+   * @description Returns one entry per file of the parameter cache, sorted by `id`. A file holds the object dictionary definitions of one device kind, keyed by vendor ID, product code and firmware version (object 0x100A), and no values. With it, a later scan of the same hardware skips the enumeration over SDO Information. A device without 0x100A is not cached. The list includes every file in the cache directory, also when the cache is turned off in the configuration, so that a file can still be read and deleted. A file of another format version, a file that is not valid JSON, and a file whose name does not match its contents are left out. The route does not touch the bus.
    *
-   * @name ListParameterCacheEntries
-   * @summary List on-disk parameter caches
+   * @name ListParameterCacheFiles
+   * @summary List the files of the parameter cache
    * @request GET:/api/parameter-cache
    */
-  listParameterCacheEntries = (params: RequestParams = {}) =>
-    this.request<ParameterCacheEntry[], any>({
+  listParameterCacheFiles = (params: RequestParams = {}) =>
+    this.request<ParameterCacheFile[], any>({
       path: `/api/parameter-cache`,
       method: "GET",
       format: "json",
       ...params,
     });
   /**
-   * @description Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected offline.
+   * @description Returns the file that `id` names, unchanged, so that it can be saved or read offline. The id comes from `GET /api/parameter-cache`. The file holds `formatVersion`, `vendorId`, `productCode`, `firmwareVersion` and `parameters`, the object dictionary definitions of one device kind, with no values. The route reads the file also when the cache is turned off in the configuration. It does not touch the bus.
    *
-   * @name GetParameterCache
-   * @summary Download a parameter-cache file
+   * @name GetParameterCacheFile
+   * @summary Read one file of the parameter cache
    * @request GET:/api/parameter-cache/{id}
    */
-  getParameterCache = (id: string, params: RequestParams = {}) =>
+  getParameterCacheFile = (id: string, params: RequestParams = {}) =>
     this.request<object, void>({
       path: `/api/parameter-cache/${id}`,
       method: "GET",
@@ -3363,13 +3363,13 @@ export class Api<
       ...params,
     });
   /**
-   * @description Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful when a firmware changed its object dictionary and kept its version string.
+   * @description Deletes the file that `id` names. The id comes from `GET /api/parameter-cache`. Use it when a firmware changed its object dictionary and kept its version string. A device that already has its parameter list keeps it. The device reads its object dictionary from the device again at the next scan, or at `POST /api/devices/{slavePosition}/parameters/init`. The route deletes the file also when the cache is turned off in the configuration. It does not touch the bus.
    *
-   * @name DeleteParameterCache
-   * @summary Delete a parameter-cache file
+   * @name DeleteParameterCacheFile
+   * @summary Delete one file of the parameter cache
    * @request DELETE:/api/parameter-cache/{id}
    */
-  deleteParameterCache = (id: string, params: RequestParams = {}) =>
+  deleteParameterCacheFile = (id: string, params: RequestParams = {}) =>
     this.request<void, void>({
       path: `/api/parameter-cache/${id}`,
       method: "DELETE",

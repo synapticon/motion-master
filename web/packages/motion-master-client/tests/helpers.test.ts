@@ -197,3 +197,50 @@ describe('CiA402 helpers', () => {
     ]);
   });
 });
+
+describe('initializeParameters', () => {
+  const parameter = { index: 0x1000, subindex: 0, name: 'Device type' };
+
+  it('reads no values unless asked to', async () => {
+    const { client, server } = clientFor();
+    await expect(client.initializeParameters(2)).resolves.toEqual([parameter]);
+    await client.initializeParameters(2, { readValues: true });
+    expect(server.calls()).toEqual([
+      'POST /api/devices/2/parameters/init?readValues=false',
+      'POST /api/devices/2/parameters/init?readValues=true',
+    ]);
+  });
+
+  it('throws the refusal of a device without a mailbox', async () => {
+    const refusing = client({
+      'POST /api/devices/2/parameters/init': () => [409, { error: 'device 2 is in INIT' }],
+    });
+    await expect(refusing.client.initializeParameters(2)).rejects.toMatchObject({ status: 409 });
+  });
+
+  function clientFor() {
+    return client({ 'POST /api/devices/2/parameters/init': () => [200, [parameter]] });
+  }
+});
+
+describe('readParameterValues', () => {
+  const parameter = { index: 0x1000, subindex: 0, name: 'Device type', syncState: 'synced' };
+
+  it('reads the values and returns the list', async () => {
+    const { client: reader, server } = client({
+      'POST /api/devices/2/parameters/read': () => [200, [parameter]],
+    });
+    await expect(reader.readParameterValues(2)).resolves.toEqual([parameter]);
+    expect(server.calls()).toEqual(['POST /api/devices/2/parameters/read']);
+  });
+
+  it('throws the refusal of a device without a list', async () => {
+    const refusing = client({
+      'POST /api/devices/2/parameters/read': () => [
+        409,
+        { error: 'device 2 has no parameter list' },
+      ],
+    });
+    await expect(refusing.client.readParameterValues(2)).rejects.toMatchObject({ status: 409 });
+  });
+});

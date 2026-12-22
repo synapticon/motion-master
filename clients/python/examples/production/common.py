@@ -408,7 +408,7 @@ def firmware_version(s):
     if not s.firmware_running():
         return f"not running (drive in {AlState(s.al_state()).name})"
     path = {"slavePosition": s.slave, "index": 0x100A, "subindex": 0}
-    return s.client.call("readParameter", path=path).json()["value"]
+    return s.client.call("readDeviceParameter", path=path).json()["value"]
 
 
 def product_lines(title, part):
@@ -614,7 +614,7 @@ def set_assigned_name(s):
     """
     s.heading("assigned name")
     path = {"slavePosition": s.slave, "index": 0x20F2, "subindex": 0}
-    before = s.client.call("readParameter", path=path).json()["value"]
+    before = s.client.call("readDeviceParameter", path=path).json()["value"]
     log.info("assigned name now: %r", before)
     name = s.ask_text("new assigned name?", f"empty keeps {before!r}")
     if not name:
@@ -622,11 +622,11 @@ def set_assigned_name(s):
         s.add("assigned name", [f"name: {before}", "kept by the user"])
         return
 
-    r = s.client.call("writeParameter", path=path, body={"value": name}, check=False)
+    r = s.client.call("writeDeviceParameter", path=path, body={"value": name}, check=False)
     if not r.ok:
         reason = r.json().get("error", r.text) if r.content else r.reason
         raise ProcedureError(f"writing the assigned name failed: {reason}")
-    after = s.client.call("readParameter", path=path).json()["value"]
+    after = s.client.call("readDeviceParameter", path=path).json()["value"]
     log.info("assigned name after the write: %r", after)
     if after != name:
         raise ProcedureError(f"the drive holds {after!r} after the write of {name!r}")
@@ -637,14 +637,14 @@ def set_assigned_name(s):
 def read_object(s, index, subindex):
     """Return the value of one object of the drive."""
     path = {"slavePosition": s.slave, "index": index, "subindex": subindex}
-    return s.client.call("readParameter", path=path).json()["value"]
+    return s.client.call("readDeviceParameter", path=path).json()["value"]
 
 
 def write_object(s, index, subindex, value):
     """Write one object of the drive, and raise ProcedureError with the server's reason on a
     refusal."""
     path = {"slavePosition": s.slave, "index": index, "subindex": subindex}
-    r = s.client.call("writeParameter", path=path, body={"value": value}, check=False)
+    r = s.client.call("writeDeviceParameter", path=path, body={"value": value}, check=False)
     if not r.ok:
         reason = r.json().get("error", r.text) if r.content else r.reason
         raise ProcedureError(f"writing 0x{index:04X}:{subindex:02X} failed: {reason}")

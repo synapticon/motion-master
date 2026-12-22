@@ -129,14 +129,45 @@ mm::comm::AlState Device::alState() const {
   return mm::comm::alState(driver_.slaveState(slavePosition_));
 }
 
-std::expected<std::vector<uint8_t>, std::string> Device::readSdo(uint16_t index,
-                                                                 uint8_t subindex) const {
-  return driver_.readSdo(slavePosition_, index, subindex);
+std::expected<std::vector<uint8_t>, MailboxError> Device::readSdo(uint16_t index,
+                                                                  uint8_t subindex) const {
+  // Without a mailbox the device answers no upload. In INIT the request waits for the mailbox
+  // timeout, and in BOOT it goes to the bootloader, so it is refused before the bus.
+  if (!mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
+                    "bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()), index, subindex)});
+  }
+  auto bytes = driver_.readSdo(slavePosition_, index, subindex);
+  if (!bytes) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(bytes.error())});
+  }
+  return std::move(*bytes);
 }
 
-std::expected<void, std::string> Device::writeSdo(uint16_t index, uint8_t subindex,
-                                                  std::span<const uint8_t> data) const {
-  return driver_.writeSdo(slavePosition_, index, subindex, data);
+std::expected<void, MailboxError> Device::writeSdo(uint16_t index, uint8_t subindex,
+                                                   std::span<const uint8_t> data) {
+  if (!mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()), index, subindex)});
+  }
+  if (auto written = driver_.writeSdo(slavePosition_, index, subindex, data); !written) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(written.error())});
+  }
+  // The object changed on the device and its cell did not take the bytes, so a synced value no
+  // longer matches. writeParameter sets the cell to the confirmed value after this call.
+  {
+    const std::lock_guard<std::mutex> lock(*parametersMutex_);
+    if (DeviceParameter* p = findParameter(index, subindex)) {
+      p->markStale();
+    }
+  }
+  return {};
 }
 
 std::expected<std::vector<uint8_t>, mm::comm::FoeError> Device::readFile(
@@ -167,8 +198,17 @@ std::expected<void, std::string> Device::writeSii(std::span<const uint8_t> data)
   return driver_.writeSii(slavePosition_, data);
 }
 
-std::expected<void, std::string> Device::initializeParameters(bool readValues,
-                                                              bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::initializeParameters(bool readValues,
+                                                               bool useCompleteAccess) {
+  // Refused before the record below, so that a refusal does not count as a failed read. A failed
+  // read stops the automatic read on the way up to PREOP.
+  if (supportsCoe() && !mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its object dictionary cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()))});
+  }
   // One place to record the outcome, so every early return inside the enumeration is covered.
   // Taken after the enumeration rather than around it: readParameterDefinitions takes
   // parametersMutex_ itself, and it is not recursive.
@@ -177,7 +217,10 @@ std::expected<void, std::string> Device::initializeParameters(bool readValues,
     std::lock_guard<std::mutex> lock(*parametersMutex_);
     parametersUnavailable_ = !result.has_value();
   }
-  return result;
+  if (!result) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(result.error())});
+  }
+  return {};
 }
 
 std::expected<void, std::string> Device::readParameterDefinitions(bool readValues,
@@ -220,7 +263,7 @@ std::expected<void, std::string> Device::readParameterDefinitions(bool readValue
       firmwareVersion = trimFirmwareVersion(*version);
     } else {
       spdlog::debug("Device {}: no firmware version in 0x100A, so no cache applies: {}",
-                    slavePosition_, version.error());
+                    slavePosition_, version.error().message);
     }
   }
   if (useParameterCache) {
@@ -331,7 +374,7 @@ std::expected<void, std::string> Device::readParameterDefinitions(bool readValue
     p.syncState = SyncState::Unknown;
   }
   if (readValues) {
-    readParameterValues(defs, useCompleteAccess);
+    readUnpublishedValues(defs, useCompleteAccess);
   }
 
   std::unordered_map<uint32_t, DeviceParameter> built;
@@ -389,7 +432,7 @@ void Device::publishParameters(std::unordered_map<uint32_t, DeviceParameter>&& b
         cell->esiFile = std::move(definition.esiFile);
         // A read that failed in this enumeration keeps the cell's value and marks it.
         if (definition.syncState == SyncState::Stale) {
-          cell->markReadFailed();
+          cell->markStale();
         } else if (definition.syncState != SyncState::Unknown) {
           cell->storeBits(definition.loadBits());
           cell->rawValue = std::move(definition.rawValue);
@@ -600,7 +643,7 @@ bool Device::recordDeclaredSubindexRead(bool ok) {
   return ok;
 }
 
-void Device::readParameterValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess) {
+void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess) {
   // Reads one subindex the classic way: an individual SDO upload, decoded in place. Used for VARs,
   // for objects whose layout is not Complete-Access-decodable, and as the fallback when a CA read
   // or decode fails.
@@ -610,7 +653,7 @@ void Device::readParameterValues(std::vector<DeviceParameter>& defs, bool useCom
     auto bytes = readSdo(p.index, p.subindex);
     if (!bytes) {
       spdlog::warn("Device {}: SDO upload 0x{:04X}:{:02X} failed: {}", slavePosition_, p.index,
-                   p.subindex, bytes.error());
+                   p.subindex, bytes.error().message);
       p.syncState = SyncState::Stale;
       return;
     }
@@ -643,10 +686,15 @@ void Device::readParameterValues(std::vector<DeviceParameter>& defs, bool useCom
     while (end < defs.size() && defs[end].index == defs[start].index) {
       ++end;
     }
+    // Write-only entries are left out, as readParameterValues leaves them out. An upload of one
+    // aborts, and the failure would mark the published cell stale although the master wrote its
+    // value. A gap that one leaves in a record makes the object ineligible for Complete Access.
     std::vector<DeviceParameter*> subs;
     subs.reserve(end - start);
     for (size_t k = start; k < end; ++k) {
-      subs.push_back(&defs[k]);
+      if (defs[k].isReadable()) {
+        subs.push_back(&defs[k]);
+      }
     }
 
     if (!(ca.enabled() && completeAccessEligible(subs) &&
@@ -720,7 +768,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
     auto pdoIndexBytes = readSdo(assignmentIndex, static_cast<uint8_t>(i));
     if (!pdoIndexBytes) {
       return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) read failed: {}",
-                                         assignmentIndex, i, pdoIndexBytes.error()));
+                                         assignmentIndex, i, pdoIndexBytes.error().message));
     }
     const uint16_t mappingIndex = core::fromBytes<uint16_t>(*pdoIndexBytes);
     if (mappingIndex == 0) {
@@ -740,7 +788,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
       // A padding size that another master wrote since the last power cycle is not 0. This view
       // and the driver's map then still agree with each other, and both are shorter than what
       // the drive uses.
-      if (isObjectDoesNotExistAbort(entryCountBytes.error())) {
+      if (isObjectDoesNotExistAbort(entryCountBytes.error().message)) {
         spdlog::debug(
             "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X} which "
             "the "
@@ -750,7 +798,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
         continue;
       }
       return std::unexpected(std::format("0x{:04X}:00 (PDO mapping) read failed: {}", mappingIndex,
-                                         entryCountBytes.error()));
+                                         entryCountBytes.error().message));
     }
     const uint8_t entryCount = core::fromBytes<uint8_t>(*entryCountBytes);
 
@@ -761,7 +809,7 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
       auto entryBytes = readSdo(mappingIndex, static_cast<uint8_t>(e));
       if (!entryBytes) {
         return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) read failed: {}",
-                                           mappingIndex, e, entryBytes.error()));
+                                           mappingIndex, e, entryBytes.error().message));
       }
       PdoMappingEntry entry = unpackMappingEntry(core::fromBytes<uint32_t>(*entryBytes));
       entry.bitOffset = totalBits;  // derived from the running offset, not the packed word
@@ -966,7 +1014,7 @@ std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingEntr
 // 0x1C12 (outputs/RxPDO) or 0x1C13 (inputs/TxPDO). A free function taking the device rather than a
 // member, as it is a pure implementation detail of writePdoMapping and needs only the public
 // writeSdo.
-std::expected<void, std::string> writePdoDirection(const Device& device, uint16_t assignmentIndex,
+std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assignmentIndex,
                                                    const std::vector<PdoMappingObject>& objects) {
   // 1. Clear the sync manager's PDO assignment count. With nothing assigned, the mapping objects it
   //    referenced become writable — a slave rejects a write to a mapping object while it is
@@ -974,7 +1022,7 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
   //    that is absent from `objects`, so those need no separate clear.
   if (auto w = device.writeSdo(assignmentIndex, 0, core::toBytes<uint8_t>(0)); !w) {
     return std::unexpected(std::format("0x{:04X}:00 (PDO assignment clear) write failed: {}",
-                                       assignmentIndex, w.error()));
+                                       assignmentIndex, w.error().message));
   }
 
   // 2. Rewrite each mapping object: clear its entry count, write the packed entries to subindices
@@ -982,8 +1030,8 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
   //    written).
   for (const PdoMappingObject& obj : objects) {
     if (auto w = device.writeSdo(obj.pdoIndex, 0, core::toBytes<uint8_t>(0)); !w) {
-      return std::unexpected(
-          std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}", obj.pdoIndex, w.error()));
+      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}",
+                                         obj.pdoIndex, w.error().message));
     }
     for (size_t e = 0; e < obj.entries.size(); ++e) {
       const uint32_t packed = packMappingEntry(obj.entries[e]);
@@ -991,14 +1039,14 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
               device.writeSdo(obj.pdoIndex, static_cast<uint8_t>(e + 1), core::toBytes(packed));
           !w) {
         return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) write failed: {}",
-                                           obj.pdoIndex, e + 1, w.error()));
+                                           obj.pdoIndex, e + 1, w.error().message));
       }
     }
     if (auto w = device.writeSdo(obj.pdoIndex, 0,
                                  core::toBytes<uint8_t>(static_cast<uint8_t>(obj.entries.size())));
         !w) {
-      return std::unexpected(
-          std::format("0x{:04X}:00 (PDO mapping count) write failed: {}", obj.pdoIndex, w.error()));
+      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping count) write failed: {}",
+                                         obj.pdoIndex, w.error().message));
     }
   }
 
@@ -1009,14 +1057,14 @@ std::expected<void, std::string> writePdoDirection(const Device& device, uint16_
                                  core::toBytes(objects[i].pdoIndex));
         !w) {
       return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) write failed: {}",
-                                         assignmentIndex, i + 1, w.error()));
+                                         assignmentIndex, i + 1, w.error().message));
     }
   }
   if (auto w = device.writeSdo(assignmentIndex, 0,
                                core::toBytes<uint8_t>(static_cast<uint8_t>(objects.size())));
       !w) {
     return std::unexpected(std::format("0x{:04X}:00 (PDO assignment count) write failed: {}",
-                                       assignmentIndex, w.error()));
+                                       assignmentIndex, w.error().message));
   }
   return {};
 }
@@ -1163,13 +1211,13 @@ const DeviceParameter* Device::findParameter(uint16_t index, uint8_t subindex) c
   return it != parameters_.end() ? it->second : nullptr;
 }
 
-void Device::markReadFailed(uint16_t index, uint8_t subindex, uint16_t declaredType) {
+void Device::markTransferFailed(uint16_t index, uint8_t subindex, uint16_t declaredType) {
   // Re-found under the lock for the same reason readParameter's phase 3 re-finds: the map may
   // have been replaced during the read. A changed type means a different object, so it is left
   // alone.
   const std::lock_guard<std::mutex> lock(*parametersMutex_);
   if (DeviceParameter* p = findParameter(index, subindex); p && p->dataType == declaredType) {
-    p->markReadFailed();
+    p->markStale();
   }
 }
 
@@ -1194,7 +1242,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
       if (auto bytes = processData_->readPdo(slavePosition_, index, subindex)) {
         auto decoded = decodeSdoBytes(p->dataType, *bytes);
         if (!decoded) {
-          p->markReadFailed();
+          p->markStale();
           return std::unexpected(decoded.error());
         }
         p->setRawValue(*bytes);
@@ -1214,12 +1262,12 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   // which is what a background parameter refresh plus a user reading a file actually produces.
   auto bytes = readSdo(index, subindex);
   if (!bytes) {
-    markReadFailed(index, subindex, declaredType);
-    return std::unexpected(bytes.error());
+    markTransferFailed(index, subindex, declaredType);
+    return std::unexpected(bytes.error().message);
   }
   auto decoded = decodeSdoBytes(declaredType, *bytes);
   if (!decoded) {
-    markReadFailed(index, subindex, declaredType);
+    markTransferFailed(index, subindex, declaredType);
     return std::unexpected(decoded.error());
   }
 
@@ -1240,7 +1288,16 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   return std::move(*decoded);
 }
 
-std::expected<void, std::string> Device::readAllParameters(bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::readParameterValues(bool useCompleteAccess) {
+  // Without a mailbox, readParameter serves each held value as a success, so the sweep would end
+  // with values that look read.
+  if (supportsCoe() && !mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its parameter values cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()))});
+  }
   // Snapshot the readable subindices grouped by object index under the lock, then read with it
   // released — and the per-object reads below release it across their transfers too, so this sweep
   // never holds parametersMutex_ across any bus I/O at all. Write-only objects are skipped: an SDO
@@ -1254,10 +1311,6 @@ std::expected<void, std::string> Device::readAllParameters(bool useCompleteAcces
   std::map<uint16_t, ReadableObject> objects;
   {
     std::lock_guard<std::mutex> lock(*parametersMutex_);
-    if (parameters_.empty()) {
-      return std::unexpected(std::format(
-          "device {}: no parameters loaded — initialise the parameter list first", slavePosition_));
-    }
     for (const auto& [key, p] : parameters_) {
       if (p->isReadable()) {
         auto& object = objects[p->index];
@@ -1416,7 +1469,7 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
   }
   std::ranges::sort(subindices);  // completeAccessEligible needs subindex order
 
-  // One Complete Access upload when possible (shared with readAllParameters' bulk path, which
+  // One Complete Access upload when possible (shared with readParameterValues' bulk path, which
   // applies the identical preconditions), then collect the decoded values out of the map. The
   // collect is a second short lock rather than part of the upload: readObjectComplete releases
   // parametersMutex_ across the transfer, so there are no entry pointers to reuse afterwards.
@@ -1451,9 +1504,10 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
 
 std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t subindex,
                                                         const DeviceParameterValue& newValue) {
-  // Phase 1 — under the lock: coerce into the cache, and settle every path that needs no bus. Only
-  // the SDO download escapes this block, so an offline edit or a PDO stage costs a single lock.
+  // Phase 1, under the lock: convert the value, and settle every path that needs no bus. Only the
+  // SDO download leaves this block, so a PDO stage or a cache-only write costs one lock.
   std::vector<uint8_t> bytes;
+  uint16_t declaredType = 0;
   {
     const std::lock_guard<std::mutex> lock(*parametersMutex_);
     DeviceParameter* p = findParameter(index, subindex);
@@ -1461,18 +1515,12 @@ std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t 
       return std::unexpected(std::format("device {}: parameter 0x{:04X}:{:02X} not found",
                                          slavePosition_, index, subindex));
     }
-    // Cache-first: coerce and store into the cached parameter before any bus access, so the
-    // cache always reflects the latest intended value regardless of online state.
-    if (auto set = p->setValue(newValue); !set) {
-      return std::unexpected(set.error());
+    auto encoded = p->encode(newValue);
+    if (!encoded) {
+      return std::unexpected(std::move(encoded.error()));
     }
-    // While exchanging, an output-mapped object needs no SDO download at all: setValue above has
-    // already put the value in the parameter's cell, and the cell is what the RT composer sends on
-    // the next cycle. So all that is left to ask is whether the object is output-mapped —
-    // isOutputMapped answers false when it is not, or when no image is published, and we fall
-    // through to the SDO/offline paths below. No health gate here (unlike the read path): our own
-    // setpoint is always safe to send.
-    bytes = p->rawValueBytes();
+    bytes = std::move(*encoded);
+    declaredType = p->dataType;
     // A string or a blob longer than the object goes out as it is, because testing a drive needs
     // that. The warning is what a support log shows when the drive keeps a cut value.
     if (!isScalarDataType(p->dataType) && p->bitLength > 0 && bytes.size() * 8 > p->bitLength) {
@@ -1480,32 +1528,40 @@ std::expected<void, std::string> Device::writeParameter(uint16_t index, uint8_t 
           "Device {}: the value written to 0x{:04X}:{:02X} has {} bytes and the object holds {}",
           slavePosition_, index, subindex, bytes.size(), p->bitLength / 8);
     }
+    // While exchanging, an output-mapped object needs no SDO download: the cell is what the RT
+    // composer sends on the next cycle, so storing it is the write. isOutputMapped answers false
+    // when no image is published. No health gate here, unlike the read path: our own setpoint is
+    // always safe to send.
     if (processData_ && exchangesProcessData() &&
         processData_->isOutputMapped(slavePosition_, index, subindex)) {
+      p->setRawValue(bytes);
       p->syncState = SyncState::Synced;
       return {};
     }
     if (!mailboxActive()) {
-      // No mailbox: hold the change in the cache, to be flushed when the device returns.
+      p->setRawValue(bytes);
       p->syncState = SyncState::Pending;
       return {};
     }
   }
 
-  // Phase 2 — lock released: the mailbox round-trip, for the same reason as readParameter's. The
-  // value is already in the cache, so a concurrent reader sees the intended value throughout; only
-  // syncState is still provisional.
+  // Phase 2, lock released: the mailbox round trip, for the same reason as readParameter's. The
+  // cell keeps the value the device last confirmed until the device takes the new one. A cell that
+  // took the value first would keep it after a failed download, and putting the old value back
+  // could undo a concurrent write that succeeded.
   auto written = writeSdo(index, subindex, bytes);
-
-  // Phase 3 — under the lock: re-find and settle syncState. A miss means the dictionary was
-  // re-enumerated while we were on the wire, so there is no entry left to mark — the download
-  // itself still happened, and its outcome is what we report.
-  const std::lock_guard<std::mutex> lock(*parametersMutex_);
-  if (DeviceParameter* p = findParameter(index, subindex)) {
-    p->syncState = written ? SyncState::Synced : SyncState::Pending;
-  }
   if (!written) {
-    return std::unexpected(written.error());
+    markTransferFailed(index, subindex, declaredType);
+    return std::unexpected(written.error().message);
+  }
+
+  // Phase 3, under the lock: re-find and store. A miss or a changed data type means the dictionary
+  // was re-enumerated during the download, so the bytes belong to no cell. The download still
+  // happened, and its outcome is what is reported.
+  const std::lock_guard<std::mutex> lock(*parametersMutex_);
+  if (DeviceParameter* p = findParameter(index, subindex); p && p->dataType == declaredType) {
+    p->setRawValue(bytes);
+    p->syncState = SyncState::Synced;
   }
   return {};
 }
@@ -1549,7 +1605,7 @@ uint16_t decodeEntryCount(std::span<const uint8_t> bytes) {
 
 }  // namespace
 
-std::expected<int, std::string> reconcileDetectedModules(const Device& device) {
+std::expected<int, std::string> reconcileDetectedModules(Device& device) {
   // 0xF050:00 — number of detected module slots. A slave that has no detected-module
   // list is simply not modular; treat that as "nothing to reconcile" rather than an error.
   auto count = device.readSdo(kDetectedModuleIdentList, 0x00);
@@ -1587,7 +1643,7 @@ std::expected<int, std::string> reconcileDetectedModules(const Device& device) {
       if (!failures.empty()) {
         failures += "; ";
       }
-      failures += std::format("slot {}: {}", sub, w.error());
+      failures += std::format("slot {}: {}", sub, w.error().message);
       continue;
     }
     const uint32_t ident = (*detected)[0] | ((*detected)[1] << 8) | ((*detected)[2] << 16) |

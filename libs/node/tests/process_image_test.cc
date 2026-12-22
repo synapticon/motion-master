@@ -24,6 +24,7 @@
 #include "fake_bus.h"
 #include "node/device.h"
 #include "node/device_manager.h"
+#include "node/process_data.h"
 
 namespace {
 
@@ -58,6 +59,7 @@ using mm::node::ProcessDataRing;
 
 TEST(BuildProcessImage, RebasesEntriesOntoEachSlaveWindow) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   programMapping(bus);
 
   // Two devices, each 6 bytes per direction; device 2's window follows device 1's.
@@ -148,6 +150,7 @@ std::expected<mm::node::ProcessImage, std::string> buildOneDeviceImage(FakeBus& 
 
 TEST(BuildProcessImage, TreatsSomanetPaddingIndicesAsPadding) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = mm::comm::kSynapticonVendorId;
   programSomanetPaddingMapping(bus);
 
@@ -171,6 +174,7 @@ TEST(BuildProcessImage, TreatsSomanetPaddingIndicesAsPadding) {
 
 TEST(BuildProcessImage, KeepsTheSameIndicesOnADeviceOfAnotherVendor) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = 0x00000002;
   programSomanetPaddingMapping(bus);
 
@@ -189,6 +193,7 @@ TEST(BuildProcessImage, KeepsTheSameIndicesOnADeviceOfAnotherVendor) {
 
 TEST(BuildProcessImage, KeepsAnOrdinarySomanetMapping) {
   FakeBus bus;
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
   bus.vendorId = mm::comm::kSynapticonVendorId;
   programMapping(bus);
 
@@ -205,7 +210,8 @@ TEST(BuildProcessImage, KeepsAnOrdinarySomanetMapping) {
 
 TEST(BuildProcessImage, RejectsMappingWiderThanItsWindow) {
   FakeBus bus;
-  programMapping(bus);  // 48 output bits
+  bus.state = static_cast<uint16_t>(AlState::PreOp);  // the mapping is read over the mailbox
+  programMapping(bus);                                // 48 output bits
   Device d(1, bus);
   ASSERT_TRUE(d.readFlatPdoMapping().has_value());
   std::vector<Device> devices;
@@ -1696,13 +1702,12 @@ TEST(DeviceManagerSampling, ValueReturnsCachedValueWithoutBus) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
 
-  // Seed the cache via an offline write (no bus), then read it back through value().
-  busPtr->state = static_cast<uint16_t>(AlState::Init);  // offline → cache-only write
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6041, 0x00, DeviceParameterValue{uint16_t{0xBEEF}}).has_value());
-
+  // Seed the cache with a write of the device without a mailbox, which only reaches the cache, then
+  // read it back through value().
+  busPtr->state = static_cast<uint16_t>(AlState::Init);
   const auto device = dm.deviceAt(1);
   ASSERT_TRUE(static_cast<bool>(device));
+  ASSERT_TRUE(device->writeParameter(0x6041, 0x00, DeviceParameterValue{uint16_t{0xBEEF}}));
   auto v = device->parameterValue(0x6041, 0x00);
   ASSERT_TRUE(v.has_value());
   EXPECT_EQ(std::get<uint16_t>(*v), 0xBEEF);
@@ -1712,3 +1717,43 @@ TEST(DeviceManagerSampling, ValueReturnsCachedValueWithoutBus) {
 }
 
 }  // namespace
+
+TEST(ProcessDataCurrentImage, AHeldImageOutlivesItsRemoval) {
+  mm::node::ProcessData pd;
+  EXPECT_EQ(pd.currentImage(), nullptr);
+
+  mm::node::ProcessImage image;
+  image.inputBytes = 6;
+  auto published = std::make_shared<const mm::node::ProcessImage>(std::move(image));
+  pd.generations.push_back(published);
+  pd.setPublished(published);
+  pd.image.store(published.get());
+  published.reset();
+
+  const auto held = pd.currentImage();
+  ASSERT_NE(held, nullptr);
+
+  // What a scan does: the image is unpublished and every reference of ProcessData is dropped.
+  pd.image.store(nullptr);
+  pd.setPublished(nullptr);
+  pd.generations.clear();
+
+  EXPECT_EQ(held.use_count(), 1);
+  EXPECT_EQ(held->inputBytes, 6u);
+  EXPECT_EQ(pd.currentImage(), nullptr);
+}
+
+TEST(ProcessDataCurrentImage, APausedCycleHasNoImage) {
+  mm::node::ProcessData pd;
+  auto published = std::make_shared<const mm::node::ProcessImage>();
+  pd.generations.push_back(published);
+  pd.setPublished(published);
+  pd.image.store(published.get());
+  ASSERT_NE(pd.currentImage(), nullptr);
+
+  // pauseCycle stores null in the raw pointer only, and a reader then falls back to SDO.
+  const auto pause = pd.pauseCycle();
+  EXPECT_EQ(pd.currentImage(), nullptr);
+  pd.resumeCycle(pause.previous);
+  EXPECT_EQ(pd.currentImage(), published);
+}

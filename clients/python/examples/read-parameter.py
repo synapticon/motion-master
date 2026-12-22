@@ -41,7 +41,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=[args.slave])
 
     p = client.call(
-        "readParameter",
+        "readDeviceParameter",
         path={"slavePosition": args.slave, "index": args.index, "subindex": args.subindex},
         query={"source": "cache"} if args.cache else None,
     ).json()

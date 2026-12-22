@@ -205,6 +205,18 @@ class SdoFakeDriver : public FieldbusDriver {
                          std::function<void()>, std::function<bool()>) override {}
 };
 
+// A CoE device enumerates its dictionary only with a mailbox. Enumerates in PREOP, then puts the
+// fake back in the state the test chose, so that a test of the offline path stays offline.
+std::expected<void, mm::node::MailboxError> enumerateInPreOp(SdoFakeDriver& driver, Device& device,
+                                                             bool readValues,
+                                                             bool useCompleteAccess = true) {
+  const uint16_t state = driver.state;
+  driver.state = kPreOp;
+  auto result = device.initializeParameters(readValues, useCompleteAccess);
+  driver.state = state;
+  return result;
+}
+
 constexpr uint16_t kDetected = 0xF050;
 constexpr uint16_t kConfigured = 0xF030;
 
@@ -227,11 +239,11 @@ TEST(DeviceCells, ReEnumerationKeepsTheCellAddress) {
   driver.programOd(0x6040, 0, 0x0006, 0x3F, 16);
   mm::node::Device device(1, driver);
 
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
   const mm::node::DeviceParameter* first = device.findParameter(0x6040, 0);
   ASSERT_NE(first, nullptr);
 
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
   EXPECT_EQ(device.findParameter(0x6040, 0), first)
       << "a published image's parameter pointer must survive a re-enumeration";
 }
@@ -240,11 +252,11 @@ TEST(DeviceCells, ReEnumerationWithoutValuesKeepsTheLiveValue) {
   SdoFakeDriver driver;
   driver.programOd(0x6040, 0, 0x0006, 0x3F, 16);
   mm::node::Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
 
   // A setpoint written from a cycle, before the dictionary is read again.
   device.setValue<uint16_t>(0x6040, 0, 0x000F);
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
 
   const auto value = device.value<uint16_t>(0x6040, 0);
   ASSERT_TRUE(value.has_value());
@@ -255,7 +267,7 @@ TEST(DeviceCells, AChangedDataTypeGetsANewCell) {
   SdoFakeDriver driver;
   driver.programOd(0x2000, 0, 0x0006, 0x3F, 16);
   mm::node::Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
   const mm::node::DeviceParameter* first = device.findParameter(0x2000, 0);
   ASSERT_NE(first, nullptr);
 
@@ -263,7 +275,7 @@ TEST(DeviceCells, AChangedDataTypeGetsANewCell) {
   // decode, which reads dataType and bitLength without a lock, so the new definition gets its own.
   driver.ods.clear();
   driver.programOd(0x2000, 0, 0x0007, 0x3F, 32);
-  ASSERT_TRUE(device.initializeParameters(false, false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, false, false).has_value());
 
   const mm::node::DeviceParameter* second = device.findParameter(0x2000, 0);
   ASSERT_NE(second, nullptr);
@@ -285,6 +297,7 @@ TEST(ReconcileDetectedModules, NonModularDeviceIsNoOp) {
 
 TEST(ReconcileDetectedModules, WritesDetectedIdentIntoConfiguredList) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});  // one slot (UNSIGNED8 count)
   driver.programRead(kDetected, 0x01, ident(0xAABBCCDD));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));  // mismatch
@@ -329,6 +342,7 @@ TEST(ReconcileDetectedModules, WritesWhenConfiguredEntryIsUnreadable) {
   // 0xF030:01 read fails (not programmed) — the configured value is unknown, so we
   // still write the detected ident rather than skipping.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});
   driver.programRead(kDetected, 0x01, ident(0xCAFEBABE));
   Device device(1, driver);
@@ -344,6 +358,7 @@ TEST(ReconcileDetectedModules, HandlesMultipleSlotsAndU16Count) {
   // Count encoded as UNSIGNED16 (2 bytes). Slot 1 needs a write, slot 2 is empty,
   // slot 3 already matches — only slot 1 should be written.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {3, 0});  // three slots, little-endian u16
   driver.programRead(kDetected, 0x01, ident(0x11112222));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));
@@ -375,6 +390,7 @@ TEST(ReconcileDetectedModules, SkipsSlotWithUnexpectedSize) {
 
 TEST(ReconcileDetectedModules, ReportsWriteFailureNamingTheSlot) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   driver.programRead(kDetected, 0x00, {1});
   driver.programRead(kDetected, 0x01, ident(0xAABBCCDD));
   driver.programRead(kConfigured, 0x01, ident(0x00000000));
@@ -396,7 +412,7 @@ std::vector<uint8_t> u32le(uint32_t v) {
 Device deviceWithU32Param(SdoFakeDriver& driver) {
   driver.programOd(0x6065, 0x00, kU32);
   Device device(1, driver);
-  EXPECT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  EXPECT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   return device;
 }
 
@@ -439,17 +455,17 @@ TEST(DeviceReadParameter, UnknownParameterErrors) {
   EXPECT_FALSE(device.readParameter(0x1234, 0x00).has_value());
 }
 
-TEST(DeviceReadAllParameters, RefreshesEveryReadableValueInPlace) {
+TEST(DeviceReadParameterValues, RefreshesEveryReadableValueInPlace) {
   SdoFakeDriver driver;
   driver.programOd(0x6065, 0x00, kU32);  // readable+writable (default access)
   driver.programOd(0x6066, 0x00, kU32);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
   driver.programRead(0x6066, 0x00, u32le(32));
 
-  ASSERT_TRUE(device.readAllParameters().has_value());
+  ASSERT_TRUE(device.readParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   const auto b = device.parameter(0x6066, 0x00);
@@ -461,34 +477,34 @@ TEST(DeviceReadAllParameters, RefreshesEveryReadableValueInPlace) {
   EXPECT_EQ(b->syncState, SyncState::Synced);
 }
 
-TEST(DeviceReadAllParameters, SkipsWriteOnlyObjects) {
+TEST(DeviceReadParameterValues, SkipsWriteOnlyObjects) {
   SdoFakeDriver driver;
   driver.programOd(0x6040, 0x00, kU32, /*access=*/0x38);  // write-only: no read bits
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
-  // An SDO upload would be answered, but the object is write-only — readAllParameters must not
+  // An SDO upload would be answered, but the object is write-only — readParameterValues must not
   // attempt it. (No programRead, so any upload would also error; the skip keeps the call clean.)
 
-  ASSERT_TRUE(device.readAllParameters().has_value());
+  ASSERT_TRUE(device.readParameterValues().has_value());
 
   const auto p = device.parameter(0x6040, 0x00);
   ASSERT_TRUE(p.has_value());
   EXPECT_EQ(p->syncState, SyncState::Unknown);  // never read
 }
 
-TEST(DeviceReadAllParameters, SucceedsDespiteAPerEntryReadFailure) {
+TEST(DeviceReadParameterValues, SucceedsDespiteAPerEntryReadFailure) {
   SdoFakeDriver driver;
   driver.programOd(0x6065, 0x00, kU32);
   driver.programOd(0x6066, 0x00, kU32);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
   // 0x6066 has no programmed response → its upload errors. Best-effort: the sweep still succeeds
   // and the readable sibling is refreshed.
 
-  ASSERT_TRUE(device.readAllParameters().has_value());
+  ASSERT_TRUE(device.readParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(a.has_value());
@@ -523,7 +539,7 @@ TEST(DeviceReadParameter, FailedReadLeavesUnknownAndPendingAlone) {
   driver.programOd(0x6065, 0x00, kU32);
   driver.programOd(0x6066, 0x00, kU32);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   // Written offline, so Pending until the device confirms it.
   ASSERT_TRUE(device.writeParameter(0x6066, 0x00, DeviceParameterValue{uint32_t{55}}).has_value());
   driver.state = kPreOp;
@@ -536,15 +552,15 @@ TEST(DeviceReadParameter, FailedReadLeavesUnknownAndPendingAlone) {
   EXPECT_EQ(device.parameter(0x6066, 0x00)->currentValue(), DeviceParameterValue{uint32_t{55}});
 }
 
-TEST(DeviceReadAllParameters, FailedReadMarksAnEarlierValueStale) {
+TEST(DeviceReadParameterValues, FailedReadMarksAnEarlierValueStale) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
-  ASSERT_TRUE(device.readAllParameters().has_value());
+  ASSERT_TRUE(device.readParameterValues().has_value());
 
   driver.reads.clear();
-  ASSERT_TRUE(device.readAllParameters().has_value());
+  ASSERT_TRUE(device.readParameterValues().has_value());
 
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -562,10 +578,10 @@ TEST(DeviceInitializeParameters, FailedValueReadMarksAnEarlierValueStale) {
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
   driver.programRead(0x6066, 0x00, u32le(32));
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   driver.reads.erase(SdoFakeDriver::key(0x6066, 0x00));
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   const auto ok = device.parameter(0x6065, 0x00);
   const auto failed = device.parameter(0x6066, 0x00);
@@ -582,7 +598,7 @@ TEST(DeviceInitializeParameters, FailedValueReadLeavesANewEntryUnknown) {
   Device device(1, driver);
   driver.state = kPreOp;
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -597,18 +613,60 @@ TEST(DeviceInitializeParameters, PassWithoutValuesKeepsSynced) {
   Device device(1, driver);
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   driver.reads.clear();
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
 
   EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
 }
 
-TEST(DeviceReadAllParameters, ErrorsWhenNoParametersLoaded) {
+// The value of a write-only object is the one the master wrote, so a value pass must neither upload
+// it nor mark it stale.
+TEST(DeviceInitializeParameters, ValuePassSkipsWriteOnlyObjects) {
   SdoFakeDriver driver;
+  driver.programOd(0x6065, 0x00, kU32);
+  driver.programOd(0x6040, 0x00, kU32, /*access=*/0x38);  // write-only: no read bits
   Device device(1, driver);
-  EXPECT_FALSE(device.readAllParameters().has_value());
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
+  ASSERT_TRUE(device.writeParameter(0x6040, 0x00, DeviceParameterValue{uint32_t{6}}).has_value());
+  const int readsBefore = driver.perSubReads;
+
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
+
+  EXPECT_EQ(driver.perSubReads - readsBefore, 1);  // 0x6065 only
+  const auto written = device.parameter(0x6040, 0x00);
+  ASSERT_TRUE(written.has_value());
+  EXPECT_EQ(written->currentValue(), DeviceParameterValue{uint32_t{6}});
+  EXPECT_EQ(written->syncState, SyncState::Synced);
+}
+
+TEST(DeviceReadParameterValues, ADeviceWithoutParametersReadsNothing) {
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  Device device(1, driver);
+  EXPECT_TRUE(device.readParameterValues().has_value());
+  EXPECT_EQ(driver.perSubReads.load(), 0);
+}
+
+TEST(DeviceReadParameterValues, ACoeDeviceWithoutAMailboxIsRefused) {
+  SdoFakeDriver driver;
+  driver.programOd(0x6040, 0x00, kU32);
+  driver.programRead(0x6040, 0x00, u32le(6));
+  Device device = Device(1, driver);
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
+  const int before = driver.perSubReads.load();
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    driver.state = static_cast<uint16_t>(state);
+    const auto r = device.readParameterValues();
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_NE(r.error().message.find("PREOP"), std::string::npos);
+  }
+  EXPECT_EQ(driver.perSubReads.load(), before);
 }
 
 // Builds the wire layout of a Complete Access upload: subindex 0 as a padded 16-bit value
@@ -630,8 +688,8 @@ TEST(DeviceInitParametersCompleteAccess, DecodesMultiSubObjectInOneUpload) {
   driver.completeReads[0x1600] = completeBlob(2, {u32le(0x11111111), u32le(0x22222222)});
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/true)
+                  .has_value());
 
   // One Complete Access read replaced the three per-subindex uploads.
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));
@@ -663,8 +721,8 @@ TEST(DeviceInitParametersCompleteAccess, FallsBackWhenTheSlaveSendsOnlyTheEntrie
   // No answer programmed for subindex 2, so reading it fails.
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/true)
+                  .has_value());
 
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));
   EXPECT_EQ(driver.perSubReads, 3);
@@ -697,10 +755,10 @@ TEST(DeviceInitParameters, AsksOnceThenStopsAskingForEntriesTheDeviceDoesNotHold
   driver.state = kPreOp;
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
+                  .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readAllParameters(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 5);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->syncState, SyncState::Unknown);
@@ -723,10 +781,10 @@ TEST(DeviceInitParameters, KeepsReadingDeclaredEntriesOnADeviceThatServesThem) {
   driver.state = kPreOp;
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
+                  .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readAllParameters(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 6);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->currentValue(),
@@ -748,8 +806,8 @@ TEST(DeviceInitParameters, ReadsEverySubindexWhenTheCountItselfCannotBeRead) {
   driver.programRead(0x1600, 0x02, u32le(0x55555555));
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
+                  .has_value());
 
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(),
             DeviceParameterValue{uint32_t{0x44444444}});
@@ -767,8 +825,8 @@ TEST(DeviceInitParametersCompleteAccess, FallsBackToPerSubindexWhenUnsupported) 
   driver.programRead(0x1600, 0x01, u32le(0x33333333));
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/true)
+                  .has_value());
 
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));  // probed once
   EXPECT_GT(driver.perSubReads, 0);                                        // then fell back
@@ -787,8 +845,8 @@ TEST(DeviceInitParametersCompleteAccess, DisabledFlagForcesPerSubindexReads) {
   driver.programRead(0x1600, 0x01, u32le(0x44444444));
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
+                  .has_value());
 
   EXPECT_TRUE(driver.completeReadIndices.empty());  // CA never attempted
   EXPECT_GT(driver.perSubReads, 0);
@@ -803,27 +861,27 @@ TEST(DeviceInitParametersCompleteAccess, SingleSubindexVarSkipsCompleteAccess) {
   driver.programRead(0x6065, 0x00, u32le(16));
   Device device(1, driver);
 
-  ASSERT_TRUE(
-      device.initializeParameters(/*readValues=*/true, /*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/true)
+                  .has_value());
 
   EXPECT_TRUE(driver.completeReadIndices.empty());  // a lone subindex gains nothing from CA
   EXPECT_EQ(device.parameter(0x6065, 0x00)->currentValue(), DeviceParameterValue{uint32_t{16}});
 }
 
-TEST(DeviceReadAllParameters, UsesCompleteAccessForMultiSubObjects) {
+TEST(DeviceReadParameterValues, UsesCompleteAccessForMultiSubObjects) {
   SdoFakeDriver driver;
   driver.programOd(0x1600, 0x00, kU8, 0x3F, 8, kArray);
   driver.programOd(0x1600, 0x01, kU32, 0x3F, 32, kArray);
   driver.programOd(0x1600, 0x02, kU32, 0x3F, 32, kArray);
   driver.programOd(0x6060, 0x00, kU32, 0x3F, 32, /*objectCode=*/0x0007);  // a VAR
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;  // mailbox active, not exchanging → SDO/CA path
   driver.completeReads[0x1600] = completeBlob(2, {u32le(0xAAAA0001), u32le(0xAAAA0002)});
   driver.programRead(0x6060, 0x00, u32le(7));
   driver.perSubReads = 0;
 
-  ASSERT_TRUE(device.readAllParameters(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
 
   // The record was read with one CA upload; only the VAR used a per-subindex read.
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));
@@ -835,36 +893,36 @@ TEST(DeviceReadAllParameters, UsesCompleteAccessForMultiSubObjects) {
   EXPECT_EQ(device.parameter(0x6060, 0x00)->currentValue(), DeviceParameterValue{uint32_t{7}});
 }
 
-TEST(DeviceReadAllParameters, FallsBackToPerSubindexWhenCompleteAccessUnsupported) {
+TEST(DeviceReadParameterValues, FallsBackToPerSubindexWhenCompleteAccessUnsupported) {
   SdoFakeDriver driver;
   driver.programOd(0x1600, 0x00, kU8, 0x3F, 8, kArray);
   driver.programOd(0x1600, 0x01, kU32, 0x3F, 32, kArray);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   // completeReads left empty → the probe CA read is rejected, disabling CA for the sweep.
   driver.programRead(0x1600, 0x00, {2});
   driver.programRead(0x1600, 0x01, u32le(0x1234));
 
-  ASSERT_TRUE(device.readAllParameters(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
 
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));  // probed once
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x1234}});
   EXPECT_EQ(device.parameter(0x1600, 0x01)->syncState, SyncState::Synced);
 }
 
-TEST(DeviceReadAllParameters, DisabledFlagForcesPerSubindexReads) {
+TEST(DeviceReadParameterValues, DisabledFlagForcesPerSubindexReads) {
   SdoFakeDriver driver;
   driver.programOd(0x1600, 0x00, kU8, 0x3F, 8, kArray);
   driver.programOd(0x1600, 0x01, kU32, 0x3F, 32, kArray);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   driver.completeReads[0x1600] = completeBlob(1, {u32le(0x9999)});  // would work if attempted
   driver.programRead(0x1600, 0x00, {1});
   driver.programRead(0x1600, 0x01, u32le(0x4444));
 
-  ASSERT_TRUE(device.readAllParameters(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_TRUE(driver.completeReadIndices.empty());  // CA never attempted
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x4444}});
@@ -919,7 +977,7 @@ std::string logOfAStringWrite(const std::string& value) {
   driver.programOd(0x20F2, 0x00, static_cast<uint16_t>(mm::comm::ObjectDataType::VISIBLE_STRING),
                    0x3F, /*bitLength=*/16);
   Device device(1, driver);
-  EXPECT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  EXPECT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   std::ostringstream log;
   const auto previous = spdlog::default_logger();
@@ -941,6 +999,67 @@ TEST(DeviceWriteParameter, AStringLongerThanItsObjectIsSentWithAWarning) {
   EXPECT_EQ(logOfAStringWrite("ab"), "");
 }
 
+TEST(DeviceSdo, ATransferWithoutAMailboxIsRefusedBeforeTheBus) {
+  SdoFakeDriver driver;
+  driver.programRead(0x1018, 0x01, u32le(0x000022D2));
+  Device device(1, driver);
+  const std::vector<uint8_t> bytes{0x01, 0x00};
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    driver.state = static_cast<uint16_t>(state);
+    const auto read = device.readSdo(0x1018, 0x01);
+    ASSERT_FALSE(read.has_value());
+    EXPECT_EQ(read.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_NE(read.error().message.find("PREOP"), std::string::npos);
+    const auto written = device.writeSdo(0x6060, 0x00, bytes);
+    ASSERT_FALSE(written.has_value());
+    EXPECT_EQ(written.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+  }
+  EXPECT_EQ(driver.perSubReads.load(), 0);
+  EXPECT_TRUE(driver.writes.empty());
+
+  // In PREOP both go to the bus, and a failure is kFailed.
+  driver.state = kPreOp;
+  ASSERT_TRUE(device.readSdo(0x1018, 0x01).has_value());
+  EXPECT_TRUE(device.writeSdo(0x6060, 0x00, bytes).has_value());
+  const auto unknown = device.readSdo(0x5FFF, 0x00);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().kind, mm::node::MailboxErrorKind::kFailed);
+}
+
+TEST(DeviceSdo, ARawWriteMarksASyncedValueStale) {
+  SdoFakeDriver driver;
+  Device device = deviceWithU32Param(driver);
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+  ASSERT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+
+  ASSERT_TRUE(device.writeSdo(0x6065, 0x00, u32le(32)).has_value());
+
+  const auto p = device.parameter(0x6065, 0x00);
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p->syncState, SyncState::Stale);
+  // The cell keeps the value it had, because it did not take the bytes.
+  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{16}});
+
+  // The typed write still ends with the confirmed value, because it stores after its download.
+  ASSERT_TRUE(device.writeParameter(0x6065, 0x00, DeviceParameterValue{uint32_t{48}}).has_value());
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+}
+
+TEST(DeviceSdo, AFailedRawWriteLeavesTheCellAlone) {
+  SdoFakeDriver driver;
+  Device device = deviceWithU32Param(driver);
+  driver.state = kPreOp;
+  driver.programRead(0x6065, 0x00, u32le(16));
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+  driver.failWrites.insert(SdoFakeDriver::key(0x6065, 0x00));
+
+  ASSERT_FALSE(device.writeSdo(0x6065, 0x00, u32le(32)).has_value());
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
+}
+
 TEST(DeviceWriteParameter, OfflineCachesAsPendingAndSucceeds) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);
@@ -956,20 +1075,23 @@ TEST(DeviceWriteParameter, OfflineCachesAsPendingAndSucceeds) {
   EXPECT_EQ(p->syncState, SyncState::Pending);
 }
 
-TEST(DeviceWriteParameter, OnlineDownloadFailureMarksPendingAndReturnsError) {
+TEST(DeviceWriteParameter, OnlineDownloadFailureKeepsTheValueAndMarksItStale) {
   SdoFakeDriver driver;
   Device device = deviceWithU32Param(driver);
   driver.state = kPreOp;
   driver.failWrites.insert(SdoFakeDriver::key(0x6065, 0x00));
 
+  driver.reads[SdoFakeDriver::key(0x6065, 0x00)] = std::vector<uint8_t>{0x0A, 0x00, 0x00, 0x00};
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
+
   auto w = device.writeParameter(0x6065, 0x00, DeviceParameterValue{uint32_t{77}});
   EXPECT_FALSE(w.has_value());
 
+  // The drive did not confirm 77, so the cell keeps the value it last confirmed, marked stale.
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
-  // Cache still reflects the attempted value; flagged Pending for a later re-write.
-  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{77}});
-  EXPECT_EQ(p->syncState, SyncState::Pending);
+  EXPECT_EQ(p->currentValue(), DeviceParameterValue{uint32_t{10}});
+  EXPECT_EQ(p->syncState, SyncState::Stale);
 }
 
 TEST(DeviceWriteParameter, CoercesValueIntoDeclaredType) {
@@ -1094,6 +1216,7 @@ std::vector<uint8_t> buildSii(
 
 TEST(DeviceReadFlatPdoMapping, BuildsEntriesWithAccumulatedBitOffsets) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   programCia402Mapping(driver);
   Device device(1, driver);
 
@@ -1135,6 +1258,7 @@ TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
 
 TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   // Assignment points at 0x1600 but its content is never programmed.
   driver.programRead(0x1C12, 0x00, u8le(1));
   driver.programRead(0x1C12, 0x01, u16le(0x1600));
@@ -1151,6 +1275,7 @@ TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
   // "object does not exist" (0x06020000). readFlatPdoMapping must treat it as padding and skip it,
   // not fail the whole map — the real 0x1600 entries must come through unchanged.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   programCia402Mapping(driver);
   // Re-point 0x1C12 to assign two RxPDOs: the real 0x1600 plus a trailing padding 0x1701.
   driver.programRead(0x1C12, 0x00, u8le(2));
@@ -1273,6 +1398,7 @@ TEST(DeviceInitParameters, NoCoeDeviceBuildsParametersFromSii) {
                          {50, siiPdo1(0x1A00, 0x6000, 0x01, 16, /*dataType=*/0x06)}});
   Device device(1, driver);
 
+  // In INIT: the SII is read over register datagrams, which need no mailbox.
   ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
 
   const auto out = device.parameter(0x7000, 0x01);
@@ -1289,6 +1415,24 @@ TEST(DeviceInitParameters, NoCoeDeviceBuildsParametersFromSii) {
   EXPECT_EQ(in->origin, ParameterOrigin::Sii);
 }
 
+TEST(DeviceInitParameters, ACoeDeviceWithoutAMailboxIsRefusedAndNotMarkedFailed) {
+  SdoFakeDriver driver;
+  driver.programOd(0x6040, 0x00, kU32);
+  Device device(1, driver);
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    driver.state = static_cast<uint16_t>(state);
+    const auto r = device.initializeParameters(/*readValues=*/true);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_NE(r.error().message.find("PREOP"), std::string::npos);
+  }
+  EXPECT_FALSE(device.hasParameters());
+  EXPECT_EQ(driver.perSubReads.load(), 0);
+  // A refusal is not a failed read, so the automatic read on the way up to PREOP still runs.
+  EXPECT_FALSE(device.parametersUnavailable());
+}
+
 TEST(DeviceInitParameters, CoeDeviceParametersHaveObjectDictionaryOrigin) {
   // A CoE device's parameters are enumerated over the object dictionary, so they carry the default
   // ParameterOrigin::ObjectDictionary — never the SII flag.
@@ -1296,7 +1440,7 @@ TEST(DeviceInitParameters, CoeDeviceParametersHaveObjectDictionaryOrigin) {
   driver.programOd(0x6040, 0x00, kU32);
   Device device(1, driver);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   const auto p = device.parameter(0x6040, 0x00);
   ASSERT_TRUE(p.has_value());
   EXPECT_EQ(p->origin, ParameterOrigin::ObjectDictionary);
@@ -1652,7 +1796,7 @@ TEST(DeviceParameterLocking, CachedReadProceedsWhileAnSdoUploadIsInFlight) {
   SdoFakeDriver driver;
   driver.programOd(0x6065, 0x00, kU32);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
 
@@ -1676,12 +1820,14 @@ TEST(DeviceParameterLocking, CachedReadProceedsWhileAnSdoUploadIsInFlight) {
   uploader.join();
 }
 
-TEST(DeviceParameterLocking, CachedReadSeesTheNewValueWhileAnSdoDownloadIsInFlight) {
+TEST(DeviceParameterLocking, CachedReadSeesTheConfirmedValueWhileAnSdoDownloadIsInFlight) {
   SdoFakeDriver driver;
   driver.programOd(0x6065, 0x00, kU32);
   Device device(1, driver);
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
+  driver.reads[SdoFakeDriver::key(0x6065, 0x00)] = std::vector<uint8_t>{0x0A, 0x00, 0x00, 0x00};
+  ASSERT_TRUE(device.readParameter(0x6065, 0x00).has_value());
 
   std::atomic<bool> release{false};
   std::atomic<bool> parked{false};
@@ -1697,15 +1843,16 @@ TEST(DeviceParameterLocking, CachedReadSeesTheNewValueWhileAnSdoDownloadIsInFlig
     std::this_thread::yield();
   }
 
-  // writeParameter is cache-first: the value is committed before the bus call, so a reader mid-
-  // transfer sees the intended value rather than the stale one — and is not blocked to see it.
+  // The cell takes the value only when the device has confirmed it, so a reader during the transfer
+  // sees the value the device last confirmed, and is not blocked to see it.
   std::optional<DeviceParameterValue> seen;
   EXPECT_TRUE(completesWithin(
       std::chrono::seconds(5), [&] { seen = device.parameterValue(0x6065, 0x00); }, release))
       << "a cached read blocked behind an in-flight SDO download";
   downloader.join();
   ASSERT_TRUE(seen.has_value());
-  EXPECT_EQ(*seen, DeviceParameterValue{uint32_t{77}});
+  EXPECT_EQ(*seen, DeviceParameterValue{uint32_t{10}});
+  EXPECT_EQ(device.parameter(0x6065, 0x00)->currentValue(), DeviceParameterValue{uint32_t{77}});
   EXPECT_EQ(device.parameter(0x6065, 0x00)->syncState, SyncState::Synced);
 }
 
@@ -1747,10 +1894,11 @@ TEST(DeviceParameterCache, CompleteEnumerationIsCached) {
   const auto dir = makeCacheDir("complete");
   mm::node::ParameterCache cache({.directory = dir.string(), .enabled = true});
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   makeCacheable(driver);
   Device device(1, driver, nullptr, &cache);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
 
   const auto cached = cache.load(driver.info.vendorId, driver.info.productCode, "10.0.4");
   ASSERT_TRUE(cached.has_value()) << "a complete enumeration must be cached, without the padding";
@@ -1769,7 +1917,7 @@ TEST(DeviceParameterCache, LossyEnumerationIsNotCached) {
 
   // The device still comes up, and on the entries that were read: a lost entry degrades the
   // dictionary, it does not fail the enumeration.
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   EXPECT_NE(device.findParameter(0x6040, 0), nullptr);
 
   EXPECT_FALSE(cache.load(driver.info.vendorId, driver.info.productCode, "10.0.4"))
@@ -1787,7 +1935,7 @@ TEST(DeviceParameterCache, DeviceWithoutFirmwareVersionIsNotCached) {
   driver.reads.erase(SdoFakeDriver::key(0x100A, 0));
   Device device(1, driver, nullptr, &cache);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   EXPECT_NE(device.findParameter(0x6040, 0), nullptr);
   EXPECT_TRUE(cache.list().empty());
   std::error_code ec;
@@ -1800,17 +1948,18 @@ TEST(DeviceParameterCache, NewFirmwareVersionReadsTheDictionaryAgain) {
   const auto dir = makeCacheDir("new-version");
   mm::node::ParameterCache cache({.directory = dir.string(), .enabled = true});
   SdoFakeDriver driver;
+  driver.state = kPreOp;
   makeCacheable(driver);
   {
     Device device(1, driver, nullptr, &cache);
-    ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+    ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   }
 
   driver.programRead(0x100A, 0, paddedVersion("10.0.5"));
   driver.ods.clear();
   driver.programOd(0x6041, 0, 0x0006, 0x3F, 16);
   Device updated(1, driver, nullptr, &cache);
-  ASSERT_TRUE(updated.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, updated, /*readValues=*/false).has_value());
 
   EXPECT_EQ(updated.findParameter(0x6040, 0), nullptr) << "served from the old firmware's file";
   EXPECT_NE(updated.findParameter(0x6041, 0), nullptr);
@@ -1860,7 +2009,7 @@ TEST(DeviceEsiUnits, TakesTheUnitOfAParameterFromTheEsi) {
       {.enabled = true, .directory = makeEsiDir("unit", "v5.6.6").string()});
   Device device(1, driver, nullptr, nullptr, &esi);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   const auto p = device.parameter(0x6080, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -1875,7 +2024,7 @@ TEST(DeviceEsiUnits, GetsNoUnitWhenNoFileMatchesTheFirmwareVersion) {
       {.enabled = true, .directory = makeEsiDir("miss", "v5.6.6").string()});
   Device device(1, driver, nullptr, nullptr, &esi);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/true).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true).has_value());
 
   EXPECT_FALSE(device.parameter(0x6080, 0x00)->unit.has_value());
 }
@@ -1887,7 +2036,7 @@ TEST(DeviceEsiUnits, GetsNoUnitAndReadsNoVersionWhileTheCacheIsDisabled) {
       {.enabled = false, .directory = makeEsiDir("disabled", "v5.6.6").string()});
   Device device(1, driver, nullptr, nullptr, &esi);
 
-  ASSERT_TRUE(device.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
 
   EXPECT_FALSE(device.parameter(0x6080, 0x00)->unit.has_value());
   EXPECT_EQ(driver.perSubReads, 0);
@@ -1903,12 +2052,12 @@ TEST(DeviceEsiUnits, AddsTheUnitToADictionaryFromTheParameterCache) {
 
   {
     Device first(1, driver, nullptr, &parameters, &esi);
-    ASSERT_TRUE(first.initializeParameters(/*readValues=*/false).has_value());
+    ASSERT_TRUE(enumerateInPreOp(driver, first, /*readValues=*/false).has_value());
   }
   // The second device is served from the cache file, which holds what CoE said and no unit.
   driver.ods.clear();
   Device second(1, driver, nullptr, &parameters, &esi);
-  ASSERT_TRUE(second.initializeParameters(/*readValues=*/false).has_value());
+  ASSERT_TRUE(enumerateInPreOp(driver, second, /*readValues=*/false).has_value());
 
   EXPECT_EQ(second.parameter(0x6080, 0x00)->unit, kMaxMotorSpeedUnit);
 }

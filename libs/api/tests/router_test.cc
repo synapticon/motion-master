@@ -84,6 +84,22 @@ TEST(RequestTest, TreatsAnEmptyValueAsAbsent) {
   EXPECT_EQ(req.query("other"), "1") << "the rest of the query still parses";
 }
 
+// One spelling for every boolean query parameter. A route that took `1` where another took only
+// `true` made a flag work on one route and turn silently false on the next.
+TEST(RequestTest, ReadsFlagsAsTrueOrFalseOnly) {
+  const auto req = request("/", {}, "on=true&off=false&one=1&upper=TRUE&yes=yes&empty=");
+  EXPECT_EQ(req.queryFlag("on"), true);
+  EXPECT_EQ(req.queryFlag("off", true), false);
+  EXPECT_EQ(req.queryFlag("absent"), false) << "absent takes the fallback";
+  EXPECT_EQ(req.queryFlag("absent", true), true);
+  EXPECT_EQ(req.queryFlag("empty", true), true) << "empty reads as absent";
+  for (const char* key : {"one", "upper", "yes"}) {
+    const auto flag = req.queryFlag(key);
+    ASSERT_FALSE(flag.has_value()) << key;
+    EXPECT_EQ(flag.error(), std::format("'{}' must be true or false", key));
+  }
+}
+
 // Each lookup decodes into its own copy of the query, so one cannot consume or corrupt another's
 // value. uWS's decoder mutates the buffer it is handed, which is exactly why that copy exists.
 TEST(RequestTest, RepeatedLookupsAreIndependent) {

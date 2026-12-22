@@ -65,7 +65,7 @@ def test_touch_probe_2_objects_exist_and_0x2212_is_gone(
             f" 0x{data_type:04X}"
         )
         response = client.call(
-            "sdoUpload",
+            "readSdo",
             path={"slavePosition": device.position, "index": index, "subindex": 0},
             check=False,
         )
@@ -77,7 +77,7 @@ def test_touch_probe_2_objects_exist_and_0x2212_is_gone(
     removed = sorted(a for a in dictionary if a[0] == GPIO_INPUT_ACTIONS)
     assert not removed, f"the dictionary still holds 0x2212: {removed}"
     response = client.call(
-        "sdoUpload",
+        "readSdo",
         path={"slavePosition": device.position, "index": GPIO_INPUT_ACTIONS, "subindex": 0},
         check=False,
     )

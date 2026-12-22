@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   await client.init();
   await client.ensureState(AlState.PREOP, { positions: [slave] });
 
-  const before = (await client.api.readParameter(slave, index, subindex)).data;
+  const before = (await client.api.readDeviceParameter(slave, index, subindex)).data;
   let value: ParameterValue;
   try {
     value = convert(before.value, before.dataTypeName, text);

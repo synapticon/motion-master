@@ -71,7 +71,7 @@ async function main(): Promise<void> {
   await client.ensureState(AlState.PREOP, { positions: [slave] });
 
   console.log(`reading the object dictionary of slave ${slave}...`);
-  const params = (await client.api.initializeDeviceParameters(slave, { readValues: true })).data;
+  const params = await client.initializeParameters(slave, { readValues: true });
 
   for (const p of params) {
     console.log(

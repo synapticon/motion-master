@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatBytes, formatHex, type ParameterCacheEntry } from '@synapticon/motion-master-client';
+import { formatBytes, formatHex, type ParameterCacheFile } from '@synapticon/motion-master-client';
 import PageHeader from '../components/PageHeader';
 import ParameterCacheExplainer from '../components/ParameterCacheExplainer';
 import { useConnection } from '../contexts/ConnectionContext';
@@ -48,28 +48,28 @@ export default function StorageParameterCachePage() {
   // Motion Master is unreachable, surfaced as the error state below.
   const cachesQuery = useQuery({
     queryKey: ['parameter-cache'],
-    queryFn: () => client.listParameterCacheEntries(),
+    queryFn: () => client.listParameterCacheFiles(),
   });
   const caches = cachesQuery.data ?? [];
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => client.removeParameterCacheEntry(id),
+    mutationFn: (id: string) => client.removeParameterCacheFile(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['parameter-cache'] }),
   });
 
-  async function handleDownload(entry: ParameterCacheEntry) {
+  async function handleDownload(entry: ParameterCacheFile) {
     setDownloadingId(entry.id);
     try {
-      const bytes = await client.readParameterCacheEntry(entry.id, { format: 'bytes' });
-      downloadBytes(bytes, `parameters-${entry.id}.json`);
+      const bytes = await client.readParameterCacheFile(entry.id, { format: 'bytes' });
+      downloadBytes(bytes, entry.fileName);
     } finally {
       setDownloadingId(null);
     }
   }
 
-  function handleDelete(entry: ParameterCacheEntry) {
+  function handleDelete(entry: ParameterCacheFile) {
     const confirmed = window.confirm(
-      `Delete the cached object dictionary for ${formatHex(entry.vendorId, 8)} / ${formatHex(entry.productCode, 8)} / ` +
+      `Delete the cache file of the object dictionary for ${formatHex(entry.vendorId, 8)} / ${formatHex(entry.productCode, 8)} / ` +
         `${entry.firmwareVersion}?\n\nThis only removes Motion Master's saved copy — the device ` +
         `is untouched. The next scan of this hardware will re-enumerate it over SDO.`,
     );
@@ -83,7 +83,7 @@ export default function StorageParameterCachePage() {
       return;
     }
     const confirmed = window.confirm(
-      `Delete all ${caches.length} cached object ${caches.length === 1 ? 'dictionary' : 'dictionaries'}?\n\n` +
+      `Delete all ${caches.length} cache ${caches.length === 1 ? 'file' : 'files'}?\n\n` +
         `Devices are untouched; the next scan re-enumerates them over SDO.`,
     );
     if (confirmed) {
@@ -103,7 +103,7 @@ export default function StorageParameterCachePage() {
 
         <div className="flex items-center justify-between gap-3">
           <p className="eyebrow text-xs">
-            {caches.length} cached {caches.length === 1 ? 'dictionary' : 'dictionaries'}
+            {caches.length} cache {caches.length === 1 ? 'file' : 'files'}
           </p>
           <div className="flex items-center gap-3">
             <button

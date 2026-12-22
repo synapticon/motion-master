@@ -163,7 +163,7 @@ def _sdo_upload(bench: Bench, position: int, index: int, subindex: int):
     """Upload index:subindex, and return the response and the time it took in seconds."""
     start = time.monotonic()
     response = bench.client.call(
-        "sdoUpload",
+        "readSdo",
         path={"slavePosition": position, "index": index, "subindex": subindex},
         check=False,
     )
@@ -289,7 +289,7 @@ def test_integro_object_dictionary_matches_the_stack(bench: Bench, record_proper
     version = client.read_value(integro.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
     cached = [
         e
-        for e in client.call("listParameterCacheEntries").json()
+        for e in client.call("listParameterCacheFiles").json()
         if e["vendorId"] == device["vendorId"]
         and e["productCode"] == device["productCode"]
         and e["firmwareVersion"] == version

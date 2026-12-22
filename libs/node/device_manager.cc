@@ -38,7 +38,8 @@ namespace mm::node {
 // working-counter health) is defined in node/process_data.h so device.cc can use it too — a Device
 // reaches its live IOmap objects through ProcessData::readPdo / writePdo. Those two accessors are
 // defined out-of-line below, after the bit/byte helpers they use. Published images are retained in
-// ProcessData::generations until reset() so a lock-free reader never dereferences a freed image.
+// ProcessData::generations until scan() or reset(), so the RT thread never dereferences a freed
+// image. A reader off the RT thread is not drained, so it holds the image through currentImage().
 
 DeviceManager::DeviceManager()
     : currentSet_(std::make_shared<DeviceSet>()), pd_(std::make_unique<ProcessData>()) {
@@ -49,6 +50,14 @@ DeviceManager::DeviceManager()
 DeviceManager::~DeviceManager() = default;
 
 namespace {
+
+// The kind decides the status of the route: no mailbox is 409, a failed transfer is 500.
+ParameterError fromMailboxError(MailboxError error) {
+  const auto kind = error.kind == MailboxErrorKind::kNoMailbox
+                        ? ParameterError::Kind::kNoMailbox
+                        : ParameterError::Kind::kTransferFailed;
+  return ParameterError{kind, std::move(error.message)};
+}
 
 // The span a dump asked for, for its log line, in epoch microseconds as the API takes it. Empty for
 // a dump of the whole recorder.
@@ -224,6 +233,7 @@ std::expected<int, std::string> DeviceManager::scan() {
         "the real-time loop did not leave its cycle within 200 ms, so nothing was changed — check "
         "GET /api/game-loop for a stalled loop or a cyclic task that overruns");
   }
+  pd_->setPublished(nullptr);
   {
     // The recording and the retained images describe a device set that is about to be replaced, so
     // both are discarded. Exclusive, because readers hold this shared while they walk either one.
@@ -280,6 +290,7 @@ void DeviceManager::reset() {
   pd_->shortWkcCycles.store(0, std::memory_order_relaxed);
   pd_->firstShortWkcNs.store(0, std::memory_order_relaxed);
   pd_->lastShortWkcNs.store(0, std::memory_order_relaxed);
+  pd_->setPublished(nullptr);
   {
     const std::unique_lock processDataLock(processDataMutex_);
     if (drained) {
@@ -432,16 +443,18 @@ std::expected<void, std::string> DeviceManager::remapProcessImage() {
   // predecessors are retained. Everything above (the IOmap rebuild, the per-device PDO-mapping SDO
   // reads and building the image) ran under busOperationMutex_ alone, so the sampler kept flushing
   // throughout.
-  std::shared_ptr<const ProcessImage> shared;
+  const auto shared = std::make_shared<const ProcessImage>(std::move(*image));
+  // Before the raw pointer, so a reader off the RT thread finds the image held as soon as the RT
+  // thread can see it. Until then the two differ, and currentImage() answers with no image.
+  pd_->setPublished(shared);
   {
     const std::unique_lock recorderLock(processDataMutex_);
     // (Re)allocate the recorder for this image's per-cycle byte size and the configured depth. A
     // layout-changing re-map restarts the recording — records under the old layout are undecodable
     // under the new one. Exchange is drained (stopExchange above) and the image is not yet
     // published, so the RT writer cannot touch the ring while it is being rebuilt.
-    pd_->ring.allocate(image->inputBytes, image->outputBytes, config_.recorderCapacity);
+    pd_->ring.allocate(shared->inputBytes, shared->outputBytes, config_.recorderCapacity);
 
-    shared = std::make_shared<const ProcessImage>(std::move(*image));
     pd_->generations.push_back(shared);
     pd_->image.store(shared.get(), std::memory_order_release);
     // A new image is published: object offsets may differ from the previous one, so signal
@@ -1368,7 +1381,7 @@ std::expected<std::vector<DeviceStateInfo>, StateChangeError> DeviceManager::cha
       if (info.error || info.alState != static_cast<uint16_t>(mm::comm::AlState::PreOp)) {
         continue;
       }
-      const Device* device = set->find(info.slavePosition);
+      Device* device = set->find(info.slavePosition);
       if (!device) {
         continue;
       }
@@ -1423,7 +1436,7 @@ void DeviceManager::readMissingObjectDictionaries(DeviceSet& set,
       spdlog::warn(
           "Device {}: object-dictionary read {} failed: {}. It will not be attempted again "
           "automatically — use POST /api/devices/{}/parameters/init to retry",
-          position, occasion, r.error(), position);
+          position, occasion, r.error().message, position);
     }
   }
 }
@@ -1616,8 +1629,8 @@ DeviceManager::setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanos
   return set->driver->setProcessDataWatchdog(slavePosition, timeout);
 }
 
-std::expected<void, std::string> DeviceManager::initializeDeviceParameters(uint16_t slavePosition,
-                                                                           bool readValues) {
+std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
+    uint16_t slavePosition, bool readValues) {
   // The snapshot is what makes this safe to run for minutes: readObjectDictionary enumerates the
   // whole dictionary and releases the driver's locks between SDO-Info transactions, so
   // the device and the driver must stay constructed across all of it. A concurrent scan publishes a
@@ -1626,27 +1639,70 @@ std::expected<void, std::string> DeviceManager::initializeDeviceParameters(uint1
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kUnknownDevice,
+                       "device " + std::to_string(slavePosition) + " not found"});
   }
-  return device->initializeParameters(readValues, config_.useCompleteAccess);
+  // Device::initializeParameters refuses a CoE device without a mailbox, and the kind says so.
+  if (auto r = device->initializeParameters(readValues, config_.useCompleteAccess); !r) {
+    return std::unexpected(fromMailboxError(std::move(r.error())));
+  }
+  return {};
 }
 
-std::expected<void, std::string> DeviceManager::readAllDeviceParameters(uint16_t slavePosition) {
-  // Shared lock, like readDeviceParameter/deviceParameterView: serialise against the exclusive
-  // mutators that rebuild set->devices/set->driver so the device pointer stays valid for the sweep,
-  // while still allowing concurrent off-thread reads. Device::readAllParameters re-takes the
-  // per-device parametersMutex_ per entry, so this holds only the shared bus lock for the duration.
+std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
+    uint16_t slavePosition) {
+  // The snapshot keeps the device and the driver constructed for the whole read, which releases
+  // every lock between transfers. A concurrent scan publishes a new set, and this read finishes
+  // against the retired one, whose next transfer fails. Nothing waits: not the RT loop, not a
+  // rescan, not another reader.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kUnknownDevice,
+                       "device " + std::to_string(slavePosition) + " not found"});
   }
-  return device->readAllParameters(config_.useCompleteAccess);
+  // Device::readParameterValues refuses a CoE device without a mailbox, and the kind says so. The
+  // refusal comes first, because a device in INIT needs PREOP before it can get a parameter list.
+  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
+    return std::unexpected(fromMailboxError(std::move(r.error())));
+  }
+  // Checked after the read, which reads nothing when the list is empty. For this route an empty
+  // list is a request made too early, not a read of zero values.
+  if (!device->hasParameters()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoParameters,
+        std::format("device {} has no parameter list, so there are no values to read; call POST "
+                    "/api/devices/{}/parameters/init first",
+                    slavePosition, slavePosition)});
+  }
+  return {};
+}
+
+void ProcessData::setPublished(std::shared_ptr<const ProcessImage> held) {
+  const std::lock_guard lock(publishedMutex);
+  published = std::move(held);
+}
+
+std::shared_ptr<const ProcessImage> ProcessData::currentImage() const {
+  std::shared_ptr<const ProcessImage> held;
+  {
+    const std::lock_guard lock(publishedMutex);
+    held = published;
+  }
+  // A paused or torn-down cycle has no image, and a reader then falls back to SDO, as the RT thread
+  // does. The copy keeps the image alive even if it is unpublished after this check.
+  if (held.get() != image.load(std::memory_order_acquire)) {
+    return nullptr;
+  }
+  return held;
 }
 
 std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition, uint16_t index,
                                                          uint8_t subindex) const {
-  const ProcessImage* img = image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = currentImage();
+  const ProcessImage* img = held.get();
   if (!img) {
     return std::nullopt;  // no image published — caller uses SDO
   }
@@ -1686,7 +1742,8 @@ std::optional<std::vector<uint8_t>> ProcessData::readPdo(uint16_t slavePosition,
 }
 
 bool ProcessData::isOutputMapped(uint16_t slavePosition, uint16_t index, uint8_t subindex) const {
-  const ProcessImage* img = image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = currentImage();
+  const ProcessImage* img = held.get();
   if (!img) {
     return false;
   }
@@ -1702,7 +1759,8 @@ std::optional<DeviceManager::PdoSampleSpec> DeviceManager::pdoSampleSpec(uint16_
                                                                          uint16_t index,
                                                                          uint8_t subindex) const {
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  const ProcessImage* image = pd_->image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
+  const ProcessImage* image = held.get();
   if (!image) {
     return std::nullopt;
   }
@@ -1741,11 +1799,46 @@ ParameterError unknownParameter(uint16_t slavePosition, uint16_t index, uint8_t 
 
 }  // namespace
 
+std::expected<std::vector<uint8_t>, ParameterError> DeviceManager::readDeviceSdo(
+    uint16_t slavePosition, uint16_t index, uint8_t subindex) {
+  // The snapshot keeps the device and the driver constructed for the upload. A concurrent scan
+  // publishes a new set, and this call finishes against the retired one.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  const Device* device = set->find(slavePosition);
+  if (!device) {
+    return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                          deviceNotFound(slavePosition).error()});
+  }
+  // Device::readSdo refuses a device without a mailbox, and the kind says so.
+  auto bytes = device->readSdo(index, subindex);
+  if (!bytes) {
+    return std::unexpected(fromMailboxError(std::move(bytes.error())));
+  }
+  return std::move(*bytes);
+}
+
+std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slavePosition,
+                                                                  uint16_t index, uint8_t subindex,
+                                                                  std::span<const uint8_t> data) {
+  // The snapshot keeps the device and the driver constructed for the download. A concurrent scan
+  // publishes a new set, and this call finishes against the retired one.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  Device* device = set->find(slavePosition);
+  if (!device) {
+    return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                          deviceNotFound(slavePosition).error()});
+  }
+  // Device::writeSdo refuses a device without a mailbox, and the kind says so.
+  if (auto written = device->writeSdo(index, subindex, data); !written) {
+    return std::unexpected(fromMailboxError(std::move(written.error())));
+  }
+  return {};
+}
+
 std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
-  // Shared lock for the same reason as readDeviceParameter: serialise against the exclusive
-  // mutators that rebuild set->devices, so the device pointer and its parameter map stay valid for
-  // the refresh + copy below.
+  // The snapshot keeps the device and the driver constructed for the read and the copy below. A
+  // concurrent scan publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
@@ -1753,8 +1846,18 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
                                           deviceNotFound(slavePosition).error()});
   }
   // Looked up before the refresh, so an unknown address is told apart from a failed read.
-  if (!device->parameter(index, subindex)) {
+  const auto declared = device->parameter(index, subindex);
+  if (!declared) {
     return std::unexpected(unknownParameter(slavePosition, index, subindex));
+  }
+  // A write-only object is never readable, in any state. The device would abort the upload, and the
+  // failure would mark the value that the master wrote stale.
+  if (refreshFromBus && !declared->isReadable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotReadable,
+        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read; "
+                    "source=cache serves the last value written",
+                    slavePosition, index, subindex)});
   }
   // Without a mailbox the device answers no read, and the value the cache holds is the last one
   // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a
@@ -1785,9 +1888,8 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
 std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameter(
     uint16_t slavePosition, uint16_t index, uint8_t subindex,
     const DeviceParameterValue& newValue) {
-  // Shared lock: serialise against the exclusive mutators that rebuild set->devices/set->driver, so
-  // a write that lands here off the control-plane thread can never see a half-torn device set. It
-  // spans the read-back too, which is the point — see the header.
+  // The snapshot keeps the device and the driver constructed for the write and the read-back. A
+  // concurrent scan publishes a new set, and this call finishes against the retired one.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
@@ -1800,22 +1902,37 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
   if (!current) {
     return std::unexpected(unknownParameter(slavePosition, index, subindex));
   }
+  // A read-only object is never writable, in any state, so this is checked before the state.
+  if (!current->isWritable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotWritable,
+        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
+                    slavePosition, index, subindex)});
+  }
   if (auto encoded = current->encode(newValue); !encoded) {
     return std::unexpected(
         ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
   }
-  // Routing (stage into the output image when exchanging + output-mapped, SDO otherwise) lives in
-  // Device. This entry point only resolves the position and takes the shared lock so an off-thread
-  // caller is serialised against a device-set rebuild.
+  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
+  // device comes back, and a later read replaces it, so a write that only reached the cache is
+  // refused rather than reported as done.
+  if (!device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
+  }
+  // Device chooses the path: the output image when the device exchanges process data and the
+  // object is output-mapped, SDO otherwise.
   if (auto written = device->writeParameter(index, subindex, newValue); !written) {
     return std::unexpected(
         ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
   }
   auto updated = device->parameter(index, subindex);
   if (!updated) {
-    // Unreachable, and reported rather than dereferenced: writeParameter resolved this parameter a
-    // line ago, a device's parameter map is insert-only for its lifetime, and the shared lock spans
-    // both halves — so an empty optional here means one of those three no longer holds.
+    // A re-enumeration during the write replaced the parameter map, and the new map has no such
+    // entry. The write itself succeeded, but there is no parameter to return.
     return std::unexpected(ParameterError{
         ParameterError::Kind::kTransferFailed,
         std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",
@@ -1849,7 +1966,8 @@ std::vector<OutputStageResult> DeviceManager::stageProcessDataOutputs(
   // set->devices/set->driver, so every item in the batch sees one consistent device set and a
   // stable published image.
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  const ProcessImage* image = pd_->image.load(std::memory_order_acquire);
+  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
+  const ProcessImage* image = held.get();
   std::vector<OutputStageResult> results;
   results.reserve(requests.size());
   for (const auto& req : requests) {

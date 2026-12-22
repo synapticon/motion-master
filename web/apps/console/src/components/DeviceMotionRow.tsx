@@ -79,7 +79,8 @@ function useLimit(slavePosition: number, index: number, subindex: number, enable
   const { api } = useConnection();
   return useQuery({
     queryKey: limitKey(slavePosition, index, subindex),
-    queryFn: () => api.readParameter(slavePosition, index, subindex).then((r) => r.data.value),
+    queryFn: () =>
+      api.readDeviceParameter(slavePosition, index, subindex).then((r) => r.data.value),
     enabled,
     staleTime: Infinity,
     retry: false,

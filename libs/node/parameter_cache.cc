@@ -218,11 +218,13 @@ void ParameterCache::store(uint32_t vendorId, uint32_t productCode,
       doc["parameters"].push_back(definitionToJson(p));
     }
     // Atomic install: write a sibling temp file then rename over the target, so a reader never sees
-    // a half-written file (mirrors the cert installer). dump(2) keeps the file human-readable.
+    // a half-written file (mirrors the cert installer). dump(2) keeps the file human-readable. A
+    // name from the drive that is not valid UTF-8 gets U+FFFD in place of each invalid byte,
+    // because dump would otherwise throw and the device would never be cached.
     const fs::path tmp = path.string() + ".tmp";
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      out << doc.dump(2) << '\n';
+      out << doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     }
     fs::rename(tmp, path);
     spdlog::debug("Parameter cache: wrote {} definitions for {:#010x}/{:#010x}/{} to {}",
@@ -232,8 +234,8 @@ void ParameterCache::store(uint32_t vendorId, uint32_t productCode,
   }
 }
 
-std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
-  std::vector<CacheEntry> entries;
+std::vector<ParameterCache::CacheFile> ParameterCache::list() const {
+  std::vector<CacheFile> entries;
   std::error_code ec;
   const fs::path dir = resolveDir();
   if (!fs::is_directory(dir, ec)) {
@@ -255,8 +257,18 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
       const uint32_t vendorId = doc.value("vendorId", uint32_t{0});
       const uint32_t productCode = doc.value("productCode", uint32_t{0});
       std::string firmwareVersion = doc.value("firmwareVersion", std::string{});
-      entries.push_back(CacheEntry{
-          .id = makeId(vendorId, productCode, firmwareVersion),
+      std::string id = makeId(vendorId, productCode, firmwareVersion);
+      // readRaw and remove find a file by the name its id gives. A file with another name, such as
+      // a copy, would be listed with an id that neither can use, so it is not listed.
+      if (dirEntry.path().filename() !=
+          pathFor(vendorId, productCode, firmwareVersion).filename()) {
+        spdlog::debug("Parameter cache: skipping {}, whose name does not match its contents",
+                      dirEntry.path().string());
+        continue;
+      }
+      entries.push_back(CacheFile{
+          .id = std::move(id),
+          .fileName = dirEntry.path().filename().string(),
           .vendorId = vendorId,
           .productCode = productCode,
           .firmwareVersion = std::move(firmwareVersion),
@@ -269,6 +281,8 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
                    e.what());
     }
   }
+  // The directory gives no order, so a client would see the entries move between two calls.
+  std::ranges::sort(entries, {}, &CacheFile::id);
   return entries;
 }
 
@@ -300,9 +314,10 @@ std::expected<void, std::string> ParameterCache::remove(std::string_view id) con
   return {};
 }
 
-void to_json(nlohmann::json& j, const ParameterCache::CacheEntry& e) {
+void to_json(nlohmann::json& j, const ParameterCache::CacheFile& e) {
   j = nlohmann::json{
       {"id", e.id},
+      {"fileName", e.fileName},
       {"vendorId", e.vendorId},
       {"productCode", e.productCode},
       {"firmwareVersion", e.firmwareVersion},

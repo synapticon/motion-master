@@ -73,6 +73,7 @@ DeviceSet — immutable once published
 | SPoE sequence mutex | one file transfer, parameter list, firmware activation or state change on one drive | one firmware activation — up to 120 s in the firmware installation |
 | `currentSetMutex_` | one `shared_ptr` copy | nanoseconds |
 | `processDataMutex_` | the ring storage and the retained images | one `.mmpd` dump |
+| `ProcessData::publishedMutex` | one `shared_ptr` copy of the published image | nanoseconds |
 | monitoring, refresher, procedure | each subsystem's own registry | never across a `DeviceManager` call |
 
 Lock order is `busOperationMutex_` → `Device::parametersMutex_` → the driver's locks. For SOEM those
@@ -155,6 +156,7 @@ HTTP thread, so the two calls are serialised."
 | 1 | `DeviceManager::busOperationMutex_` | `std::mutex` | `libs/node/device_manager.h` | nothing. It is a token over an *activity* | `init`, `scan`, `reset`, `configureProcessData`, `transitionToState`, `writeDevicePdoMapping` | **yes**, for the whole operation, which can take seconds |
 | 2 | `DeviceManager::currentSetMutex_` | `std::mutex` | `libs/node/device_manager.h` | the `shared_ptr<DeviceSet>` itself, and nothing it points at | `deviceAt`, `deviceSet`, and `publishDeviceSet` | **no**. One pointer copy |
 | 3 | `DeviceManager::processDataMutex_` | `std::shared_mutex` | `libs/node/device_manager.h` | `pd_->ring`'s storage and `pd_->generations` | exclusive: `allocate` and `clear`, in the re-map publish window and in `scan`/`reset`. shared: the recorder accessors, `processImageInfo`, `serializeDump` | **no** |
+| 3b | `ProcessData::publishedMutex` | `std::mutex` | `libs/node/process_data.h` | `pd_->published`, the held copy of the published image, and nothing it points at | `currentImage` and `setPublished`. `setPublished` runs in the re-map publish window and in `scan`/`reset`, outside `processDataMutex_` | **no**. One pointer copy |
 | 4 | `Device::parametersMutex_` | `std::mutex`, held through a `unique_ptr` | `libs/node/device.h` | the *structure* of `parameters_`, appends to the cell arena `cells_`, the mutable non-atomic fields of a cell, and `caSupport_`. **Not** the atomic value | every control-plane parameter read or write. **Not** `value<T>()` or `setValue<T>()` | **no**. It is released for every transfer |
 | 5a | `SoemFieldbusDriver::controlPlane_`, the bus lock | `BusLock`, a reader/writer lock that stops new readers while a writer waits | `libs/comm/control_plane_locks.h` | exclusive: the whole SOEM context `ctx_`. shared: what a scan and a re-map wrote | exclusive: `init`, `scan`, `configureProcessData`, `transitionToState`, `readSii`, `writeSii`, `stop`. shared: every other driver method except `exchangeProcessData` and `slaveState` | **yes**, for one transaction. A scan holds it exclusive for the whole scan |
 | 5b | `SoemFieldbusDriver::controlPlane_`, the drive locks | one `std::mutex` per position | `libs/comm/control_plane_locks.h` | one drive's entry in the slavelist, and that drive's mailbox | `readSdo`, `readSdoComplete`, `writeSdo`, each SDO Info transaction, `readFile`, `writeFile`, `readRegister`, `writeRegister`, the watchdog accessors, `readStates` for each target | **yes**, for one transaction. FoE holds it for the whole transfer |
@@ -204,9 +206,9 @@ SOEM: one frame slot                          SPoE: the connection's mutex
 3. A frame slot is taken last. No holder of a slot waits for another lock, so the slots cannot
    deadlock.
 
-**Three mutexes are outside the chain, because they are leaves.** `currentSetMutex_`,
-`processDataMutex_` and the SPoE connection's mutex are never held while anything else is
-acquired. Nothing orders against them. The control plane takes the SPoE connection's mutex under
+**Four mutexes are outside the chain, because they are leaves.** `currentSetMutex_`,
+`processDataMutex_`, `ProcessData::publishedMutex` and the SPoE connection's mutex are never held
+while anything else is acquired. Nothing orders against them. The control plane takes the SPoE connection's mutex under
 the SPoE bus lock: exclusive in a scan or a re-map, and shared for every other request. A drive's
 exchange thread takes it on its own. It is the one leaf held across bus I/O: one request and its
 reply.
@@ -309,6 +311,25 @@ thousands of records becomes a shared holder for milliseconds, and the exclusive
 `scan` queues behind it. A span is not atomic in any case. Each record describes itself, and a
 lapped record returns `false`.
 
+### 3b. `ProcessData::publishedMutex` — the published image, for readers off the real-time thread
+
+*Type:* `std::mutex`.
+
+`readPdo`, `isOutputMapped`, `pdoSampleSpec` and `stageProcessDataOutputs` use the published image
+off the real-time thread, from an HTTP route, the parameter refresher, the monitoring sampler or a
+procedure. Nothing drains them before a `scan` or a `reset` frees the retained images. So each one
+takes a `shared_ptr` copy from `currentImage()` and holds it while it uses the image. The copy keeps
+the image alive, and a `scan` or a `reset` does not wait for the reader. That is the model of the
+device set: a reference for a reader off the real-time thread, and a raw pointer for the real-time
+thread, which is drained instead.
+
+`currentImage()` answers with no image when the copy is not the image the raw pointer names. That
+is the case while the cycle is paused, and the reader then falls back to SDO, as it did before.
+
+The mutex is held to copy or replace the pointer, and for nothing else. `setPublished` is called
+before the raw pointer is published and before the retained images are freed, outside
+`processDataMutex_`.
+
 ### 4. `Device::parametersMutex_` — the parameter map, never across a transfer
 
 *Type:* `std::mutex`. A `unique_ptr` holds it, and for one reason only: `Device` must stay
@@ -317,7 +338,7 @@ move-constructible for `std::vector<Device>`.
 **The rule that matters: no caller holds it across bus input or output.** Every method that
 transfers takes the mutex, decides what to transfer, **releases it**, transfers, then takes it
 again to commit. The methods are `readParameter`, `writeParameter`, `readObjectComplete`,
-`readAllParameters`, and `initializeParameters`.
+`readParameterValues`, and `initializeParameters`.
 
 That is not a micro-optimisation. A mailbox transfer queues behind the drive's lock and behind a
 scan that holds the bus lock. An FoE file transfer holds the drive's lock for its whole duration of
@@ -562,8 +583,9 @@ with a live driver, because only `remapProcessImage` publishes an image and it n
 memory ordering establishes that, and the real-time thread has no safe way to check it directly.
 
 `generations` **retains** every published image until the next `scan()` or `reset()`, which clear it
-with the cycle already drained. So a lock-free reader can never dereference a freed image after a
-re-map republishes.
+with the cycle already drained. So the real-time thread can never dereference a freed image after a
+re-map republishes. A reader off the real-time thread is not drained, so it holds the image itself,
+through `currentImage()`.
 
 ### The parameter cell
 
@@ -699,7 +721,8 @@ Each item below must stay true. Something in the code relies on each one today.
    read it and may drive its device; the transfer fails on the bus rather than in memory. On the
    real-time thread the drain takes the place of the handle, so a task must not cache a pointer
    across cycles.
-7. **Every reader of `pd_->ring` or `pd_->generations` holds `processDataMutex_` shared.**
+7. **Every reader of `pd_->ring` or `pd_->generations` holds `processDataMutex_` shared.** A reader
+   of the published image off the real-time thread holds a copy from `currentImage()` instead.
 8. **`pauseCycle()`, through `stopExchange()`, precedes every mutation of these: the IOmap, the ring
    storage, `publishedSet_`, and the `parameters_` map of a device.** A cyclic task reads the last
    two, so the pause is not only about the IOmap.

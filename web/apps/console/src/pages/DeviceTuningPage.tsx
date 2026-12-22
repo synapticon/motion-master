@@ -105,7 +105,7 @@ export default function DeviceTuningPage() {
       const objects = [...GAINS.position, ...GAINS.velocity, ...LIMITS];
       const results = await Promise.allSettled(
         objects.map((o) =>
-          api.readParameter(slavePosition, o.index, o.subindex).then((r) => r.data),
+          api.readDeviceParameter(slavePosition, o.index, o.subindex).then((r) => r.data),
         ),
       );
       const values = new Map<string, number | 'missing' | string>();

@@ -21,6 +21,7 @@
 
 #include "comm/fieldbus_driver.h"
 #include "node/device_parameter.h"
+#include "node/mailbox_error.h"
 #include "node/pdo_mapping.h"
 
 namespace mm::node {
@@ -111,7 +112,7 @@ struct ObjectValues {
 /// - *the parameter index:* @c initializeParameters, @c hasParameters, @c findParameter,
 ///   @c parameter, @c parametersOrdered, @c parameterValue
 /// - *one parameter over the bus:* @c readParameter, @c writeParameter, @c readObjectComplete,
-///   @c readAllParameters
+///   @c readParameterValues
 /// - *inside a cycle, no lock:* @c value<T>, @c setValue<T>, @c exchangesProcessData
 /// - *process data:* @c readFlatPdoMapping, @c flatPdoMapping, @c readPdoMapping, @c
 /// writePdoMapping
@@ -236,7 +237,8 @@ class Device {
   /// @brief Whether the device exchanges process data and the object is in its outputs.
   ///
   /// Then the RT loop sends the object's cell every cycle, so a value that reaches the device by
-  /// another path is overwritten on the next cycle unless the cell holds it too.
+  /// another path is overwritten on the next cycle unless the cell holds it too. Not for the RT
+  /// thread, because it takes a lock to hold the published image.
   bool isOutputMapped(uint16_t index, uint8_t subindex) const;
 
   /// @brief The AL state of the device, from the driver's cached AL status.
@@ -245,25 +247,29 @@ class Device {
   /// @brief Reads an object dictionary entry from the device (CoE SDO upload).
   ///
   /// Raw SDO read with no cache or PDO awareness — for the typed, PDO-aware path use
-  /// @c readParameter instead.
+  /// @c readParameter instead. A device without a mailbox, in INIT or BOOT, is refused before
+  /// anything is sent.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
-  /// @return The bytes transferred on success, or an error string if the mailbox transfer fails.
-  std::expected<std::vector<uint8_t>, std::string> readSdo(uint16_t index, uint8_t subindex) const;
+  /// @return The bytes transferred, or why not: @c MailboxErrorKind::kNoMailbox, or
+  ///         @c MailboxErrorKind::kFailed with the driver's message.
+  std::expected<std::vector<uint8_t>, MailboxError> readSdo(uint16_t index, uint8_t subindex) const;
 
   /// @brief Writes an object dictionary entry to the device (CoE SDO download).
   ///
   /// Raw SDO write with no cache or PDO awareness — for the typed, PDO-aware path use
-  /// @c writeParameter instead. Requires the device to be in PREOP, SAFEOP, or OP (mailbox
-  /// communication active).
+  /// @c writeParameter instead. A device without a mailbox, in INIT or BOOT, is refused before
+  /// anything is sent. The bytes are sent unchanged. After a successful download a @c Synced cached
+  /// value of the object becomes @c Stale, because the device may now hold something else.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
-  /// @param data      Bytes to write; size must match the object's length.
-  /// @return Void on success, or an error string if the mailbox transfer fails.
-  std::expected<void, std::string> writeSdo(uint16_t index, uint8_t subindex,
-                                            std::span<const uint8_t> data) const;
+  /// @param data      Bytes to write.
+  /// @return Nothing, or why not: @c MailboxErrorKind::kNoMailbox, or
+  ///         @c MailboxErrorKind::kFailed with the driver's message.
+  std::expected<void, MailboxError> writeSdo(uint16_t index, uint8_t subindex,
+                                             std::span<const uint8_t> data);
 
   /// @brief Reads a file from this device via File over EtherCAT (FoE).
   ///
@@ -342,10 +348,11 @@ class Device {
   ///
   /// @param readValues        When @c true, follow up each entry with an SDO upload.
   /// @param useCompleteAccess  When @c true, use CoE Complete Access for multi-subindex objects.
-  /// @return Void on success, or an error string if the object dictionary enumeration
-  ///         itself fails (the slave does not support SDO Info, or all retries timed out).
-  std::expected<void, std::string> initializeParameters(bool readValues = false,
-                                                        bool useCompleteAccess = true);
+  /// @return Void on success. @c kNoMailbox when the device supports CoE and is in INIT or BOOT,
+  ///         and then nothing is sent. @c kFailed when the enumeration itself fails: the slave
+  ///         does not support SDO Info, or all retries timed out.
+  std::expected<void, MailboxError> initializeParameters(bool readValues = false,
+                                                         bool useCompleteAccess = true);
 
   /// @brief Reads the device's PDO mapping from its assignment and mapping objects.
   ///
@@ -534,9 +541,10 @@ class Device {
   ///
   /// @param useCompleteAccess  When @c true, use CoE Complete Access for multi-subindex objects
   ///                           read over the mailbox.
-  /// @return Void on success (the always-taken best-effort path), or an error string if the
-  ///         device has no parameters loaded yet (call @c initializeParameters first).
-  std::expected<void, std::string> readAllParameters(bool useCompleteAccess = true);
+  /// @return Void on success, also when the device has no parameters and nothing is read.
+  ///         @c kNoMailbox when the device supports CoE and is in INIT or BOOT, and then nothing
+  ///         is read.
+  std::expected<void, MailboxError> readParameterValues(bool useCompleteAccess = true);
 
   /// @brief Reads every readable sub-entry of one object and returns the decoded values.
   ///
@@ -547,7 +555,7 @@ class Device {
   /// first grouped read and remembered for the device's lifetime (the EEPROM capability hint is
   /// not consulted; see @c CompleteAccessSupport). Any CA fallthrough — unsupported slave,
   /// ineligible layout, single-subindex object, @p useCompleteAccess off — reads
-  /// subindex-by-subindex via @c readParameter. Like @c readAllParameters, a CA upload is skipped
+  /// subindex-by-subindex via @c readParameter. Like @c readParameterValues, a CA upload is skipped
   /// while any sub-entry is served by the live process image, so the per-subindex path can read
   /// it from the image instead of the mailbox.
   ///
@@ -563,16 +571,15 @@ class Device {
 
   /// @brief Writes a parameter value, always updating the cache first.
   ///
-  /// @p value is coerced into the parameter's declared data type and stored in the cache
-  /// (the cache is the source of truth). Then, in order:
+  /// @p value is converted to the parameter's declared data type. Then, in order:
   /// - exchanging (SAFEOP/OP) with process-image access injected and the object output-mapped:
-  ///   the value is staged into the output image (sent next cycle), marked @c SyncState::Synced,
-  ///   and the call returns — no SDO download.
-  /// - online: the value is encoded and downloaded via SDO. On success the parameter is
-  ///   marked @c SyncState::Synced; on download failure it is marked @c SyncState::Pending
-  ///   and the error is returned.
-  /// - offline: the parameter is marked @c SyncState::Pending and the call succeeds — the
-  ///   edit lives in the cache until the device comes back online and it is re-written.
+  ///   the value is stored in the cell, which the RT loop sends on the next cycle, marked
+  ///   @c SyncState::Synced, and the call returns. No SDO download.
+  /// - no mailbox: the value is stored in the cell and marked @c SyncState::Pending, and the call
+  ///   succeeds. Nothing sends it later.
+  /// - otherwise: the value is downloaded by SDO, and stored in the cell only when the download
+  ///   succeeds, marked @c SyncState::Synced. On a failed download the cell keeps its value, is
+  ///   marked as @c DeviceParameter::markStale says, and the error is returned.
   ///
   /// @param index     CoE object index.
   /// @param subindex  CoE object subindex.
@@ -832,13 +839,14 @@ class Device {
   /// @c parametersMutex_. A per-entry failure is logged and marks the entry @c SyncState::Stale,
   /// which @c publishParameters turns into @c Stale on a cell that has a value and @c Unknown on a
   /// new one.
-  void readParameterValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess);
+  void readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useCompleteAccess);
 
-  /// @brief Marks a parameter after a failed read (see @c DeviceParameter::markReadFailed).
+  /// @brief Marks a parameter after a failed read or write (see
+  /// @c DeviceParameter::markStale).
   ///
   /// Takes @c parametersMutex_. Does nothing when the object is gone or its data type is no longer
-  /// @p declaredType, because the map was replaced during the read.
-  void markReadFailed(uint16_t index, uint8_t subindex, uint16_t declaredType);
+  /// @p declaredType, because the map was replaced during the transfer.
+  void markTransferFailed(uint16_t index, uint8_t subindex, uint16_t declaredType);
 
   /// @brief Reports what a read of a subindex above its object's stated count did, and returns
   ///        whether the rest of that object is still worth asking for.
@@ -859,7 +867,7 @@ class Device {
   /// @brief Reads one multi-subindex object into the parameter map with a single Complete Access
   ///        upload, taking @c parametersMutex_ itself and releasing it across the transfer.
   ///
-  /// Shared by @c readAllParameters (bulk refresh) and @c readObject (grouped point read), which
+  /// Shared by @c readParameterValues (bulk refresh) and @c readObject (grouped point read), which
   /// previously held the lock across the upload each in their own copy of this logic. Three phases:
   /// decide under the lock (CA enabled, entries present and eligible, no subindex better served by
   /// the live process image), upload with the lock released, then re-find the entries and decode
@@ -942,13 +950,13 @@ class Device {
   // refreshes cached values, the sampler reads them) racing the control-plane thread.
   //
   // **Never held across bus I/O.** Every method that reads or writes the bus — readParameter,
-  // writeParameter, readObjectComplete, readAllParameters, initializeParameters — takes it, decides
-  // what to transfer, releases it for the transfer, and re-takes it to commit. That is not a
-  // micro-optimisation: a mailbox transfer queues behind the driver's control-plane mutex, which an
-  // FoE file transfer holds for its whole multi-second duration, so a lock held across "one mailbox
-  // round-trip" is in fact held for as long as any unrelated bus traffic takes. With a background
-  // parameter refresh and a user on the FoE page — the ordinary configuration, not a rare one —
-  // that stalled every cached read of the device.
+  // writeParameter, readObjectComplete, readParameterValues, initializeParameters — takes it,
+  // decides what to transfer, releases it for the transfer, and re-takes it to commit. That is not
+  // a micro-optimisation: a mailbox transfer queues behind the driver's control-plane mutex, which
+  // an FoE file transfer holds for its whole multi-second duration, so a lock held across "one
+  // mailbox round-trip" is in fact held for as long as any unrelated bus traffic takes. With a
+  // background parameter refresh and a user on the FoE page — the ordinary configuration, not a
+  // rare one — that stalled every cached read of the device.
   //
   // The rule this imposes on callers: a DeviceParameter* must never be carried across the release,
   // because initializeParameters replaces the whole map. Re-find after the transfer, and treat a
@@ -1038,6 +1046,6 @@ void to_json(nlohmann::json& j, const Device& d);
 /// @param device  Target device; must have mailbox communication active (PREOP+).
 /// @return The number of configured-list subindices written, or an error string naming
 ///         the slot(s) whose write to @c 0xF030 failed.
-std::expected<int, std::string> reconcileDetectedModules(const Device& device);
+std::expected<int, std::string> reconcileDetectedModules(Device& device);
 
 }  // namespace mm::node

@@ -414,12 +414,17 @@ export interface UserCacheFile {
 }
 
 /** Summary of one on-disk parameter-cache file (its identity, size, and count). */
-export interface ParameterCacheEntry {
+export interface ParameterCacheFile {
   /**
    * Opaque key addressing this cache file in the download/delete endpoints ("<vendor>-<product>-<version>", the version reduced to URL-safe characters). Use it verbatim — do not construct it client-side.
    * @example "000022d2-00000201-v5.6.6"
    */
   id: string;
+  /**
+   * The name of the file in the cache directory. Use it, for example, as the name of a downloaded copy.
+   * @example "parameters-000022d2-00000201-v5.6.6.json"
+   */
+  fileName: string;
   /**
    * EtherCAT vendor ID (0x22D2 = Synapticon).
    * @example 8914
@@ -2583,12 +2588,12 @@ export interface DeviceParameter {
    */
   objectCode: number;
   /**
-   * ETG.1020 data type code (e.g. 7 = UNSIGNED32)
+   * The data type code that the device declares, such as 7 for UNSIGNED32. `GET /api/meta/object-data-types` lists the codes that the server knows.
    * @example 4
    */
   dataType: number;
   /**
-   * Symbolic name of the data type (resolved server-side from `dataType`)
+   * The name of `dataType` from `GET /api/meta/object-data-types`. A code that the list does not hold gives "UNKNOWN". So does a code from 0x0800 to 0x0FFF, the Enumerated Data Type Area of ETG.1000.6: each such code is an enumeration that the device defines for itself.
    * @example "INTEGER32"
    */
   dataTypeName: string;
@@ -2671,7 +2676,7 @@ export interface DeviceParameter {
    */
   esiFile?: string;
   /**
-   * Freshness of `value` relative to the device. `synced` — matches the device (last successful read or write); `pending` — set locally while offline or after a failed write, not yet confirmed on the device; `stale` — came from an earlier read or write, and the latest read of the object failed; `unknown` — never read, `value` is the type-appropriate default. A failed read turns `synced` into `stale` and keeps the value. It leaves `unknown` and `pending` unchanged. The next successful read sets `synced` again.
+   * Freshness of `value` relative to the device. `synced` — matches the device (last successful read or write); `pending` — set locally while the device had no mailbox, not confirmed on the device; `stale` — came from an earlier read or write and may no longer match the device: the latest read or write of the object failed, or a raw SDO write changed it; `unknown` — never read, `value` is the type-appropriate default. A failed read or write, or a raw SDO write, turns `synced` into `stale` and keeps the value. It leaves `unknown` and `pending` unchanged. The next successful read or write sets `synced` again.
    * @example "synced"
    */
   syncState: "unknown" | "synced" | "pending" | "stale";

@@ -7,7 +7,7 @@ therefore never hardcode a URL or verb -- they name the operationId straight out
 of the spec the server itself is serving:
 
     client.call("init", body={"driver": "soem", "networkAdapter": "eth0"})
-    client.call("sdoUpload", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
+    client.call("readSdo", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
 
 Reading the spec from the live server (rather than a file in this repo) means
 the client is standalone -- no source checkout needed -- and always matches the
@@ -189,6 +189,11 @@ _LADDER = [AlState.INIT, AlState.PREOP, AlState.SAFEOP, AlState.OP]
 def _path(position, **more):
     """Return the path parameters that address the device at `position`, plus any others."""
     return {"slavePosition": position, **more}
+
+
+def _flag(value: bool) -> str:
+    """Return a boolean query value in the spelling of the API, `true` or `false`."""
+    return "true" if value else "false"
 
 
 def _file_path(position, name):
@@ -867,30 +872,31 @@ class MotionMasterClient:
         """Remove a file from the user cache (deleteUserCacheFile)."""
         self.call("deleteUserCacheFile", path=_user_cache_path(path))
 
-    def list_parameter_cache_entries(self):
-        """Return the entries of the parameter cache (listParameterCacheEntries).
+    def list_parameter_cache_files(self):
+        """Return the files of the parameter cache (listParameterCacheFiles), sorted by id.
 
-        Each entry is one object dictionary per vendor, product and firmware version, which a scan
-        of such a device reads from the cache instead of from the device.
+        Each file holds the object dictionary of one vendor, product and firmware version, which a
+        scan of such a device reads from the cache instead of from the device.
         """
-        return self.call("listParameterCacheEntries").json()
+        return self.call("listParameterCacheFiles").json()
 
-    def read_parameter_cache_entry(self, id, format="json"):
-        """Read one entry of the parameter cache (getParameterCache).
+    def read_parameter_cache_file(self, id, format="json"):
+        """Read one file of the parameter cache (getParameterCacheFile).
 
-        `id` is the one that list_parameter_cache_entries() gives. `format` says what to return:
+        `id` is the one that list_parameter_cache_files() gives. `format` says what to return:
         "json", the parsed file (the default), or "bytes", the file as the server keeps it.
         """
         if format not in ("json", "bytes"):
             raise ValueError(f"format must be json or bytes, not {format!r}")
-        return _decode(self.call("getParameterCache", path={"id": id}), format)
+        return _decode(self.call("getParameterCacheFile", path={"id": id}), format)
 
-    def remove_parameter_cache_entry(self, id):
-        """Remove one entry of the parameter cache (deleteParameterCache).
+    def remove_parameter_cache_file(self, id):
+        """Remove one file of the parameter cache (deleteParameterCacheFile).
 
-        The next scan of such a device reads its object dictionary from the device again.
+        A device that already has its parameter list keeps it. Such a device reads its object
+        dictionary from the device again at the next scan or initialize_parameters().
         """
-        self.call("deleteParameterCache", path={"id": id})
+        self.call("deleteParameterCacheFile", path={"id": id})
 
     def run_auto_tuning(self, request):
         """Run one function of the auto-tuning program of the server (runAutoTuning).
@@ -924,6 +930,29 @@ class MotionMasterClient:
         """
         return self.call("getDeviceParameters", path=_path(position)).json()
 
+    def initialize_parameters(self, position, read_values=False):
+        """Build the parameter list of a device again and return it (initializeDeviceParameters).
+
+        The definitions come from the parameter cache, or from a read of the object dictionary.
+        With read_values, the server also reads the value of every entry. The device must be in
+        PREOP, SAFEOP or OP.
+        """
+        return self.call(
+            "initializeDeviceParameters",
+            path=_path(position),
+            query={"readValues": _flag(read_values)},
+        ).json()
+
+    def read_parameter_values(self, position):
+        """Read the value of every parameter of a device (readDeviceParameterValues).
+
+        Return the list, which stays as it is otherwise. A PDO-mapped entry comes from the process
+        image while the device exchanges process data, and every other entry is read by SDO. An
+        entry that fails to read keeps its value, and its syncState says so. The device must be in
+        PREOP, SAFEOP or OP and must have a parameter list.
+        """
+        return self.call("readDeviceParameterValues", path=_path(position)).json()
+
     def hardware_description(self, position):
         """Return the .hardware_description of a device, parsed (getDeviceHardwareDescription)."""
         return self.call("getDeviceHardwareDescription", path=_path(position)).json()
@@ -938,7 +967,7 @@ class MotionMasterClient:
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("readParameter", path=path).json()["value"]
+        return self.call("readDeviceParameter", path=path).json()["value"]
 
     def write_value(self, position: int, obj: ObjectAddress[_T], value: _T) -> _T:
         """Write one object, converted by the server to its data type, and return the value read back.
@@ -948,21 +977,21 @@ class MotionMasterClient:
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("writeParameter", path=path, body={"value": value}).json()["value"]
+        return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
 
     def read_sdo(self, position, index, subindex):
-        """Return the raw bytes of one object, read with an SDO upload (sdoUpload).
+        """Return the raw bytes of one object, read with an SDO upload (readSdo).
 
         read_value() decodes the value by its data type instead, and int.from_bytes(data, "little")
         turns bytes into an integer.
         """
         path = _path(position, index=index, subindex=subindex)
-        return bytes(self.call("sdoUpload", path=path).json()["data"])
+        return bytes(self.call("readSdo", path=path).json()["data"])
 
     def write_sdo(self, position, index, subindex, data):
         """Write raw bytes, a bytes object or a list of ints, to one object with an SDO download."""
         path = _path(position, index=index, subindex=subindex)
-        self.call("sdoDownload", path=path, body={"data": list(data)})
+        self.call("writeSdo", path=path, body={"data": list(data)})
 
     def list_files(self, position):
         """Return the files on a device (listDeviceFiles), each with the size the device reports.

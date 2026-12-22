@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   await client.ensureState(AlState.PREOP, { positions: [slave] });
 
   const query = cache ? { source: 'cache' as const } : undefined;
-  const p = (await client.api.readParameter(slave, index, subindex, query)).data;
+  const p = (await client.api.readDeviceParameter(slave, index, subindex, query)).data;
   console.log(
     `slave ${slave} ${objectAddressText(p.index, p.subindex)} ` +
       `${p.name} (${p.dataTypeName}) = ` +

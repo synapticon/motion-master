@@ -331,10 +331,13 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
     case mm::node::ParameterError::Kind::kUnknownParameter:
       return "404 Not Found";
     case mm::node::ParameterError::Kind::kInvalidValue:
+    case mm::node::ParameterError::Kind::kNotReadable:
+    case mm::node::ParameterError::Kind::kNotWritable:
       return "400 Bad Request";
     case mm::node::ParameterError::Kind::kTransferFailed:
       return "500 Internal Server Error";
     case mm::node::ParameterError::Kind::kNoMailbox:
+    case mm::node::ParameterError::Kind::kNoParameters:
       return "409 Conflict";
   }
   return "500 Internal Server Error";
@@ -347,8 +350,8 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
 // Parses the "value" field of a smart parameter-write body into a DeviceParameterValue. The exact
 // numeric width does not matter here — DeviceManager::writeDeviceParameter converts the value to
 // the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
-// becomes int64/uint64, a real becomes double, a string stays a string, and an array becomes a byte
-// vector.
+// becomes int64/uint64, a real becomes double, a string stays a string, and an array of whole
+// numbers from 0 to 255 becomes a byte vector.
 std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
     const nlohmann::json& v) {
   if (v.is_number_unsigned()) {
@@ -367,7 +370,18 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
     return mm::node::DeviceParameterValue{v.get<std::string>()};
   }
   if (v.is_array()) {
-    return mm::node::DeviceParameterValue{v.get<std::vector<uint8_t>>()};
+    // Each element is checked, because a bare conversion writes 300 as 44 and 1.5 as 1.
+    std::vector<uint8_t> bytes;
+    bytes.reserve(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      const auto byte = mm::core::wholeNumberUpTo(v[i], 255);
+      if (!byte) {
+        return std::unexpected(std::format(
+            "value[{}] is {}; each byte must be a whole number from 0 to 255", i, v[i].dump()));
+      }
+      bytes.push_back(static_cast<uint8_t>(*byte));
+    }
+    return mm::node::DeviceParameterValue{std::move(bytes)};
   }
   return std::unexpected<std::string>("unsupported value type; expected number, string, or array");
 }
@@ -712,8 +726,12 @@ void HttpServer::run() {
   });
 
   router.get("/api/network-adapters", [](const mm::api::Request& req) {
+    const auto wiredOnly = req.queryFlag("wiredOnly");
+    if (!wiredOnly) {
+      return mm::api::badRequest(wiredOnly.error());
+    }
     auto networkAdapters = mm::comm::enumerateNetworkAdapters();
-    if (req.query("wiredOnly") == "true") {
+    if (*wiredOnly) {
       std::erase_if(networkAdapters, [](const mm::comm::NetworkAdapter& a) { return !a.wired; });
     }
     return mm::api::json(nlohmann::json(networkAdapters));
@@ -1834,38 +1852,39 @@ void HttpServer::run() {
                if (!position || !index || !subindex) {
                  return mm::api::badRequest("slavePosition, index and subindex must be numbers");
                }
-               return withDeviceOr404(deviceManager_, *position, [&](mm::node::Device& device) {
-                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                   auto r = device.readSdo(*index, *subindex);
-                   if (!r) {
-                     return std::unexpected(r.error());
-                   }
-                   return nlohmann::json{{"data", *r}};
-                 });
-               });
+               return mm::api::timed(
+                   [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+                     auto bytes = deviceManager_.readDeviceSdo(*position, *index, *subindex);
+                     if (!bytes) {
+                       return std::unexpected(std::move(bytes.error()));
+                     }
+                     return nlohmann::json{{"data", *bytes}};
+                   },
+                   parameterErrorStatus);
              });
 
-  router.put("/api/devices/:slavePosition/sdo/:index/:subindex",
-             [this](const mm::api::Request& req) -> mm::api::Response {
-               auto position = req.parameterAs<uint16_t>("slavePosition");
-               auto index = req.parameterAs<uint16_t>("index");
-               auto subindex = req.parameterAs<uint8_t>("subindex");
-               if (!position || !index || !subindex) {
-                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-               }
-               auto data = parseByteArrayBody(req.body());
-               if (!data) {
-                 return mm::api::badRequest(data.error());
-               }
-               return withDeviceOr404(deviceManager_, *position, [&](mm::node::Device& device) {
-                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                   if (auto r = device.writeSdo(*index, *subindex, *data); !r) {
-                     return std::unexpected(r.error());
-                   }
-                   return nlohmann::json{{"ok", true}};
-                 });
-               });
-             });
+  router.put(
+      "/api/devices/:slavePosition/sdo/:index/:subindex",
+      [this](const mm::api::Request& req) -> mm::api::Response {
+        auto position = req.parameterAs<uint16_t>("slavePosition");
+        auto index = req.parameterAs<uint16_t>("index");
+        auto subindex = req.parameterAs<uint8_t>("subindex");
+        if (!position || !index || !subindex) {
+          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+        }
+        auto data = parseByteArrayBody(req.body());
+        if (!data) {
+          return mm::api::badRequest(data.error());
+        }
+        return mm::api::timed(
+            [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+              if (auto r = deviceManager_.writeDeviceSdo(*position, *index, *subindex, *data); !r) {
+                return std::unexpected(std::move(r.error()));
+              }
+              return nlohmann::json{{"ok", true}};
+            },
+            parameterErrorStatus);
+      });
 
   // EtherCAT defines no directory service, so this is the SOMANET `fs-getlist` pseudo-file read
   // over FoE and parsed by the server; a device that is not a SOMANET drive is refused rather than
@@ -2043,13 +2062,16 @@ void HttpServer::run() {
                if (!position) {
                  return mm::api::badRequest("slavePosition must be a number");
                }
+               const auto live = req.queryFlag("live");
+               if (!live) {
+                 return mm::api::badRequest(live.error());
+               }
                if (!deviceManager_.hasDevice(*position)) {
                  return noDevice(*position);
                }
                return mm::api::timed(
                    [&]() -> std::expected<nlohmann::json, std::string> {
-                     const bool live = req.query("live") == "true";
-                     auto view = mm::node::readConfigFile(deviceManager_, *position, live);
+                     auto view = mm::node::readConfigFile(deviceManager_, *position, *live);
                      if (!view) {
                        return std::unexpected(view.error());
                      }
@@ -2123,20 +2145,27 @@ void HttpServer::run() {
                 if (!deviceManager_.hasDevice(*position)) {
                   return noDevice(*position);
                 }
-                const auto readValues = req.query("readValues").value_or("");
-                const bool withValues = readValues == "true" || readValues == "1";
-                return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                  if (auto r = deviceManager_.initializeDeviceParameters(*position, withValues);
-                      !r) {
-                    return std::unexpected(r.error());
-                  }
-                  // Resolved again rather than reused: the read above may have re-enumerated.
-                  const auto device = deviceManager_.deviceAt(*position);
-                  if (!device) {
-                    return mm::node::deviceNotFound(*position);
-                  }
-                  return nlohmann::json(device->parametersOrdered());
-                });
+                const auto readValues = req.queryFlag("readValues");
+                if (!readValues) {
+                  return mm::api::badRequest(readValues.error());
+                }
+                const bool withValues = *readValues;
+                return mm::api::timed(
+                    [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+                      if (auto r = deviceManager_.initializeDeviceParameters(*position, withValues);
+                          !r) {
+                        return std::unexpected(std::move(r.error()));
+                      }
+                      // Resolved again rather than reused: the read above may have re-enumerated.
+                      const auto device = deviceManager_.deviceAt(*position);
+                      if (!device) {
+                        return std::unexpected(
+                            mm::node::ParameterError{mm::node::ParameterError::Kind::kUnknownDevice,
+                                                     mm::node::deviceNotFound(*position).error()});
+                      }
+                      return nlohmann::json(device->parametersOrdered());
+                    },
+                    parameterErrorStatus);
               });
 
   router.post("/api/devices/:slavePosition/parameters/read",
@@ -2148,17 +2177,22 @@ void HttpServer::run() {
                 if (!deviceManager_.hasDevice(*position)) {
                   return noDevice(*position);
                 }
-                return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                  if (auto r = deviceManager_.readAllDeviceParameters(*position); !r) {
-                    return std::unexpected(r.error());
-                  }
-                  // Resolved again rather than reused: the read above may have re-enumerated.
-                  const auto device = deviceManager_.deviceAt(*position);
-                  if (!device) {
-                    return mm::node::deviceNotFound(*position);
-                  }
-                  return nlohmann::json(device->parametersOrdered());
-                });
+                return mm::api::timed(
+                    [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+                      if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
+                        return std::unexpected(std::move(r.error()));
+                      }
+                      // The read above returns no list. After a rescan during the read, this is
+                      // the device of the new set, and the answer shows its list.
+                      const auto device = deviceManager_.deviceAt(*position);
+                      if (!device) {
+                        return std::unexpected(
+                            mm::node::ParameterError{mm::node::ParameterError::Kind::kUnknownDevice,
+                                                     mm::node::deviceNotFound(*position).error()});
+                      }
+                      return nlohmann::json(device->parametersOrdered());
+                    },
+                    parameterErrorStatus);
               });
 
   router.get("/api/devices/:slavePosition/parameters",
@@ -2172,25 +2206,35 @@ void HttpServer::run() {
                });
              });
 
-  router.get("/api/devices/:slavePosition/parameters/:index/:subindex",
-             [this](const mm::api::Request& req) -> mm::api::Response {
-               auto position = req.parameterAs<uint16_t>("slavePosition");
-               auto index = req.parameterAs<uint16_t>("index");
-               auto subindex = req.parameterAs<uint8_t>("subindex");
-               if (!position || !index || !subindex) {
-                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-               }
-               // ?source=cache serves the cached value with no bus I/O; anything else (including an
-               // absent source) is the smart "auto" read that refreshes from the live PDO image or
-               // an SDO upload. The routing itself lives in Device::readParameter.
-               const bool refreshFromBus = req.query("source").value_or("") != "cache";
-               return mm::api::timed(
-                   [&] {
-                     return deviceManager_.deviceParameterView(*position, *index, *subindex,
-                                                               refreshFromBus);
-                   },
-                   parameterErrorStatus);
-             });
+  router.get(
+      "/api/devices/:slavePosition/parameters/:index/:subindex",
+      [this](const mm::api::Request& req) -> mm::api::Response {
+        auto position = req.parameterAs<uint16_t>("slavePosition");
+        auto index = req.parameterAs<uint16_t>("index");
+        auto subindex = req.parameterAs<uint8_t>("subindex");
+        if (!position || !index || !subindex) {
+          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+        }
+        // Any other value is refused, because a misspelt "cache" read as "auto" would read
+        // the bus without a word. An absent or empty source is "auto".
+        const std::string source = req.query("source").value_or("auto");
+        if (source != "auto" && source != "cache") {
+          return mm::api::badRequest("'source' must be auto or cache");
+        }
+        // The cache path touches no bus, so it carries no fieldbus time.
+        if (source == "cache") {
+          const auto cached =
+              deviceManager_.deviceParameterView(*position, *index, *subindex, false);
+          if (!cached) {
+            return mm::api::error(std::string(parameterErrorStatus(cached.error())),
+                                  cached.error().message);
+          }
+          return mm::api::json(nlohmann::json(*cached));
+        }
+        return mm::api::timed(
+            [&] { return deviceManager_.deviceParameterView(*position, *index, *subindex, true); },
+            parameterErrorStatus);
+      });
 
   router.put("/api/devices/:slavePosition/parameters/:index/:subindex",
              [this](const mm::api::Request& req) -> mm::api::Response {
@@ -2515,15 +2559,15 @@ void HttpServer::run() {
   router.get("/api/parameter-cache/:id", [this](const mm::api::Request& req) -> mm::api::Response {
     auto raw = deviceManager_.parameterCache().readRaw(req.parameter("id"));
     if (!raw) {
-      return mm::api::notFound("no cache entry with that id");
+      return mm::api::notFound(raw.error());
     }
     // The file is JSON; served verbatim so a client can save it as-is.
     return mm::api::bytes("application/json", std::string(raw->begin(), raw->end()));
   });
 
   router.del("/api/parameter-cache/:id", [this](const mm::api::Request& req) -> mm::api::Response {
-    if (!deviceManager_.parameterCache().remove(req.parameter("id"))) {
-      return mm::api::notFound("no cache entry with that id");
+    if (auto removed = deviceManager_.parameterCache().remove(req.parameter("id")); !removed) {
+      return mm::api::notFound(removed.error());
     }
     return mm::api::statusOnly("204 No Content");
   });

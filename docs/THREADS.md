@@ -323,6 +323,7 @@ order.
 | `DeviceManager::busOperationMutex_` | `libs/node/device_manager.h` | A token over an *activity*: one control-plane operation drives the bus at a time |
 | `DeviceManager::currentSetMutex_` | `libs/node/device_manager.h` | The published `shared_ptr<DeviceSet>` itself, held for one pointer copy. Device lifetime is the refcount's job |
 | `DeviceManager::processDataMutex_` | `libs/node/device_manager.h` | The recorder ring's storage and the retained image generations, against `allocate` and `clear` |
+| `ProcessData::publishedMutex` | `libs/node/process_data.h` | The held copy of the published image that `currentImage()` hands to a reader off the real-time thread, held for one pointer copy |
 | `Device::parametersMutex_` | `libs/node/device.h` | The per-device parameter map's structure, and its entries' non-atomic fields. Not the cell |
 | `GameLoop::period_` | `apps/motion_master/game_loop.h` | The live cycle period. The one cross-thread write *into* the real-time loop |
 | `MonitoringManager::mutex_` and `cv_` | `libs/node/monitoring_manager.h` | The monitoring registry and the sampling schedule |

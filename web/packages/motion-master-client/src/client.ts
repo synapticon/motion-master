@@ -29,7 +29,7 @@ import type {
   HrdRecording,
   IcMuRestoreFile,
   IntegroVariant,
-  ParameterCacheEntry,
+  ParameterCacheFile,
   ProcedureRequest,
   ProcedureSnapshot,
   SlaveInformationInterface,
@@ -267,7 +267,7 @@ function throwingFetch(customFetch?: typeof fetch): typeof fetch {
 export class MotionMasterClient {
   /**
    * The generated HTTP API client. Flat method surface: `client.api.getVersion()`,
-   * `client.api.scan()`, `client.api.sdoUpload(...)`, ...
+   * `client.api.scan()`, `client.api.readSdo(...)`, ...
    */
   readonly api: Api;
 
@@ -377,6 +377,31 @@ export class MotionMasterClient {
     return (await this.api.getDeviceParameters(slavePosition)).data;
   }
 
+  /**
+   * Builds the parameter list of a device again and returns it (`initializeDeviceParameters`). The
+   * definitions come from the parameter cache, or from a read of the object dictionary. With
+   * `readValues`, the server also reads the value of every entry. The device must be in PREOP,
+   * SAFEOP or OP.
+   */
+  async initializeParameters(
+    slavePosition: number,
+    options: { readValues?: boolean } = {},
+  ): Promise<Data<'initializeDeviceParameters'>> {
+    const readValues = options.readValues ?? false;
+    return (await this.api.initializeDeviceParameters(slavePosition, { readValues })).data;
+  }
+
+  /**
+   * Reads the value of every parameter of a device and returns the list
+   * (`readDeviceParameterValues`). The list stays as it is. A PDO-mapped entry comes from the process
+   * image while the device exchanges process data, and every other entry is read by SDO. An entry
+   * that fails to read keeps its value, and its `syncState` says so. The device must be in PREOP,
+   * SAFEOP or OP and must have a parameter list.
+   */
+  async readParameterValues(slavePosition: number): Promise<Data<'readDeviceParameterValues'>> {
+    return (await this.api.readDeviceParameterValues(slavePosition)).data;
+  }
+
   /** Returns the .hardware_description of a device, parsed (`getDeviceHardwareDescription`). */
   async hardwareDescription(slavePosition: number): Promise<Data<'getDeviceHardwareDescription'>> {
     return (await this.api.getDeviceHardwareDescription(slavePosition)).data;
@@ -387,20 +412,24 @@ export class MotionMasterClient {
    * the type of the value: `readValue(1, Cia402.STATUSWORD)` is a `Promise<number>`.
    */
   async readValue<T>(slavePosition: number, address: ObjectAddress<T>): Promise<T> {
-    const response = await this.api.readParameter(slavePosition, address.index, address.subindex);
+    const response = await this.api.readDeviceParameter(
+      slavePosition,
+      address.index,
+      address.subindex,
+    );
     return response.data.value as T;
   }
 
   /**
-   * Writes one object, converted by the server to its data type (`writeParameter`), and returns the
+   * Writes one object, converted by the server to its data type (`writeDeviceParameter`), and returns the
    * value that the server reads back. The server writes a PDO-mapped object of an exchanging device
    * into the process data, and any other object with an SDO download.
    *
    *     await client.writeValue(1, Cia402.TARGET_VELOCITY, 0);
    */
   async writeValue<T>(slavePosition: number, address: ObjectAddress<T>, value: T): Promise<T> {
-    const body = { value: value as Data<'writeParameter'>['value'] };
-    const response = await this.api.writeParameter(
+    const body = { value: value as Data<'writeDeviceParameter'>['value'] };
+    const response = await this.api.writeDeviceParameter(
       slavePosition,
       address.index,
       address.subindex,
@@ -410,21 +439,21 @@ export class MotionMasterClient {
   }
 
   /**
-   * Returns the raw bytes of one object, read with an SDO upload (`sdoUpload`). `readValue()`
+   * Returns the raw bytes of one object, read with an SDO upload (`readSdo`). `readValue()`
    * decodes the value by its data type instead, and `integerFromBytes()` turns bytes into an integer.
    */
   async readSdo(slavePosition: number, index: number, subindex: number): Promise<Uint8Array> {
-    return new Uint8Array((await this.api.sdoUpload(slavePosition, index, subindex)).data.data);
+    return new Uint8Array((await this.api.readSdo(slavePosition, index, subindex)).data.data);
   }
 
-  /** Writes raw bytes to one object with an SDO download (`sdoDownload`). */
+  /** Writes raw bytes to one object with an SDO download (`writeSdo`). */
   async writeSdo(
     slavePosition: number,
     index: number,
     subindex: number,
     data: Uint8Array | readonly number[],
   ): Promise<void> {
-    await this.api.sdoDownload(slavePosition, index, subindex, { data: [...data] });
+    await this.api.writeSdo(slavePosition, index, subindex, { data: [...data] });
   }
 
   /**
@@ -1215,48 +1244,49 @@ export class MotionMasterClient {
   }
 
   /**
-   * Returns the entries of the parameter cache (`listParameterCacheEntries`): one object
-   * dictionary per vendor, product and firmware version, which a scan of such a device reads from
-   * the cache instead of from the device.
+   * Returns the files of the parameter cache (`listParameterCacheFiles`), sorted by `id`. Each
+   * file holds the object dictionary of one vendor, product and firmware version, which a scan of
+   * such a device reads from the cache instead of from the device.
    */
-  async listParameterCacheEntries(
+  async listParameterCacheFiles(
     options: { signal?: AbortSignal } = {},
-  ): Promise<ParameterCacheEntry[]> {
-    return (await this.api.listParameterCacheEntries({ signal: options.signal })).data;
+  ): Promise<ParameterCacheFile[]> {
+    return (await this.api.listParameterCacheFiles({ signal: options.signal })).data;
   }
 
   /**
-   * Reads one entry of the parameter cache (`getParameterCache`), by the `id` that
-   * `listParameterCacheEntries()` gives. `format` says what to return: `'json'`, the parsed file
+   * Reads one file of the parameter cache (`getParameterCacheFile`), by the `id` that
+   * `listParameterCacheFiles()` gives. `format` says what to return: `'json'`, the parsed file
    * (the default), or `'bytes'`, the file as the server keeps it.
    */
-  readParameterCacheEntry(
+  readParameterCacheFile(
     id: string,
     options?: { format?: 'json'; signal?: AbortSignal },
   ): Promise<unknown>;
-  readParameterCacheEntry(
+  readParameterCacheFile(
     id: string,
     options: { format: 'bytes'; signal?: AbortSignal },
   ): Promise<Uint8Array>;
-  async readParameterCacheEntry(
+  async readParameterCacheFile(
     id: string,
     options: { format?: 'json' | 'bytes'; signal?: AbortSignal } = {},
   ): Promise<unknown> {
     const { format = 'json', signal } = options;
     // No response format: the generated client returns the answer with its body unread.
-    const response = await this.api.getParameterCache(id, { format: undefined, signal });
+    const response = await this.api.getParameterCacheFile(id, { format: undefined, signal });
     return decodeBody(response, format);
   }
 
   /**
-   * Removes one entry of the parameter cache (`deleteParameterCache`). The next scan of such a
-   * device reads its object dictionary from the device again.
+   * Removes one file of the parameter cache (`deleteParameterCacheFile`). A device that already has
+   * its parameter list keeps it. Such a device reads its object dictionary from the device again at
+   * the next scan or `initializeParameters()`.
    */
-  async removeParameterCacheEntry(
+  async removeParameterCacheFile(
     id: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
-    await this.api.deleteParameterCache(id, { signal: options.signal });
+    await this.api.deleteParameterCacheFile(id, { signal: options.signal });
   }
 
   /**

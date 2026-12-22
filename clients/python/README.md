@@ -148,6 +148,7 @@ Three values in that column are not states:
 | Script | What it does | AL state |
 | --- | --- | --- |
 | `read-parameter.py` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.py` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.py` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
 | `read-all-parameters.py` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.py` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
@@ -230,7 +231,7 @@ the path parameters as `path`, a JSON body as `body`, and the query string as `q
 
 ```python
 client.call("init", body={"driver": "soem", "networkAdapter": "eth0"})
-client.call("sdoUpload", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
+client.call("readSdo", path={"slavePosition": 1, "index": 0x6041, "subindex": 0})
 ```
 
 ## Helpers
@@ -275,8 +276,8 @@ client.ensure_state(AlState.PREOP, positions=[1])  # scans when needed, then mov
 - `read_hrd_recording(position, data, format="json")` reads the high resolution data recording that
   the `hrd-streaming` procedure left on a drive, decoded as `data` says (`"encoder-raw"` or
   `"system-identification"`). It returns the recording, or CSV text with `format="csv"`.
-- `list_parameter_cache_entries()`, `read_parameter_cache_entry(id, format="json")` and
-  `remove_parameter_cache_entry(id)` manage the parameter cache, the object dictionaries that a scan
+- `list_parameter_cache_files()`, `read_parameter_cache_file(id, format="json")` and
+  `remove_parameter_cache_file(id)` manage the parameter cache, the object dictionaries that a scan
   reads from the cache instead of from a device. `server_log()` returns the log of the server as
   text.
 - `run_auto_tuning(request)` runs one function of the auto-tuning program of the server, such as
@@ -450,7 +451,7 @@ WebSocket.
 
 ## Why it reads the spec
 
-The scripts name an `operationId`, such as `init` or `sdoUpload`. They never name a URL or an
+The scripts name an `operationId`, such as `init` or `readSdo`. They never name a URL or an
 HTTP method. At startup the client reads `GET /api/swagger.yml` and builds one table from
 `operationId` to the method and the URL template. `call()` looks up the ID, fills the
 placeholders of the template from `path`, and sends the request. So the URLs and the methods

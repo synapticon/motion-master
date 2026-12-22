@@ -131,6 +131,8 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `scan` | `scan` | |
 | `devices` | `devices` | |
 | `parameters` | `parameters` | |
+| `initialize_parameters` | `initializeParameters` | |
+| `read_parameter_values` | `readParameterValues` | |
 | `hardware_description` | `hardwareDescription` | |
 | `read_value` | `readValue` | |
 | `write_value` | `writeValue` | |
@@ -148,9 +150,9 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `read_user_cache_file` | `readUserCacheFile` | |
 | `write_user_cache_file` | `writeUserCacheFile` | |
 | `remove_user_cache_file` | `removeUserCacheFile` | |
-| `list_parameter_cache_entries` | `listParameterCacheEntries` | |
-| `read_parameter_cache_entry` | `readParameterCacheEntry` | |
-| `remove_parameter_cache_entry` | `removeParameterCacheEntry` | |
+| `list_parameter_cache_files` | `listParameterCacheFiles` | |
+| `read_parameter_cache_file` | `readParameterCacheFile` | |
+| `remove_parameter_cache_file` | `removeParameterCacheFile` | |
 | `run_auto_tuning` | `runAutoTuning` | |
 | `server_log` | `serverLog` | |
 | `wait_for_value` | `waitForValue` | |
@@ -223,6 +225,7 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `read-file.py` | `read-file.ts` | |
 | `read-hardware-description.py` | `read-hardware-description.ts` | |
 | `read-parameter.py` | `read-parameter.ts` | |
+| `read-parameter-values.py` | `read-parameter-values.ts` | |
 | `read-pdo-mapping.py` | `read-pdo-mapping.ts` | |
 | `read-register.py` | `read-register.ts` | |
 | `read-sdo.py` | `read-sdo.ts` | |

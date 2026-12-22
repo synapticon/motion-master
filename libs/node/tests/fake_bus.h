@@ -78,6 +78,7 @@ class FakeBus : public FieldbusDriver {
     e.index = index;
     e.subindex = sub;
     e.dataType = dataType;
+    e.access = 0x003F;  // readable and writable in PREOP, SAFEOP and OP
     ods.push_back(e);
   }
 

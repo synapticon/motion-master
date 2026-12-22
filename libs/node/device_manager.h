@@ -317,7 +317,10 @@ struct ParameterError {
     kUnknownParameter,  ///< The device has no parameter at that index and subindex. → 404
     kInvalidValue,      ///< The value cannot be encoded in the parameter's data type. → 400
     kTransferFailed,    ///< The read or the write over the bus failed. → 500
-    kNoMailbox,         ///< A fresh read of a device with no mailbox, in INIT or BOOT. → 409
+    kNoMailbox,         ///< A bus read of a device with no mailbox, in INIT or BOOT. → 409
+    kNoParameters,      ///< The device has no parameter list yet. → 409
+    kNotReadable,       ///< A bus read of a write-only parameter. → 400
+    kNotWritable,       ///< A write of a read-only parameter. → 400
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -349,7 +352,7 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 /// - *the bus:* @c transitionToState, @c busConfig, @c deviceStates, @c deviceDiagnostics,
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
-///   and @c readAllDeviceParameters (they inject the manager's @c useCompleteAccess setting),
+///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
 ///   @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call so a
 ///   re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
@@ -855,22 +858,47 @@ class DeviceManager {
   /// @param slavePosition  1-based bus position of the target device.
   /// @param readValues     When @c true, also issue an SDO upload for each entry
   ///                       and store the decoded value on the parameter.
-  /// @return Void on success, an error string if the device is unknown, or if
+  /// @return Void on success. @c kUnknownDevice if no device holds @p slavePosition,
+  ///         @c kNoMailbox if a device with CoE is in INIT or BOOT, and @c kTransferFailed if
   ///         the OD enumeration itself fails.
-  std::expected<void, std::string> initializeDeviceParameters(uint16_t slavePosition,
-                                                              bool readValues);
+  std::expected<void, ParameterError> initializeDeviceParameters(uint16_t slavePosition,
+                                                                 bool readValues);
 
   /// @brief Refreshes the cached value of every readable parameter of one device, in place.
   ///
   /// Unlike @c initializeDeviceParameters this does not re-enumerate the object dictionary — it
   /// re-reads the values of the parameters already loaded (PDO-aware per entry). See
-  /// @c Device::readAllParameters for the per-entry semantics. Best-effort: a single object that
+  /// @c Device::readParameterValues for the per-entry semantics. Best-effort: a single object that
   /// fails to read is logged and the call still succeeds.
   ///
+  /// A device with CoE in INIT or BOOT has no mailbox and answers no read, so the call refuses it
+  /// with @c kNoMailbox before any bus traffic. Otherwise every held value would come back as if
+  /// it were read.
+  ///
   /// @param slavePosition  1-based bus position of the target device.
-  /// @return Void on success, or an error string if the device is unknown or has no parameters
-  ///         loaded yet.
-  std::expected<void, std::string> readAllDeviceParameters(uint16_t slavePosition);
+  /// @return Void on success, or a @c ParameterError: @c kUnknownDevice, @c kNoMailbox, or
+  ///         @c kNoParameters when the device has no parameter list yet.
+  std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
+
+  /// @brief Reads the raw bytes of one object with an SDO upload.
+  ///
+  /// Needs no parameter list, applies no data type, and changes no cached value. A device without
+  /// a mailbox, in INIT or BOOT, is refused before any bus traffic.
+  ///
+  /// @return The bytes, or why not: the device is unknown, it has no mailbox, or the upload failed.
+  std::expected<std::vector<uint8_t>, ParameterError> readDeviceSdo(uint16_t slavePosition,
+                                                                    uint16_t index,
+                                                                    uint8_t subindex);
+
+  /// @brief Writes raw bytes to one object with an SDO download.
+  ///
+  /// Needs no parameter list, applies no data type, and sends the bytes unchanged. A device without
+  /// a mailbox, in INIT or BOOT, is refused before any bus traffic.
+  ///
+  /// @return Nothing, or why not: the device is unknown, it has no mailbox, or the download failed.
+  std::expected<void, ParameterError> writeDeviceSdo(uint16_t slavePosition, uint16_t index,
+                                                     uint8_t subindex,
+                                                     std::span<const uint8_t> data);
 
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.
   ///
@@ -885,7 +913,8 @@ class DeviceManager {
   /// @param subindex       CoE object subindex.
   /// @param refreshFromBus When @c true, sync the cache from the device before copying.
   /// @return The parameter, or why not: the device or the parameter is unknown, or (when
-  ///         refreshing) the read failed.
+  ///         refreshing) the parameter is write-only, the device has no mailbox, or the read
+  ///         failed.
   std::expected<DeviceParameter, ParameterError> deviceParameterView(uint16_t slavePosition,
                                                                      uint16_t index,
                                                                      uint8_t subindex,
@@ -893,9 +922,10 @@ class DeviceManager {
 
   /// @brief Convenience: finds a device by position, writes one of its parameters, returns it.
   ///
-  /// Equivalent to @c findDevice(slavePosition)->writeParameter(index, subindex, value) —
-  /// see @c Device::writeParameter for the online/offline semantics (offline edits succeed
-  /// and are held as @c SyncState::Pending).
+  /// Equivalent to @c findDevice(slavePosition)->writeParameter(index, subindex, value), with
+  /// one difference: a device without a mailbox, in INIT or BOOT, is refused with
+  /// @c ParameterError::Kind::kNoMailbox, where @c Device::writeParameter holds the value in the
+  /// cache as @c SyncState::Pending.
   ///
   /// **The updated parameter is returned rather than left for the caller to read back**, because
   /// the write coerces the value to the declared type and moves @c syncState: a caller that wants
@@ -910,8 +940,9 @@ class DeviceManager {
   /// @param value          Value to set; converted to the parameter's declared type, and refused
   ///                       when that type cannot hold it (see @c DeviceParameter::encode).
   /// @return The parameter as it stands after the write — converted value and resulting
-  ///         @c syncState — or why not: the device or the parameter is unknown, the value does not
-  ///         fit the data type, or an online download failed. A refused value writes nothing.
+  ///         @c syncState — or why not: the device or the parameter is unknown, the parameter is
+  ///         read-only, the value does not fit the data type, the device has no mailbox, or the
+  ///         download failed. A refused write changes nothing.
   std::expected<DeviceParameter, ParameterError> writeDeviceParameter(
       uint16_t slavePosition, uint16_t index, uint8_t subindex,
       const DeviceParameterValue& newValue);

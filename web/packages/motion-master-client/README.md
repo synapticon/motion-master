@@ -126,6 +126,7 @@ The programs are the same as the Python examples, with the same names, options a
 | Program | What it does | AL state |
 | --- | --- | --- |
 | `read-parameter.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
 | `read-all-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.ts` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
@@ -208,7 +209,7 @@ The client has helpers for the steps that most programs take. They have the same
 - `readSii(slavePosition, { format })` returns the parsed SII of a device (`'json'`, the default) or its raw EEPROM image (`'bytes'`). `writeSii(slavePosition, image)` writes a raw image.
 - `listUserCacheFiles()` returns the files in the user cache of the server, a folder that keeps files across restarts: its `root`, and each file with its `path` relative to the root, its `size` and its `modifiedMs`. `readUserCacheFile(path, { format })`, `writeUserCacheFile(path, content)` and `removeUserCacheFile(path)` read, write and remove one file, as `readFile`, `writeFile` and `removeFile` do on a device. The path has `/` between its folders.
 - `readHrdRecording(slavePosition, data, { format })` reads the high resolution data recording that the `hrd-streaming` procedure left on a drive, decoded as `data` says (`'encoder-raw'` or `'system-identification'`). It returns the recording, or CSV text with `format: 'csv'`.
-- `listParameterCacheEntries()`, `readParameterCacheEntry(id, { format })` and `removeParameterCacheEntry(id)` manage the parameter cache, the object dictionaries that a scan reads from the cache instead of from a device. `serverLog()` returns the log of the server as text.
+- `listParameterCacheFiles()`, `readParameterCacheFile(id, { format })` and `removeParameterCacheFile(id)` manage the parameter cache, the object dictionaries that a scan reads from the cache instead of from a device. `serverLog()` returns the log of the server as text.
 - `runAutoTuning(request)` runs one function of the auto-tuning program of the server, such as `{ run: 'auto_tune_velocity_controller', data }`, and returns its result. The program answers an input that it refuses with an `error` property in the result.
 - `parseSii(image)`, `parseIntegroVariant(bytes)` and `parseIcMuRestoreFile(bytes)` decode a file on the server, with no device involved. `parseEsi(xml, { modules })` reads an ESI document and returns every device it describes.
 - `serverTimeMs(response)` returns the time that the server spent on the request, in milliseconds, from the metric `server` of the `Server-Timing` header. `fieldbusTimeMs(response)` returns the time of the fieldbus operation of the request, from the metric `fieldbus`. Both also read a `PerformanceResourceTiming` entry of the browser. They return `null` when the response has no such time.
@@ -269,7 +270,7 @@ Each operation of the API is a method of `client.api`. The method name is the `o
 ```ts
 const { data: devices } = await client.api.getDevices();
 
-const { data: value } = await client.api.readParameter(1, 0x6064, 0);
+const { data: value } = await client.api.readDeviceParameter(1, 0x6064, 0);
 ```
 
 Every request of the client, `client.api` included, throws an `Error` when it fails:

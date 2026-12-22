@@ -100,7 +100,7 @@ std::expected<Monitoring, std::string> MonitoringManager::create(Monitoring conf
       if (device && !device->hasParameters()) {
         if (auto r = deviceManager_.initializeDeviceParameters(p.devicePosition, false); !r) {
           spdlog::debug("monitoring '{}': object-dictionary read of device {} failed: {}",
-                        config.topic, p.devicePosition, r.error());
+                        config.topic, p.devicePosition, r.error().message);
         }
         plan = classify(p);
       }

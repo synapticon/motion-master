@@ -142,8 +142,9 @@ std::optional<double> numericValue(const DeviceParameterValue& value);
 enum class SyncState : uint8_t {
   Unknown,  ///< Never read; @c value is the type-appropriate default.
   Synced,   ///< @c value matches the device (last successful read or write).
-  Pending,  ///< @c value was set locally while offline / after a failed write.
-  Stale,    ///< @c value came from an earlier read or write; the latest read of the object failed.
+  Pending,  ///< @c value was set locally while the device had no mailbox, and is not confirmed.
+  Stale,    ///< @c value came from an earlier read or write and may no longer match the device: the
+            ///< latest read or write failed, or a raw write changed the object.
 };
 
 /// @brief Returns the lowercase string form of @p state (@c "unknown" etc.).
@@ -326,14 +327,16 @@ struct DeviceParameter {
   /// @c isScalarDataType says they belong. @c setValue is the typed counterpart.
   void setRawValue(std::span<const uint8_t> bytes);
 
-  /// @brief Records that a read of this object failed. Keeps the value.
+  /// @brief Records that the value may no longer match the device. Keeps the value.
   ///
-  /// A @c Synced value becomes @c Stale, so a client can tell it from a value that was just read.
+  /// Called after a failed read or write, and after a raw write that the cell did not take. A
+  /// @c Synced value becomes @c Stale, so a client can tell it from a value that the device just
+  /// confirmed. After a failed write the device may hold the old value or the new one.
   /// The value stays, because an RT task or the output image may read this cell, and a zero there
   /// would reach the drive. @c Unknown stays @c Unknown, because it has no value to call stale.
   /// @c Pending stays @c Pending, because a local write that the device has not confirmed is still
   /// waiting.
-  void markReadFailed() {
+  void markStale() {
     if (syncState == SyncState::Synced) {
       syncState = SyncState::Stale;
     }

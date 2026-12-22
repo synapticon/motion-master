@@ -239,7 +239,7 @@ const ReadSdoCard = memo(function ReadSdoCard({
     clearReadStatus();
     const start = performance.now();
     try {
-      const res = await api.sdoUpload(slavePosition, indexNum!, subindexNum!);
+      const res = await api.readSdo(slavePosition, indexNum!, subindexNum!);
       setReadTiming(requestTiming(res, start));
       setResult(res.data.data);
     } catch (err) {
@@ -369,7 +369,7 @@ const WriteSdoCard = memo(function WriteSdoCard({
     clearDownloadStatus();
     const start = performance.now();
     try {
-      const res = await api.sdoDownload(slavePosition, dlIndexNum!, dlSubindexNum!, {
+      const res = await api.writeSdo(slavePosition, dlIndexNum!, dlSubindexNum!, {
         data: encodedBytes,
       });
       setWriteTiming(requestTiming(res, start));
@@ -392,9 +392,9 @@ const WriteSdoCard = memo(function WriteSdoCard({
         <p className="text-xs text-grey-500">
           Raw, byte-level CoE SDO write (<span className="font-mono">writeSdo</span>) straight to
           the device's object dictionary — no PDO awareness, always over the mailbox. The cached
-          value in the parameter list below is <strong>not</strong> updated — read it back with the
-          row's <span className="font-mono">↻</span> to confirm. To set a parameter by value
-          (PDO-aware), use the row's Set button instead.
+          value in the parameter list below does <strong>not</strong> take the bytes and turns stale
+          — read it back with the row's <span className="font-mono">↻</span> to confirm. To set a
+          parameter by value (PDO-aware), use the row's Set button instead.
         </p>
 
         <div className="grid grid-cols-2 gap-3">
@@ -572,8 +572,8 @@ export default function DeviceParametersPage() {
     },
   });
 
-  const readAllMutation = useMutation({
-    mutationFn: () => bulkTiming.measure(() => api.readAllDeviceParameters(slavePosition)),
+  const readValuesMutation = useMutation({
+    mutationFn: () => bulkTiming.measure(() => api.readDeviceParameterValues(slavePosition)),
     onMutate: () => {
       bulkTiming.reset();
       setReloadElapsedMs(null);
@@ -598,7 +598,7 @@ export default function DeviceParametersPage() {
     try {
       // Smart read: PDO-aware (live process image when exchanging, SDO otherwise) and returns the
       // full parameter (decoded value + sync state), so no client-side byte decode is needed.
-      const res = await api.readParameter(slavePosition, p.index, p.subindex);
+      const res = await api.readDeviceParameter(slavePosition, p.index, p.subindex);
       queryClient.setQueryData(paramsQueryKey, (prev: typeof paramsQuery.data) => {
         if (!prev) {
           return prev;
@@ -645,10 +645,12 @@ export default function DeviceParametersPage() {
       // Smart write: PDO-staged when the object is output-mapped + exchanging, SDO otherwise. The
       // device may still clamp, coerce, or ignore the value — so for readable objects read it back
       // (PDO-aware) rather than trusting what we sent. Write-only objects keep the sent value.
-      const written = await api.writeParameter(slavePosition, p.index, p.subindex, { value: sent });
+      const written = await api.writeDeviceParameter(slavePosition, p.index, p.subindex, {
+        value: sent,
+      });
       const readBack = p.readable;
       const value = readBack
-        ? (await api.readParameter(slavePosition, p.index, p.subindex)).data.value
+        ? (await api.readDeviceParameter(slavePosition, p.index, p.subindex)).data.value
         : written.data.value;
       queryClient.setQueryData(paramsQueryKey, (prev: typeof paramsQuery.data) => {
         if (!prev) {
@@ -688,10 +690,10 @@ export default function DeviceParametersPage() {
   const params: DeviceParameter[] = paramsQuery.data?.data ?? [];
   const listError = initMutation.error
     ? apiErrorMessage(initMutation.error)
-    : readAllMutation.error
-      ? apiErrorMessage(readAllMutation.error)
+    : readValuesMutation.error
+      ? apiErrorMessage(readValuesMutation.error)
       : null;
-  const listBusy = initMutation.isPending || readAllMutation.isPending || paramsQuery.isFetching;
+  const listBusy = initMutation.isPending || readValuesMutation.isPending || paramsQuery.isFetching;
 
   // The ESI describes a record or array once, on subindex 0, so a member without its own text shows
   // the object's.
@@ -755,11 +757,11 @@ export default function DeviceParametersPage() {
           <div className="border border-grey-200 p-5 space-y-4">
             <p className="text-xs text-grey-500">
               Reading (<span className="font-mono">↻</span>) and setting a value here is
-              <strong> PDO-aware</strong> (<span className="font-mono">readParameter</span> /{' '}
-              <span className="font-mono">writeParameter</span>): while the device is exchanging it
-              uses the live process image — or stages an output, for an RxPDO like a target — and
-              falls back to SDO over the mailbox otherwise. Use the Read/Write SDO tools above for
-              raw byte-level access by index.
+              <strong> PDO-aware</strong> (<span className="font-mono">readDeviceParameter</span> /{' '}
+              <span className="font-mono">writeDeviceParameter</span>): while the device is
+              exchanging it uses the live process image — or stages an output, for an RxPDO like a
+              target — and falls back to SDO over the mailbox otherwise. Use the Read/Write SDO
+              tools above for raw byte-level access by index.
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {params.length > 0 && (
@@ -811,10 +813,10 @@ export default function DeviceParametersPage() {
                 <button
                   className={btnGhostCls}
                   disabled={listBusy || params.length === 0}
-                  onClick={() => readAllMutation.mutate()}
-                  title="Re-read the value of every parameter without rebuilding the list (PDO-aware: live process image when exchanging, SDO otherwise). Write-only objects are skipped."
+                  onClick={() => readValuesMutation.mutate()}
+                  title="Read the value of every parameter without rebuilding the list (PDO-aware: live process image when exchanging, SDO otherwise). Write-only objects are skipped."
                 >
-                  {readAllMutation.isPending ? 'Reading…' : 'Read all values'}
+                  {readValuesMutation.isPending ? 'Reading…' : 'Read values'}
                 </button>
                 <button
                   className={btnGhostCls}
@@ -843,7 +845,7 @@ export default function DeviceParametersPage() {
             {params.length > 0 && (
               <p className="text-xs text-grey-500">
                 <strong>Re-initialize</strong> rebuilds the list from the object dictionary (slow,
-                SDO Info); <strong>Read all values</strong> refreshes every value in place without
+                SDO Info); <strong>Read values</strong> reads every value in place without
                 rebuilding (PDO-aware — live process image when exchanging, SDO otherwise);{' '}
                 <strong>Reload list</strong> re-fetches the cached list from the server (no bus
                 traffic). A row's <span className="font-mono">↻</span> reads one value live; edit a
@@ -992,9 +994,13 @@ export default function DeviceParametersPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleRefreshValue(p)}
-                                    disabled={listBusy}
+                                    disabled={!p.readable || listBusy}
                                     className="inline-flex items-center justify-center border border-grey-300 px-2 text-grey-400 hover:text-syn-red hover:border-grey-400 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer leading-none"
-                                    title="Refresh this parameter (PDO-aware: live process image when exchanging, SDO otherwise)"
+                                    title={
+                                      p.readable
+                                        ? 'Refresh this parameter (PDO-aware: live process image when exchanging, SDO otherwise)'
+                                        : 'Write-only object'
+                                    }
                                     aria-label="Refresh value"
                                   >
                                     {refreshing ? '…' : '↻'}

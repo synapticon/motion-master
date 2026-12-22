@@ -150,6 +150,20 @@ std::optional<std::string> Request::query(std::string_view key) const {
   return std::string(value);
 }
 
+std::expected<bool, std::string> Request::queryFlag(std::string_view key, bool fallback) const {
+  const auto value = query(key);
+  if (!value) {
+    return fallback;
+  }
+  if (*value == "true") {
+    return true;
+  }
+  if (*value == "false") {
+    return false;
+  }
+  return std::unexpected(std::format("'{}' must be true or false", key));
+}
+
 std::string percentDecode(std::string_view text) {
   std::string decoded;
   decoded.reserve(text.size());

@@ -211,6 +211,15 @@ inline constexpr auto kObjectDataTypes = std::to_array<ObjectDataTypeInfo>({
     {0x0286, "DEFTYPE_FSOECOMMPAR", 0},
 });
 
+// The route serves the table as a list sorted by code, and a lookup would give the first of two
+// rows with the same code.
+static_assert(std::ranges::adjacent_find(kObjectDataTypes,
+                                         [](const ObjectDataTypeInfo& a,
+                                            const ObjectDataTypeInfo& b) {
+                                           return a.code >= b.code;
+                                         }) == kObjectDataTypes.end(),
+              "kObjectDataTypes must hold each code once, in ascending order");
+
 /// @brief Returns the symbolic name of @p code, or @c "UNKNOWN" if it is not in the table.
 constexpr std::string_view objectDataTypeName(uint16_t code) {
   const auto it = std::find_if(kObjectDataTypes.begin(), kObjectDataTypes.end(),

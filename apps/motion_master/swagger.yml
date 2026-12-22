@@ -1403,16 +1403,26 @@ paths:
       summary: Read the value of every parameter of a device, and keep the list
       operationId: readDeviceParameterValues
       description: >
-        Re-reads the value of every readable parameter already loaded for the
-        device at `slavePosition`, leaving the parameter list itself intact (it
-        does not re-enumerate the object dictionary — use
-        `POST …/parameters/init` for that).  Each value is read PDO-aware: from
-        the live process image when the device is exchanging and the object is
-        PDO-mapped, otherwise via an SDO upload over the mailbox.  Write-only
-        objects are skipped.  Best-effort: an entry that fails to read keeps its
-        cached value, a `synced` entry becomes `stale`, and the call still
-        succeeds.  Returns the refreshed list,
-        ordered by `(index, subindex)`.
+        Reads the value of every readable entry in the parameter list of the
+        device at `slavePosition`, and returns the list ordered by
+        `(index, subindex)`. The list itself stays as it is. To build it again,
+        use `POST /api/devices/{slavePosition}/parameters/init`.
+
+
+        Each value comes from one of two places:
+
+
+        - A PDO-mapped entry comes from the process image while the device
+          exchanges process data.
+
+        - Every other entry is read by SDO. A record or an array is read with
+          one Complete Access upload when the device supports it and
+          `parameters.useCompleteAccess` is on.
+
+
+        Write-only entries are skipped. An entry that fails to read keeps its
+        value, and a `synced` entry becomes `stale`. The call still answers 200,
+        so check `syncState` to find the entries that were not read.
       parameters:
         - name: slavePosition
           in: path

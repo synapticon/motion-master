@@ -39,6 +39,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `GET /api/config` answers with `file`, the config file that the server read or null, and `config`, the configuration it started with. For each directory that the config file leaves empty, `config` gives the directory in use. The Console shows the file on the Connection page.
 - `POST /api/devices/{slavePosition}/parameters/init` answers 409, not 500, for a device with CoE in INIT or BOOT, and reads nothing. The error names the state. Before, the failed read also stopped the automatic read of the object dictionary when the device entered PREOP.
 - A boolean query parameter takes `true` or `false` and answers 400 for any other value: `readValues` of `POST /api/devices/{slavePosition}/parameters/init`, `wiredOnly` of `GET /api/network-adapters` and `live` of `GET /api/devices/{slavePosition}/config-file`. Before, `readValues` also took `1`, and any other value read as false without an error.
+- The operation `readAllDeviceParameters` of `POST /api/devices/{slavePosition}/parameters/read` is now `readDeviceParameterValues`, because it reads the values and keeps the list. The path stays the same. The Console button "Read all values" is now "Read values".
 
 ### Fixed
 

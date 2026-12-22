@@ -717,15 +717,24 @@ def test_get_object_data_types_names_every_declared_type(bench: Bench, record_pr
     bench.client.restart(AlState.PREOP)
     devices = bench.client.call("getDevices").json()
     used = set()
+    # The first object of each device that declares a code the list does not hold.
+    unknown = {}
     for device in devices:
-        listed, _ = _initialize(bench, {"slavePosition": device["slavePosition"]}, False)
+        position = device["slavePosition"]
+        listed, _ = _initialize(bench, {"slavePosition": position}, False)
         for p in listed:
             expected = names.get(p["dataType"], "UNKNOWN")
-            assert p["dataTypeName"] == expected, (device["slavePosition"], p)
+            assert p["dataTypeName"] == expected, (position, p)
             used.add(p["dataType"])
-    unknown = sorted(code for code in used if code not in names)
+            if p["dataType"] not in names:
+                unknown.setdefault((p["dataType"], position), p)
+    lines = [
+        f"0x{code:04X} device {position}: 0x{p['index']:04X}:{p['subindex']:02X} {p['name']!r},"
+        f" {p['bitLength']} bits, objectCode {p['objectCode']}"
+        for (code, position), p in sorted(unknown.items())
+    ]
     record_property(
         "message",
         f"{len(types)} types; {len(devices)} devices declare {len(used)} of them"
-        + (f", unknown {[hex(c) for c in unknown]}" if unknown else ""),
+        + (". Unknown: " + "; ".join(lines) if lines else ""),
     )

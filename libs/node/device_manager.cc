@@ -1806,6 +1806,32 @@ std::expected<std::vector<uint8_t>, ParameterError> DeviceManager::readDeviceSdo
   return std::move(*bytes);
 }
 
+std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slavePosition,
+                                                                  uint16_t index, uint8_t subindex,
+                                                                  std::span<const uint8_t> data) {
+  // The snapshot keeps the device and the driver constructed for the download. A concurrent scan
+  // publishes a new set, and this call finishes against the retired one.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  Device* device = set->find(slavePosition);
+  if (!device) {
+    return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                          deviceNotFound(slavePosition).error()});
+  }
+  // Without a mailbox the device takes no download, for the same reason as readDeviceSdo.
+  if (!device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
+  }
+  if (auto written = device->writeSdo(index, subindex, data); !written) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
+  }
+  return {};
+}
+
 std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
   // The snapshot keeps the device and the driver constructed for the read and the copy below. A

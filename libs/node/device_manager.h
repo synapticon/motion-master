@@ -890,6 +890,16 @@ class DeviceManager {
                                                                     uint16_t index,
                                                                     uint8_t subindex);
 
+  /// @brief Writes raw bytes to one object with an SDO download.
+  ///
+  /// Needs no parameter list, applies no data type, and sends the bytes unchanged. A device without
+  /// a mailbox, in INIT or BOOT, is refused before any bus traffic.
+  ///
+  /// @return Nothing, or why not: the device is unknown, it has no mailbox, or the download failed.
+  std::expected<void, ParameterError> writeDeviceSdo(uint16_t slavePosition, uint16_t index,
+                                                     uint8_t subindex,
+                                                     std::span<const uint8_t> data);
+
   /// @brief Returns a full parameter struct (value + metadata), optionally refreshed from the bus.
   ///
   /// Backs the @c GET /api/devices/{pos}/parameters/{index}/{subindex} route. When

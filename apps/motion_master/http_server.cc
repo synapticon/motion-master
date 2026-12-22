@@ -1863,27 +1863,28 @@ void HttpServer::run() {
                    parameterErrorStatus);
              });
 
-  router.put("/api/devices/:slavePosition/sdo/:index/:subindex",
-             [this](const mm::api::Request& req) -> mm::api::Response {
-               auto position = req.parameterAs<uint16_t>("slavePosition");
-               auto index = req.parameterAs<uint16_t>("index");
-               auto subindex = req.parameterAs<uint8_t>("subindex");
-               if (!position || !index || !subindex) {
-                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-               }
-               auto data = parseByteArrayBody(req.body());
-               if (!data) {
-                 return mm::api::badRequest(data.error());
-               }
-               return withDeviceOr404(deviceManager_, *position, [&](mm::node::Device& device) {
-                 return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-                   if (auto r = device.writeSdo(*index, *subindex, *data); !r) {
-                     return std::unexpected(r.error());
-                   }
-                   return nlohmann::json{{"ok", true}};
-                 });
-               });
-             });
+  router.put(
+      "/api/devices/:slavePosition/sdo/:index/:subindex",
+      [this](const mm::api::Request& req) -> mm::api::Response {
+        auto position = req.parameterAs<uint16_t>("slavePosition");
+        auto index = req.parameterAs<uint16_t>("index");
+        auto subindex = req.parameterAs<uint8_t>("subindex");
+        if (!position || !index || !subindex) {
+          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+        }
+        auto data = parseByteArrayBody(req.body());
+        if (!data) {
+          return mm::api::badRequest(data.error());
+        }
+        return mm::api::timed(
+            [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
+              if (auto r = deviceManager_.writeDeviceSdo(*position, *index, *subindex, *data); !r) {
+                return std::unexpected(std::move(r.error()));
+              }
+              return nlohmann::json{{"ok", true}};
+            },
+            parameterErrorStatus);
+      });
 
   // EtherCAT defines no directory service, so this is the SOMANET `fs-getlist` pseudo-file read
   // over FoE and parsed by the server; a device that is not a SOMANET drive is refused rather than

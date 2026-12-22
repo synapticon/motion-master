@@ -55,6 +55,7 @@ class FakeDriver : public FieldbusDriver {
 
   /// How many times readSdo() ran.
   int sdoReads = 0;
+  int sdoWrites = 0;
 
   /// AL state of each slave, by position. A slave listed here reports it in place of reportState,
   /// and transitionToState() moves it to the commanded state, unless refuses names that state.
@@ -168,6 +169,7 @@ class FakeDriver : public FieldbusDriver {
 
   std::expected<void, std::string> writeSdo(uint16_t, uint16_t, uint8_t,
                                             std::span<const uint8_t>) override {
+    ++sdoWrites;
     return {};
   }
 
@@ -830,6 +832,35 @@ TEST(DeviceManagerDelegates, AnSdoReadWithoutAMailboxIsRefused) {
   EXPECT_EQ(raw->sdoReads, 1);
 
   const auto unknown = dm.readDeviceSdo(99, 0x1000, 0);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
+}
+
+TEST(DeviceManagerDelegates, AnSdoWriteWithoutAMailboxIsRefused) {
+  auto driver = std::make_unique<FakeDriver>(true, 1);
+  driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+  auto* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  const std::vector<uint8_t> bytes{0x01, 0x00};
+
+  // In PREOP the download goes to the bus, with no parameter list.
+  EXPECT_TRUE(dm.writeDeviceSdo(1, 0x6060, 0, bytes).has_value());
+  EXPECT_EQ(raw->sdoWrites, 1);
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    raw->reportState = static_cast<uint16_t>(state);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    const auto refused = dm.writeDeviceSdo(1, 0x6060, 0, bytes);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
+    EXPECT_NE(refused.error().message.find("PREOP"), std::string::npos);
+  }
+  EXPECT_EQ(raw->sdoWrites, 1);
+
+  const auto unknown = dm.writeDeviceSdo(99, 0x6060, 0, bytes);
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
 }

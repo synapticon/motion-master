@@ -278,6 +278,8 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
                    e.what());
     }
   }
+  // The directory gives no order, so a client would see the entries move between two calls.
+  std::ranges::sort(entries, {}, &CacheEntry::id);
   return entries;
 }
 

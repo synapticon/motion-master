@@ -192,6 +192,17 @@ TEST(ParameterCacheTest, ListReportsStoredCaches) {
   EXPECT_EQ(byKey(0x0301)->parameterCount, 1u);
 }
 
+TEST(ParameterCacheTest, ListIsSortedById) {
+  ParameterCache cache(
+      {.cacheAllVendors = false, .directory = makeTempDir("list-order").string(), .enabled = true});
+  for (const uint32_t product : {0x0301u, 0x0101u, 0x0401u, 0x0201u}) {
+    cache.store(kSynapticonVendorId, product, "5.6.6", {makeParam(0x6040, 0, kUnsigned32)});
+  }
+  const auto entries = cache.list();
+  ASSERT_EQ(entries.size(), 4u);
+  EXPECT_TRUE(std::ranges::is_sorted(entries, {}, &ParameterCache::CacheEntry::id));
+}
+
 // Listing is policy-independent: a disabled cache still reports files already on disk so they can
 // be cleaned up.
 TEST(ParameterCacheTest, ListIgnoresPolicy) {

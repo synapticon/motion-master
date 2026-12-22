@@ -1607,8 +1607,8 @@ paths:
         Writes one parameter of the device at `slavePosition`. The value is converted
         to the parameter's declared data type, then routed: staged into the process
         image when the device is exchanging and the object is output (RxPDO) mapped —
-        sent on the next cycle — otherwise written via an SDO download, otherwise held
-        in the cache as pending until the device is back online.
+        sent on the next cycle — otherwise written via an SDO download. A device in INIT
+        or BOOT has no mailbox, so it answers 409 there, and nothing is written.
 
         This is the endpoint to set a target (e.g. target torque 0x6071) or the operation
         mode (0x6060): it knows which objects are PDO-mapped and stages them into the
@@ -1691,6 +1691,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: >-
+            The device is in INIT or BOOT and has no mailbox, so nothing is written. Bring
+            it to PREOP first.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/registers/{address}:

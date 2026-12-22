@@ -901,9 +901,10 @@ class DeviceManager {
 
   /// @brief Convenience: finds a device by position, writes one of its parameters, returns it.
   ///
-  /// Equivalent to @c findDevice(slavePosition)->writeParameter(index, subindex, value) —
-  /// see @c Device::writeParameter for the online/offline semantics (offline edits succeed
-  /// and are held as @c SyncState::Pending).
+  /// Equivalent to @c findDevice(slavePosition)->writeParameter(index, subindex, value), with
+  /// one difference: a device without a mailbox, in INIT or BOOT, is refused with
+  /// @c ParameterError::Kind::kNoMailbox, where @c Device::writeParameter holds the value in the
+  /// cache as @c SyncState::Pending.
   ///
   /// **The updated parameter is returned rather than left for the caller to read back**, because
   /// the write coerces the value to the declared type and moves @c syncState: a caller that wants

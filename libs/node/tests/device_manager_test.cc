@@ -731,6 +731,46 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAList) {
   EXPECT_EQ(raw->sdoReads, 0);
 }
 
+TEST(DeviceManagerDelegates, AWriteWithoutAMailboxIsRefused) {
+  auto driver = std::make_unique<FakeDriver>(true, 1);
+  driver->reportState = static_cast<uint16_t>(AlState::PreOp);
+  mm::comm::OdEntry entry;
+  entry.index = 0x2001;
+  entry.objectCode = 7;
+  entry.dataType = 0x0007;
+  entry.bitLength = 32;
+  entry.access = 0x003F;
+  entry.name = "Commutation angle offset";
+  driver->od = {entry};
+  auto* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  const auto before = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false);
+  ASSERT_TRUE(before.has_value());
+
+  for (const AlState state : {AlState::Init, AlState::Boot}) {
+    raw->reportState = static_cast<uint16_t>(state);
+    ASSERT_TRUE(dm.deviceStates({}).has_value());
+    const auto refused = dm.writeDeviceParameter(1, 0x2001, 0, DeviceParameterValue{uint32_t{7}});
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
+    EXPECT_NE(refused.error().message.find("PREOP"), std::string::npos);
+
+    // Nothing reached the cache.
+    const auto after = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->currentValue(), before->currentValue());
+    EXPECT_EQ(after->syncState, before->syncState);
+  }
+  // A value the type cannot hold is still a bad request, also without a mailbox.
+  const auto invalid = dm.writeDeviceParameter(1, 0x2001, 0, DeviceParameterValue{-1.5});
+  ASSERT_FALSE(invalid.has_value());
+  EXPECT_EQ(invalid.error().kind, mm::node::ParameterError::Kind::kInvalidValue);
+}
+
 TEST(DeviceManagerDelegates, AWriteOnlyParameterIsNotReadFromTheBus) {
   auto driver = std::make_unique<FakeDriver>(true, 1);
   driver->reportState = static_cast<uint16_t>(AlState::PreOp);

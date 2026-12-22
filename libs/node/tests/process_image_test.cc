@@ -1696,13 +1696,12 @@ TEST(DeviceManagerSampling, ValueReturnsCachedValueWithoutBus) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
 
-  // Seed the cache via an offline write (no bus), then read it back through value().
-  busPtr->state = static_cast<uint16_t>(AlState::Init);  // offline → cache-only write
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6041, 0x00, DeviceParameterValue{uint16_t{0xBEEF}}).has_value());
-
+  // Seed the cache with a write of the device without a mailbox, which only reaches the cache, then
+  // read it back through value().
+  busPtr->state = static_cast<uint16_t>(AlState::Init);
   const auto device = dm.deviceAt(1);
   ASSERT_TRUE(static_cast<bool>(device));
+  ASSERT_TRUE(device->writeParameter(0x6041, 0x00, DeviceParameterValue{uint16_t{0xBEEF}}));
   auto v = device->parameterValue(0x6041, 0x00);
   ASSERT_TRUE(v.has_value());
   EXPECT_EQ(std::get<uint16_t>(*v), 0xBEEF);

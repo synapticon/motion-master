@@ -1851,6 +1851,16 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
     return std::unexpected(
         ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
   }
+  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
+  // device comes back, and a later read replaces it, so a write that only reached the cache is
+  // refused rather than reported as done.
+  if (!device->mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
+  }
   // Routing (stage into the output image when exchanging + output-mapped, SDO otherwise) lives in
   // Device. This entry point only resolves the position and takes the shared lock so an off-thread
   // caller is serialised against a device-set rebuild.

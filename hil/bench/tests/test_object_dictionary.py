@@ -738,3 +738,29 @@ def test_get_object_data_types_names_every_declared_type(bench: Bench, record_pr
         f"{len(types)} types; {len(devices)} devices declare {len(used)} of them"
         + (". Unknown: " + "; ".join(lines) if lines else ""),
     )
+
+
+def test_get_sdo_abort_codes_explains_a_refused_read(bench: Bench, record_property):
+    response = bench.client.call("getSdoAbortCodes")
+    assert response.status_code == 200, response.text
+    assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+    aborts = response.json()
+    codes = [a["code"] for a in aborts]
+    assert codes == sorted(set(codes)), codes
+    for a in aborts:
+        assert set(a) == {"code", "description"}, a
+        assert a["description"], a
+    descriptions = {a["code"]: a["description"] for a in aborts}
+
+    # A read of an object the device does not have carries the code and the description of the
+    # list in its error.
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    missing = {"slavePosition": 2, "index": 0x5FFF, "subindex": 0}
+    read = bench.client.call("readSdo", path=missing, check=False)
+    assert read.status_code == 500, read.text
+    error = read.json()["error"]
+    assert "SDO abort 0x06020000" in error, error
+    assert descriptions[0x06020000] in error, error
+    record_property("message", f"{len(aborts)} abort codes; the refused read says: {error}")

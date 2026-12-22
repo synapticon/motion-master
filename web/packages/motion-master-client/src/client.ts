@@ -412,20 +412,24 @@ export class MotionMasterClient {
    * the type of the value: `readValue(1, Cia402.STATUSWORD)` is a `Promise<number>`.
    */
   async readValue<T>(slavePosition: number, address: ObjectAddress<T>): Promise<T> {
-    const response = await this.api.readParameter(slavePosition, address.index, address.subindex);
+    const response = await this.api.readDeviceParameter(
+      slavePosition,
+      address.index,
+      address.subindex,
+    );
     return response.data.value as T;
   }
 
   /**
-   * Writes one object, converted by the server to its data type (`writeParameter`), and returns the
+   * Writes one object, converted by the server to its data type (`writeDeviceParameter`), and returns the
    * value that the server reads back. The server writes a PDO-mapped object of an exchanging device
    * into the process data, and any other object with an SDO download.
    *
    *     await client.writeValue(1, Cia402.TARGET_VELOCITY, 0);
    */
   async writeValue<T>(slavePosition: number, address: ObjectAddress<T>, value: T): Promise<T> {
-    const body = { value: value as Data<'writeParameter'>['value'] };
-    const response = await this.api.writeParameter(
+    const body = { value: value as Data<'writeDeviceParameter'>['value'] };
+    const response = await this.api.writeDeviceParameter(
       slavePosition,
       address.index,
       address.subindex,

@@ -270,7 +270,7 @@ Each operation of the API is a method of `client.api`. The method name is the `o
 ```ts
 const { data: devices } = await client.api.getDevices();
 
-const { data: value } = await client.api.readParameter(1, 0x6064, 0);
+const { data: value } = await client.api.readDeviceParameter(1, 0x6064, 0);
 ```
 
 Every request of the client, `client.api` included, throws an `Error` when it fails:

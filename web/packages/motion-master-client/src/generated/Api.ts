@@ -945,11 +945,11 @@ export class Api<
   /**
    * @description Reads one parameter of the device at `slavePosition`, and returns the whole `DeviceParameter`: the value with its definition and `syncState`. `source` says where the value comes from: - `auto`, the default, reads the device. A PDO-mapped entry comes from the process image while the device exchanges process data. Every other entry is read by SDO. A device in INIT or BOOT has no mailbox, so `auto` answers 409 there. A write-only entry answers 400. - `cache` returns the value that the server holds, with no bus access. The answer carries no `fieldbus` metric in `Server-Timing`. `GET /api/devices/{slavePosition}/sdo/{index}/{subindex}` reads by SDO only, and returns the raw bytes.
    *
-   * @name ReadParameter
+   * @name ReadDeviceParameter
    * @summary Read a single parameter value (PDO-aware, with optional cache-only mode)
    * @request GET:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  readParameter = (
+  readDeviceParameter = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -983,11 +983,11 @@ export class Api<
   /**
    * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download, otherwise held in the cache as pending until the device is back online. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `sdoDownload`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
    *
-   * @name WriteParameter
+   * @name WriteDeviceParameter
    * @summary Write a single parameter value (PDO-aware)
    * @request PUT:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  writeParameter = (
+  writeDeviceParameter = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -3182,7 +3182,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeParameter`.
+   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeDeviceParameter`.
    *
    * @name StageProcessDataOutputs
    * @summary Stage a batch of output values into the process image

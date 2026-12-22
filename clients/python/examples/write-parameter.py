@@ -57,7 +57,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=[args.slave])
 
     path = {"slavePosition": args.slave, "index": args.index, "subindex": args.subindex}
-    before = client.call("readParameter", path=path).json()
+    before = client.call("readDeviceParameter", path=path).json()
     try:
         value = convert(before["value"], args.value)
     except ValueError as e:

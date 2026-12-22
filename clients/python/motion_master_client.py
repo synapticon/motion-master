@@ -966,7 +966,7 @@ class MotionMasterClient:
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("readParameter", path=path).json()["value"]
+        return self.call("readDeviceParameter", path=path).json()["value"]
 
     def write_value(self, position: int, obj: ObjectAddress[_T], value: _T) -> _T:
         """Write one object, converted by the server to its data type, and return the value read back.
@@ -976,7 +976,7 @@ class MotionMasterClient:
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("writeParameter", path=path, body={"value": value}).json()["value"]
+        return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
 
     def read_sdo(self, position, index, subindex):
         """Return the raw bytes of one object, read with an SDO upload (sdoUpload).

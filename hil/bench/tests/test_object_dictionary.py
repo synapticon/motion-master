@@ -285,7 +285,7 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         position = device["slavePosition"]
         vendor = {"slavePosition": position, "index": 0x1018, "subindex": 1}
 
-        live = bench.client.call("readParameter", path=vendor)
+        live = bench.client.call("readDeviceParameter", path=vendor)
         assert live.status_code == 200, live.text
         assert "fieldbus" in server_timing_metrics(live.headers["Server-Timing"])
         assert live.json()["value"] == device["vendorId"], device
@@ -293,10 +293,10 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
 
         # The same object, with the index and the subindex in hex.
         hex_path = {"slavePosition": position, "index": "0x1018", "subindex": "0x01"}
-        in_hex = bench.client.call("readParameter", path=hex_path).json()
+        in_hex = bench.client.call("readDeviceParameter", path=hex_path).json()
         assert in_hex["value"] == device["vendorId"], device
 
-        cached = bench.client.call("readParameter", path=vendor, query={"source": "cache"})
+        cached = bench.client.call("readDeviceParameter", path=vendor, query={"source": "cache"})
         assert cached.status_code == 200, cached.text
         assert server_timing_metrics(cached.headers["Server-Timing"]) == ["server"], device
         assert cached.json()["value"] == device["vendorId"], device
@@ -309,10 +309,10 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         write_only = [p for p in listed if not p["readable"]]
         for p in write_only:
             path = {"slavePosition": position, "index": p["index"], "subindex": p["subindex"]}
-            refused = bench.client.call("readParameter", path=path, check=False)
+            refused = bench.client.call("readDeviceParameter", path=path, check=False)
             assert refused.status_code == 400, refused.text
             assert "write-only" in refused.json()["error"], refused.text
-            served = bench.client.call("readParameter", path=path, query={"source": "cache"})
+            served = bench.client.call("readDeviceParameter", path=path, query={"source": "cache"})
             assert served.status_code == 200, served.text
 
         skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
@@ -336,13 +336,15 @@ def test_read_parameter_refuses_a_bad_request(bench: Bench, record_property):
         "an address the device does not have": ({**vendor, "index": 0x5FFF}, None, 404),
     }
     answers = {
-        name: bench.client.call("readParameter", path=p, query=q, check=False)
+        name: bench.client.call("readDeviceParameter", path=p, query=q, check=False)
         for name, (p, q, _) in requests.items()
     }
     # In INIT the device has no mailbox, so source=auto is refused and source=cache still answers.
     bench.client.restart(AlState.INIT, positions=[2])
-    no_mailbox = bench.client.call("readParameter", path=vendor, check=False)
-    cached = bench.client.call("readParameter", path=vendor, query={"source": "cache"}, check=False)
+    no_mailbox = bench.client.call("readDeviceParameter", path=vendor, check=False)
+    cached = bench.client.call(
+        "readDeviceParameter", path=vendor, query={"source": "cache"}, check=False
+    )
 
     for name, (_, _, status) in requests.items():
         assert answers[name].status_code == status, (name, answers[name].text)

@@ -1512,7 +1512,7 @@ paths:
   /api/devices/{slavePosition}/parameters/{index}/{subindex}:
     get:
       summary: Read a single parameter value (PDO-aware, with optional cache-only mode)
-      operationId: readParameter
+      operationId: readDeviceParameter
       description: >
         Reads one parameter of the device at `slavePosition`, and returns the whole
         `DeviceParameter`: the value with its definition and `syncState`.
@@ -1602,7 +1602,7 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Write a single parameter value (PDO-aware)
-      operationId: writeParameter
+      operationId: writeDeviceParameter
       description: >
         Writes one parameter of the device at `slavePosition`. The value is converted
         to the parameter's declared data type, then routed: staged into the process
@@ -5286,7 +5286,7 @@ paths:
         staged (unknown device, a value the data type cannot hold, object not output-mapped, or
         bus not exchanging; in the last two cases the value is still written via SDO/cache, just
         not cyclically driven). A value the data type cannot hold is refused in its own result
-        and nothing is written for it, by the same rule as `writeParameter`.
+        and nothing is written for it, by the same rule as `writeDeviceParameter`.
       requestBody:
         required: true
         content:

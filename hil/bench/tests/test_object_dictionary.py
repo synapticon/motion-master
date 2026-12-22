@@ -36,8 +36,8 @@ def _by_address(parameters: list[dict]) -> dict[tuple[int, int], dict]:
 
 
 def _cache_entry(bench: Bench, device: dict, version: str) -> dict | None:
-    """Return the parameter cache entry of a device with firmware `version`, or None."""
-    for entry in bench.client.call("listParameterCacheEntries").json():
+    """Return the parameter cache file of a device with firmware `version`, or None."""
+    for entry in bench.client.call("listParameterCacheFiles").json():
         same_product = (entry["vendorId"], entry["productCode"]) == (
             device["vendorId"],
             device["productCode"],
@@ -80,7 +80,7 @@ def test_initialize_parameters_reads_with_and_without_the_cache(bench: Bench, re
         for read_values in [False, True]:
             entry = _cache_entry(bench, device, version)
             if entry:
-                bench.client.call("deleteParameterCache", path={"id": entry["id"]})
+                bench.client.call("deleteParameterCacheFile", path={"id": entry["id"]})
             assert _cache_entry(bench, device, version) is None, device
             live = ("device", read_values)
             lists[live], seconds[live] = _initialize(bench, path, read_values)
@@ -573,7 +573,7 @@ _CACHE_ENTRY_FIELDS = {
 }
 
 
-def test_list_parameter_cache_entries_lists_a_file_per_device(bench: Bench, record_property):
+def test_list_parameter_cache_files_lists_a_file_per_device(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
@@ -585,7 +585,7 @@ def test_list_parameter_cache_entries_lists_a_file_per_device(bench: Bench, reco
         version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
         counts[position] = (version, len(listed))
 
-    response = bench.client.call("listParameterCacheEntries")
+    response = bench.client.call("listParameterCacheFiles")
     assert response.status_code == 200, response.text
     assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
     entries = response.json()
@@ -596,18 +596,18 @@ def test_list_parameter_cache_entries_lists_a_file_per_device(bench: Bench, reco
         assert set(entry) == _CACHE_ENTRY_FIELDS, entry
         assert entry["sizeBytes"] > 0, entry
         # Every listed id reaches its file.
-        read = bench.client.call("getParameterCache", path={"id": entry["id"]})
+        read = bench.client.call("getParameterCacheFile", path={"id": entry["id"]})
         assert read.status_code == 200, (entry, read.text)
     for device in devices:
         version, count = counts[device["slavePosition"]]
         entry = _cache_entry(bench, device, version)
         assert entry is not None, (device, version)
         assert entry["parameterCount"] == count, (entry, count)
-    assert bench.client.list_parameter_cache_entries() == entries
+    assert bench.client.list_parameter_cache_files() == entries
 
     # The list does not need the bus.
     bench.client.reset()
-    assert bench.client.list_parameter_cache_entries() == entries
+    assert bench.client.list_parameter_cache_files() == entries
     record_property(
         "message", f"{len(entries)} cache files, sorted by id; one per device for {len(devices)}"
     )

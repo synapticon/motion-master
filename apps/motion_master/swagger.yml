@@ -5602,7 +5602,7 @@ paths:
   /api/parameter-cache:
     get:
       summary: List the files of the parameter cache
-      operationId: listParameterCacheEntries
+      operationId: listParameterCacheFiles
       description: >
         Returns one entry per file of the parameter cache, sorted by `id`. A file holds the object
         dictionary definitions of one device kind, keyed by vendor ID, product code and firmware
@@ -5622,7 +5622,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/ParameterCacheEntry"
+                  $ref: "#/components/schemas/ParameterCacheFile"
   /api/parameter-cache/{id}:
     parameters:
       - name: id
@@ -5630,10 +5630,10 @@ paths:
         required: true
         schema:
           type: string
-        description: Opaque cache id from listParameterCacheEntries ("<vendor>-<product>-<version>").
+        description: Opaque cache id from listParameterCacheFiles ("<vendor>-<product>-<version>").
     get:
       summary: Download a parameter-cache file
-      operationId: getParameterCache
+      operationId: getParameterCacheFile
       description: >
         Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected
         offline.
@@ -5648,7 +5648,7 @@ paths:
           description: No cache file with this id (or the id is malformed).
     delete:
       summary: Delete a parameter-cache file
-      operationId: deleteParameterCache
+      operationId: deleteParameterCacheFile
       description: >
         Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful
         when a firmware changed its object dictionary and kept its version string.
@@ -6296,7 +6296,7 @@ components:
             client should not offer the action. Rotated copies are closed and remain deletable,
             which is how the space is reclaimed.
           example: true
-    ParameterCacheEntry:
+    ParameterCacheFile:
       type: object
       description: Summary of one on-disk parameter-cache file (its identity, size, and count).
       required: [id, vendorId, productCode, firmwareVersion, parameterCount, sizeBytes]

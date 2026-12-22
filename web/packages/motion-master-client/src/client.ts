@@ -29,7 +29,7 @@ import type {
   HrdRecording,
   IcMuRestoreFile,
   IntegroVariant,
-  ParameterCacheEntry,
+  ParameterCacheFile,
   ProcedureRequest,
   ProcedureSnapshot,
   SlaveInformationInterface,
@@ -1244,48 +1244,48 @@ export class MotionMasterClient {
   }
 
   /**
-   * Returns the entries of the parameter cache (`listParameterCacheEntries`): one object
-   * dictionary per vendor, product and firmware version, which a scan of such a device reads from
-   * the cache instead of from the device.
+   * Returns the files of the parameter cache (`listParameterCacheFiles`), sorted by `id`. Each
+   * file holds the object dictionary of one vendor, product and firmware version, which a scan of
+   * such a device reads from the cache instead of from the device.
    */
-  async listParameterCacheEntries(
+  async listParameterCacheFiles(
     options: { signal?: AbortSignal } = {},
-  ): Promise<ParameterCacheEntry[]> {
-    return (await this.api.listParameterCacheEntries({ signal: options.signal })).data;
+  ): Promise<ParameterCacheFile[]> {
+    return (await this.api.listParameterCacheFiles({ signal: options.signal })).data;
   }
 
   /**
-   * Reads one entry of the parameter cache (`getParameterCache`), by the `id` that
-   * `listParameterCacheEntries()` gives. `format` says what to return: `'json'`, the parsed file
+   * Reads one file of the parameter cache (`getParameterCacheFile`), by the `id` that
+   * `listParameterCacheFiles()` gives. `format` says what to return: `'json'`, the parsed file
    * (the default), or `'bytes'`, the file as the server keeps it.
    */
-  readParameterCacheEntry(
+  readParameterCacheFile(
     id: string,
     options?: { format?: 'json'; signal?: AbortSignal },
   ): Promise<unknown>;
-  readParameterCacheEntry(
+  readParameterCacheFile(
     id: string,
     options: { format: 'bytes'; signal?: AbortSignal },
   ): Promise<Uint8Array>;
-  async readParameterCacheEntry(
+  async readParameterCacheFile(
     id: string,
     options: { format?: 'json' | 'bytes'; signal?: AbortSignal } = {},
   ): Promise<unknown> {
     const { format = 'json', signal } = options;
     // No response format: the generated client returns the answer with its body unread.
-    const response = await this.api.getParameterCache(id, { format: undefined, signal });
+    const response = await this.api.getParameterCacheFile(id, { format: undefined, signal });
     return decodeBody(response, format);
   }
 
   /**
-   * Removes one entry of the parameter cache (`deleteParameterCache`). The next scan of such a
+   * Removes one file of the parameter cache (`deleteParameterCacheFile`). The next scan of such a
    * device reads its object dictionary from the device again.
    */
-  async removeParameterCacheEntry(
+  async removeParameterCacheFile(
     id: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
-    await this.api.deleteParameterCache(id, { signal: options.signal });
+    await this.api.deleteParameterCacheFile(id, { signal: options.signal });
   }
 
   /**

@@ -54,12 +54,12 @@ describe('parameter cache', () => {
       }),
     );
     const client = new MotionMasterClient({ baseUrl: HTTP_URL });
-    expect(await client.listParameterCacheEntries()).toEqual([entry]);
-    expect(await client.readParameterCacheEntry(ID)).toEqual({ parameters: [] });
-    expect(await client.readParameterCacheEntry(ID, { format: 'bytes' })).toEqual(
+    expect(await client.listParameterCacheFiles()).toEqual([entry]);
+    expect(await client.readParameterCacheFile(ID)).toEqual({ parameters: [] });
+    expect(await client.readParameterCacheFile(ID, { format: 'bytes' })).toEqual(
       new TextEncoder().encode(FILE),
     );
-    await client.removeParameterCacheEntry(ID);
+    await client.removeParameterCacheFile(ID);
     expect(calls).toEqual([`GET ${ID}`, `GET ${ID}`, `DELETE ${ID}`]);
   });
 });

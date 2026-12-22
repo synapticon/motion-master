@@ -872,30 +872,30 @@ class MotionMasterClient:
         """Remove a file from the user cache (deleteUserCacheFile)."""
         self.call("deleteUserCacheFile", path=_user_cache_path(path))
 
-    def list_parameter_cache_entries(self):
-        """Return the entries of the parameter cache (listParameterCacheEntries).
+    def list_parameter_cache_files(self):
+        """Return the files of the parameter cache (listParameterCacheFiles), sorted by id.
 
-        Each entry is one object dictionary per vendor, product and firmware version, which a scan
-        of such a device reads from the cache instead of from the device.
+        Each file holds the object dictionary of one vendor, product and firmware version, which a
+        scan of such a device reads from the cache instead of from the device.
         """
-        return self.call("listParameterCacheEntries").json()
+        return self.call("listParameterCacheFiles").json()
 
-    def read_parameter_cache_entry(self, id, format="json"):
-        """Read one entry of the parameter cache (getParameterCache).
+    def read_parameter_cache_file(self, id, format="json"):
+        """Read one file of the parameter cache (getParameterCacheFile).
 
-        `id` is the one that list_parameter_cache_entries() gives. `format` says what to return:
+        `id` is the one that list_parameter_cache_files() gives. `format` says what to return:
         "json", the parsed file (the default), or "bytes", the file as the server keeps it.
         """
         if format not in ("json", "bytes"):
             raise ValueError(f"format must be json or bytes, not {format!r}")
-        return _decode(self.call("getParameterCache", path={"id": id}), format)
+        return _decode(self.call("getParameterCacheFile", path={"id": id}), format)
 
-    def remove_parameter_cache_entry(self, id):
-        """Remove one entry of the parameter cache (deleteParameterCache).
+    def remove_parameter_cache_file(self, id):
+        """Remove one file of the parameter cache (deleteParameterCacheFile).
 
         The next scan of such a device reads its object dictionary from the device again.
         """
-        self.call("deleteParameterCache", path={"id": id})
+        self.call("deleteParameterCacheFile", path={"id": id})
 
     def run_auto_tuning(self, request):
         """Run one function of the auto-tuning program of the server (runAutoTuning).

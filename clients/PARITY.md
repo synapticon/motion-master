@@ -150,9 +150,9 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `read_user_cache_file` | `readUserCacheFile` | |
 | `write_user_cache_file` | `writeUserCacheFile` | |
 | `remove_user_cache_file` | `removeUserCacheFile` | |
-| `list_parameter_cache_entries` | `listParameterCacheEntries` | |
-| `read_parameter_cache_entry` | `readParameterCacheEntry` | |
-| `remove_parameter_cache_entry` | `removeParameterCacheEntry` | |
+| `list_parameter_cache_files` | `listParameterCacheFiles` | |
+| `read_parameter_cache_file` | `readParameterCacheFile` | |
+| `remove_parameter_cache_file` | `removeParameterCacheFile` | |
 | `run_auto_tuning` | `runAutoTuning` | |
 | `server_log` | `serverLog` | |
 | `wait_for_value` | `waitForValue` | |

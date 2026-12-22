@@ -200,7 +200,7 @@ TEST(ParameterCacheTest, ListIsSortedById) {
   }
   const auto entries = cache.list();
   ASSERT_EQ(entries.size(), 4u);
-  EXPECT_TRUE(std::ranges::is_sorted(entries, {}, &ParameterCache::CacheEntry::id));
+  EXPECT_TRUE(std::ranges::is_sorted(entries, {}, &ParameterCache::CacheFile::id));
 }
 
 // Listing is policy-independent: a disabled cache still reports files already on disk so they can

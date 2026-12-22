@@ -49,7 +49,7 @@ import {
   ObjectDataTypeInfo,
   OperationModes,
   OutputStageResult,
-  ParameterCacheEntry,
+  ParameterCacheFile,
   ParameterValue,
   PdoMapping,
   PdoMappingRequest,
@@ -3337,12 +3337,12 @@ export class Api<
   /**
    * @description Returns one entry per file of the parameter cache, sorted by `id`. A file holds the object dictionary definitions of one device kind, keyed by vendor ID, product code and firmware version (object 0x100A), and no values. With it, a later scan of the same hardware skips the enumeration over SDO Information. A device without 0x100A is not cached. The list includes every file in the cache directory, also when the cache is turned off in the configuration, so that a file can still be read and deleted. A file of another format version, a file that is not valid JSON, and a file whose name does not match its contents are left out. The route does not touch the bus.
    *
-   * @name ListParameterCacheEntries
+   * @name ListParameterCacheFiles
    * @summary List the files of the parameter cache
    * @request GET:/api/parameter-cache
    */
-  listParameterCacheEntries = (params: RequestParams = {}) =>
-    this.request<ParameterCacheEntry[], any>({
+  listParameterCacheFiles = (params: RequestParams = {}) =>
+    this.request<ParameterCacheFile[], any>({
       path: `/api/parameter-cache`,
       method: "GET",
       format: "json",
@@ -3351,11 +3351,11 @@ export class Api<
   /**
    * @description Returns the raw JSON cache file for the given id, verbatim, so it can be saved or inspected offline.
    *
-   * @name GetParameterCache
+   * @name GetParameterCacheFile
    * @summary Download a parameter-cache file
    * @request GET:/api/parameter-cache/{id}
    */
-  getParameterCache = (id: string, params: RequestParams = {}) =>
+  getParameterCacheFile = (id: string, params: RequestParams = {}) =>
     this.request<object, void>({
       path: `/api/parameter-cache/${id}`,
       method: "GET",
@@ -3365,11 +3365,11 @@ export class Api<
   /**
    * @description Removes one cached file from disk. The next scan of that hardware re-enumerates it. Useful when a firmware changed its object dictionary and kept its version string.
    *
-   * @name DeleteParameterCache
+   * @name DeleteParameterCacheFile
    * @summary Delete a parameter-cache file
    * @request DELETE:/api/parameter-cache/{id}
    */
-  deleteParameterCache = (id: string, params: RequestParams = {}) =>
+  deleteParameterCacheFile = (id: string, params: RequestParams = {}) =>
     this.request<void, void>({
       path: `/api/parameter-cache/${id}`,
       method: "DELETE",

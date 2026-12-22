@@ -105,7 +105,7 @@ class ParameterCache {
              const std::vector<DeviceParameter>& parameters) const;
 
   /// @brief Summary of one cache file on disk, for the management UI.
-  struct CacheEntry {
+  struct CacheFile {
     std::string id;                ///< Opaque "<vendor>-<product>-<version>" key (see @c makeId).
     uint32_t vendorId = 0;         ///< Vendor ID from the file header.
     uint32_t productCode = 0;      ///< Product code from the file header.
@@ -133,7 +133,7 @@ class ParameterCache {
   /// whose name is not the one its contents give, because @c readRaw and @c remove could not find
   /// it by its id. The entries are sorted by @c id. Returns an empty list when the directory does
   /// not exist.
-  std::vector<CacheEntry> list() const;
+  std::vector<CacheFile> list() const;
 
   /// @brief Reads the raw JSON bytes of one cache file, addressed by its @c id (for download).
   ///
@@ -161,8 +161,8 @@ class ParameterCache {
   ParameterCacheConfig config_;
 };
 
-/// @brief Serialises a CacheEntry to JSON (keys: id, vendorId, productCode, firmwareVersion,
+/// @brief Serialises a CacheFile to JSON (keys: id, vendorId, productCode, firmwareVersion,
 ///        parameterCount, sizeBytes). Participates in nlohmann ADL.
-void to_json(nlohmann::json& j, const ParameterCache::CacheEntry& e);
+void to_json(nlohmann::json& j, const ParameterCache::CacheFile& e);
 
 }  // namespace mm::node

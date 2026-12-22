@@ -234,8 +234,8 @@ void ParameterCache::store(uint32_t vendorId, uint32_t productCode,
   }
 }
 
-std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
-  std::vector<CacheEntry> entries;
+std::vector<ParameterCache::CacheFile> ParameterCache::list() const {
+  std::vector<CacheFile> entries;
   std::error_code ec;
   const fs::path dir = resolveDir();
   if (!fs::is_directory(dir, ec)) {
@@ -266,7 +266,7 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
                       dirEntry.path().string());
         continue;
       }
-      entries.push_back(CacheEntry{
+      entries.push_back(CacheFile{
           .id = std::move(id),
           .vendorId = vendorId,
           .productCode = productCode,
@@ -281,7 +281,7 @@ std::vector<ParameterCache::CacheEntry> ParameterCache::list() const {
     }
   }
   // The directory gives no order, so a client would see the entries move between two calls.
-  std::ranges::sort(entries, {}, &CacheEntry::id);
+  std::ranges::sort(entries, {}, &CacheFile::id);
   return entries;
 }
 
@@ -313,7 +313,7 @@ std::expected<void, std::string> ParameterCache::remove(std::string_view id) con
   return {};
 }
 
-void to_json(nlohmann::json& j, const ParameterCache::CacheEntry& e) {
+void to_json(nlohmann::json& j, const ParameterCache::CacheFile& e) {
   j = nlohmann::json{
       {"id", e.id},
       {"vendorId", e.vendorId},

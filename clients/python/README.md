@@ -276,8 +276,8 @@ client.ensure_state(AlState.PREOP, positions=[1])  # scans when needed, then mov
 - `read_hrd_recording(position, data, format="json")` reads the high resolution data recording that
   the `hrd-streaming` procedure left on a drive, decoded as `data` says (`"encoder-raw"` or
   `"system-identification"`). It returns the recording, or CSV text with `format="csv"`.
-- `list_parameter_cache_entries()`, `read_parameter_cache_entry(id, format="json")` and
-  `remove_parameter_cache_entry(id)` manage the parameter cache, the object dictionaries that a scan
+- `list_parameter_cache_files()`, `read_parameter_cache_file(id, format="json")` and
+  `remove_parameter_cache_file(id)` manage the parameter cache, the object dictionaries that a scan
   reads from the cache instead of from a device. `server_log()` returns the log of the server as
   text.
 - `run_auto_tuning(request)` runs one function of the auto-tuning program of the server, such as

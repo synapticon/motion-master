@@ -561,3 +561,53 @@ def test_write_sdo_refuses_a_bad_request(bench: Bench, record_property):
     assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
     assert (after["value"], after["syncState"]) == (before["value"], before["syncState"])
     record_property("message", f"{len(requests)} requests got 400, 404 or 500, and INIT got 409")
+
+
+_CACHE_ENTRY_FIELDS = {
+    "id",
+    "vendorId",
+    "productCode",
+    "firmwareVersion",
+    "parameterCount",
+    "sizeBytes",
+}
+
+
+def test_list_parameter_cache_entries_lists_a_file_per_device(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    counts = {}
+    for device in devices:
+        position = device["slavePosition"]
+        listed, _ = _initialize(bench, {"slavePosition": position}, read_values=False)
+        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        counts[position] = (version, len(listed))
+
+    response = bench.client.call("listParameterCacheEntries")
+    assert response.status_code == 200, response.text
+    assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+    entries = response.json()
+    ids = [entry["id"] for entry in entries]
+    assert ids == sorted(ids), ids
+    assert len(set(ids)) == len(ids), ids
+    for entry in entries:
+        assert set(entry) == _CACHE_ENTRY_FIELDS, entry
+        assert entry["sizeBytes"] > 0, entry
+        # Every listed id reaches its file.
+        read = bench.client.call("getParameterCache", path={"id": entry["id"]})
+        assert read.status_code == 200, (entry, read.text)
+    for device in devices:
+        version, count = counts[device["slavePosition"]]
+        entry = _cache_entry(bench, device, version)
+        assert entry is not None, (device, version)
+        assert entry["parameterCount"] == count, (entry, count)
+    assert bench.client.list_parameter_cache_entries() == entries
+
+    # The list does not need the bus.
+    bench.client.reset()
+    assert bench.client.list_parameter_cache_entries() == entries
+    record_property(
+        "message", f"{len(entries)} cache files, sorted by id; one per device for {len(devices)}"
+    )

@@ -1522,7 +1522,8 @@ paths:
         image when the device is exchanging and the object is PDO-mapped, otherwise
         via an SDO upload. A device with no mailbox, in INIT or BOOT, answers no read, so
         `auto` answers 409 there rather than a cached value that looks live. With
-        `source=cache` the cached value is served with no bus access at all.
+        `source=cache` the cached value is served with no bus access at all, and the
+        answer carries no `fieldbus` metric in `Server-Timing`.
 
         Both `index` and `subindex` accept decimal or hexadecimal notation; prefix
         with `0x` for hex (e.g. `0x6064` or `24676` for object 0x6064).

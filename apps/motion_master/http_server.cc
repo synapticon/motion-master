@@ -2193,28 +2193,35 @@ void HttpServer::run() {
                });
              });
 
-  router.get("/api/devices/:slavePosition/parameters/:index/:subindex",
-             [this](const mm::api::Request& req) -> mm::api::Response {
-               auto position = req.parameterAs<uint16_t>("slavePosition");
-               auto index = req.parameterAs<uint16_t>("index");
-               auto subindex = req.parameterAs<uint8_t>("subindex");
-               if (!position || !index || !subindex) {
-                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-               }
-               // Any other value is refused, because a misspelt "cache" read as "auto" would read
-               // the bus without a word. An absent or empty source is "auto".
-               const std::string source = req.query("source").value_or("auto");
-               if (source != "auto" && source != "cache") {
-                 return mm::api::badRequest("'source' must be auto or cache");
-               }
-               const bool refreshFromBus = source == "auto";
-               return mm::api::timed(
-                   [&] {
-                     return deviceManager_.deviceParameterView(*position, *index, *subindex,
-                                                               refreshFromBus);
-                   },
-                   parameterErrorStatus);
-             });
+  router.get(
+      "/api/devices/:slavePosition/parameters/:index/:subindex",
+      [this](const mm::api::Request& req) -> mm::api::Response {
+        auto position = req.parameterAs<uint16_t>("slavePosition");
+        auto index = req.parameterAs<uint16_t>("index");
+        auto subindex = req.parameterAs<uint8_t>("subindex");
+        if (!position || !index || !subindex) {
+          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+        }
+        // Any other value is refused, because a misspelt "cache" read as "auto" would read
+        // the bus without a word. An absent or empty source is "auto".
+        const std::string source = req.query("source").value_or("auto");
+        if (source != "auto" && source != "cache") {
+          return mm::api::badRequest("'source' must be auto or cache");
+        }
+        // The cache path touches no bus, so it carries no fieldbus time.
+        if (source == "cache") {
+          const auto cached =
+              deviceManager_.deviceParameterView(*position, *index, *subindex, false);
+          if (!cached) {
+            return mm::api::error(std::string(parameterErrorStatus(cached.error())),
+                                  cached.error().message);
+          }
+          return mm::api::json(nlohmann::json(*cached));
+        }
+        return mm::api::timed(
+            [&] { return deviceManager_.deviceParameterView(*position, *index, *subindex, true); },
+            parameterErrorStatus);
+      });
 
   router.put("/api/devices/:slavePosition/parameters/:index/:subindex",
              [this](const mm::api::Request& req) -> mm::api::Response {

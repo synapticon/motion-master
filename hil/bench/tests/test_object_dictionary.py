@@ -612,3 +612,47 @@ def test_list_parameter_cache_files_lists_a_file_per_device(bench: Bench, record
     record_property(
         "message", f"{len(entries)} cache files, sorted by id; one per device for {len(devices)}"
     )
+
+
+def test_get_parameter_cache_file_returns_the_file(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    for device in bench.client.call("getDevices").json():
+        _initialize(bench, {"slavePosition": device["slavePosition"]}, read_values=False)
+    files = bench.client.list_parameter_cache_files()
+    assert files, "the parameter cache is empty"
+
+    for listed in files:
+        response = bench.client.call("getParameterCacheFile", path={"id": listed["id"]})
+        assert response.status_code == 200, (listed, response.text)
+        assert response.headers["Content-Type"].startswith("application/json"), response.headers
+        assert "fieldbus" not in server_timing_metrics(response.headers["Server-Timing"])
+        assert len(response.content) == listed["sizeBytes"], listed
+        content = response.json()
+        header = {key: content[key] for key in ("vendorId", "productCode", "firmwareVersion")}
+        assert header == {key: listed[key] for key in header}, (header, listed)
+        assert isinstance(content["formatVersion"], int), content["formatVersion"]
+        assert len(content["parameters"]) == listed["parameterCount"], listed
+        assert all("value" not in p for p in content["parameters"]), listed
+
+        assert bench.client.read_parameter_cache_file(listed["id"]) == content
+        raw = bench.client.read_parameter_cache_file(listed["id"], format="bytes")
+        assert raw == response.content, listed
+
+    record_property("message", f"{len(files)} cache files read, each the same as its list item")
+
+
+def test_get_parameter_cache_file_refuses_a_bad_id(bench: Bench, record_property):
+    requests = {
+        "an id of the wrong form": ("not-an-id", "invalid cache id"),
+        "an id with no file": ("000022d2-00000000-v0.0.0-none", "no cache file"),
+    }
+    answers = {
+        name: bench.client.call("getParameterCacheFile", path={"id": id}, check=False)
+        for name, (id, _) in requests.items()
+    }
+    for name, (_, reason) in requests.items():
+        assert answers[name].status_code == 404, (name, answers[name].text)
+        assert reason in answers[name].json()["error"], (name, answers[name].text)
+    record_property("message", f"{len(requests)} ids got 404 with the reason")

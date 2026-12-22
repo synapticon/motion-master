@@ -126,6 +126,7 @@ The programs are the same as the Python examples, with the same names, options a
 | Program | What it does | AL state |
 | --- | --- | --- |
 | `read-parameter.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
 | `read-all-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.ts` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |

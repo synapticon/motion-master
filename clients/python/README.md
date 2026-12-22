@@ -148,6 +148,7 @@ Three values in that column are not states:
 | Script | What it does | AL state |
 | --- | --- | --- |
 | `read-parameter.py` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.py` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.py` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
 | `read-all-parameters.py` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.py` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |

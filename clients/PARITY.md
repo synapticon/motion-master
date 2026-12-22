@@ -225,6 +225,7 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `read-file.py` | `read-file.ts` | |
 | `read-hardware-description.py` | `read-hardware-description.ts` | |
 | `read-parameter.py` | `read-parameter.ts` | |
+| `read-parameter-values.py` | `read-parameter-values.ts` | |
 | `read-pdo-mapping.py` | `read-pdo-mapping.ts` | |
 | `read-register.py` | `read-register.ts` | |
 | `read-sdo.py` | `read-sdo.ts` | |

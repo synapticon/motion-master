@@ -197,3 +197,78 @@ def test_get_parameters_refuses_a_bad_request(bench: Bench, record_property):
         assert response.status_code == status, (name, response.text)
         assert response.json()["error"], (name, response.text)
     record_property("message", f"{len(requests)} requests got 400 or 404")
+
+
+def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    lines = []
+
+    for device in devices:
+        position = device["slavePosition"]
+        path = {"slavePosition": position}
+        # The automatic read at PREOP builds the list without values, so every value starts unread.
+        before = bench.client.call("getDeviceParameters", path=path).json()
+        assert before, f"the automatic read at PREOP gave device {position} no parameter list"
+
+        start = time.monotonic()
+        response = bench.client.call("readDeviceParameterValues", path=path)
+        seconds = time.monotonic() - start
+        assert response.status_code == 200, response.text
+        assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+        listed = response.json()
+
+        addresses = [(p["index"], p["subindex"]) for p in listed]
+        assert addresses == [(p["index"], p["subindex"]) for p in before], device
+        unread = [p for p in listed if p["readable"] and p["syncState"] != "synced"]
+        assert not unread, (device, [(p["index"], p["subindex"], p["syncState"]) for p in unread])
+        assert _by_address(listed)[_VENDOR_ID]["value"] == device["vendorId"], device
+        # A write-only entry is not read, so it keeps the state it had before the call.
+        write_only = [p for p in listed if not p["readable"]]
+        for p in write_only:
+            assert p["syncState"] == _by_address(before)[(p["index"], p["subindex"])]["syncState"]
+        assert bench.client.call("getDeviceParameters", path=path).json() == listed, device
+
+        # The helper of the client calls the same route.
+        helper = bench.client.read_parameter_values(position)
+        assert [(p["index"], p["subindex"]) for p in helper] == addresses, device
+
+        skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
+        lines.append(
+            f"{device['productName']}: {len(listed)} entries in {seconds:.1f} s, "
+            f"write-only: {skipped or 'none'}"
+        )
+
+    record_property("message", "; ".join(lines))
+
+
+def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    count = len(bench.description.devices)
+    requests = {
+        "a position that is not a number": ({"slavePosition": "x"}, 400),
+        "a position with no device": ({"slavePosition": count + 1}, 404),
+    }
+    answers = {
+        name: bench.client.call("readDeviceParameterValues", path=p, check=False)
+        for name, (p, _) in requests.items()
+    }
+    before = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
+    # In INIT the device has no mailbox, so the route refuses before it reads anything.
+    bench.client.restart(AlState.INIT, positions=[2])
+    no_mailbox = bench.client.call(
+        "readDeviceParameterValues", path={"slavePosition": 2}, check=False
+    )
+    after = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
+
+    for name, (_, status) in requests.items():
+        assert answers[name].status_code == status, (name, answers[name].text)
+        assert answers[name].json()["error"], (name, answers[name].text)
+    assert no_mailbox.status_code == 409, no_mailbox.text
+    assert "INIT" in no_mailbox.json()["error"], no_mailbox.text
+    assert after == before, "the refusal changed the parameter list"
+    record_property("message", f"{len(requests)} requests got 400 or 404, INIT got 409")

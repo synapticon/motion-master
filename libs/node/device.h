@@ -347,10 +347,11 @@ class Device {
   ///
   /// @param readValues        When @c true, follow up each entry with an SDO upload.
   /// @param useCompleteAccess  When @c true, use CoE Complete Access for multi-subindex objects.
-  /// @return Void on success, or an error string if the object dictionary enumeration
-  ///         itself fails (the slave does not support SDO Info, or all retries timed out).
-  std::expected<void, std::string> initializeParameters(bool readValues = false,
-                                                        bool useCompleteAccess = true);
+  /// @return Void on success. @c kNoMailbox when the device supports CoE and is in INIT or BOOT,
+  ///         and then nothing is sent. @c kFailed when the enumeration itself fails: the slave
+  ///         does not support SDO Info, or all retries timed out.
+  std::expected<void, MailboxError> initializeParameters(bool readValues = false,
+                                                         bool useCompleteAccess = true);
 
   /// @brief Reads the device's PDO mapping from its assignment and mapping objects.
   ///

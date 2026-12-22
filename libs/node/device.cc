@@ -190,8 +190,17 @@ std::expected<void, std::string> Device::writeSii(std::span<const uint8_t> data)
   return driver_.writeSii(slavePosition_, data);
 }
 
-std::expected<void, std::string> Device::initializeParameters(bool readValues,
-                                                              bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::initializeParameters(bool readValues,
+                                                               bool useCompleteAccess) {
+  // Refused before the record below, so that a refusal does not count as a failed read. A failed
+  // read stops the automatic read on the way up to PREOP.
+  if (supportsCoe() && !mailboxActive()) {
+    return std::unexpected(MailboxError{
+        MailboxErrorKind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so its object dictionary cannot be "
+                    "read; bring it to PREOP first",
+                    slavePosition_, mm::comm::toString(alState()))});
+  }
   // One place to record the outcome, so every early return inside the enumeration is covered.
   // Taken after the enumeration rather than around it: readParameterDefinitions takes
   // parametersMutex_ itself, and it is not recursive.
@@ -200,7 +209,10 @@ std::expected<void, std::string> Device::initializeParameters(bool readValues,
     std::lock_guard<std::mutex> lock(*parametersMutex_);
     parametersUnavailable_ = !result.has_value();
   }
-  return result;
+  if (!result) {
+    return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(result.error())});
+  }
+  return {};
 }
 
 std::expected<void, std::string> Device::readParameterDefinitions(bool readValues,

@@ -51,6 +51,14 @@ DeviceManager::~DeviceManager() = default;
 
 namespace {
 
+// The kind decides the status of the route: no mailbox is 409, a failed transfer is 500.
+ParameterError fromMailboxError(MailboxError error) {
+  const auto kind = error.kind == MailboxErrorKind::kNoMailbox
+                        ? ParameterError::Kind::kNoMailbox
+                        : ParameterError::Kind::kTransferFailed;
+  return ParameterError{kind, std::move(error.message)};
+}
+
 // The span a dump asked for, for its log line, in epoch microseconds as the API takes it. Empty for
 // a dump of the whole recorder.
 std::string describeDumpRange(const DumpRange& range, bool incompleteStart) {
@@ -1428,7 +1436,7 @@ void DeviceManager::readMissingObjectDictionaries(DeviceSet& set,
       spdlog::warn(
           "Device {}: object-dictionary read {} failed: {}. It will not be attempted again "
           "automatically — use POST /api/devices/{}/parameters/init to retry",
-          position, occasion, r.error(), position);
+          position, occasion, r.error().message, position);
     }
   }
 }
@@ -1635,18 +1643,9 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
         ParameterError{ParameterError::Kind::kUnknownDevice,
                        "device " + std::to_string(slavePosition) + " not found"});
   }
-  // Refused before any bus traffic. A read that fails here would set parametersUnavailable_, and
-  // the automatic read on the way up to PREOP would then skip the device.
-  if (device->supportsCoe() && !device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so its object dictionary cannot be "
-                    "read; bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()))});
-  }
+  // Device::initializeParameters refuses a CoE device without a mailbox, and the kind says so.
   if (auto r = device->initializeParameters(readValues, config_.useCompleteAccess); !r) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+    return std::unexpected(fromMailboxError(std::move(r.error())));
   }
   return {};
 }
@@ -1797,14 +1796,6 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error) {
 }
 
 namespace {
-
-// The kind decides the status of the route: no mailbox is 409, a failed transfer is 500.
-ParameterError fromMailboxError(MailboxError error) {
-  const auto kind = error.kind == MailboxErrorKind::kNoMailbox
-                        ? ParameterError::Kind::kNoMailbox
-                        : ParameterError::Kind::kTransferFailed;
-  return ParameterError{kind, std::move(error.message)};
-}
 
 ParameterError unknownParameter(uint16_t slavePosition, uint16_t index, uint8_t subindex) {
   return {ParameterError::Kind::kUnknownParameter,

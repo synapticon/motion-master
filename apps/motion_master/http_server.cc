@@ -350,8 +350,8 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
 // Parses the "value" field of a smart parameter-write body into a DeviceParameterValue. The exact
 // numeric width does not matter here — DeviceManager::writeDeviceParameter converts the value to
 // the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
-// becomes int64/uint64, a real becomes double, a string stays a string, and an array becomes a byte
-// vector.
+// becomes int64/uint64, a real becomes double, a string stays a string, and an array of whole
+// numbers from 0 to 255 becomes a byte vector.
 std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
     const nlohmann::json& v) {
   if (v.is_number_unsigned()) {
@@ -370,7 +370,18 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
     return mm::node::DeviceParameterValue{v.get<std::string>()};
   }
   if (v.is_array()) {
-    return mm::node::DeviceParameterValue{v.get<std::vector<uint8_t>>()};
+    // Each element is checked, because a bare conversion writes 300 as 44 and 1.5 as 1.
+    std::vector<uint8_t> bytes;
+    bytes.reserve(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      const auto byte = mm::core::wholeNumberUpTo(v[i], 255);
+      if (!byte) {
+        return std::unexpected(std::format(
+            "value[{}] is {}; each byte must be a whole number from 0 to 255", i, v[i].dump()));
+      }
+      bytes.push_back(static_cast<uint8_t>(*byte));
+    }
+    return mm::node::DeviceParameterValue{std::move(bytes)};
   }
   return std::unexpected<std::string>("unsupported value type; expected number, string, or array");
 }

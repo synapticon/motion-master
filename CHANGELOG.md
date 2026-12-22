@@ -22,6 +22,7 @@ the HTTP/WebSocket API may break between any two alphas.
 ### Added
 
 - The Python client has `initialize_parameters(position, read_values=False)` and the TypeScript client has `initializeParameters(slavePosition, { readValues })`, for `POST /api/devices/{slavePosition}/parameters/init`. The `read-all-parameters` examples use them.
+- The Python client has `read_parameter_values(position)` and the TypeScript client has `readParameterValues(slavePosition)`, for `POST /api/devices/{slavePosition}/parameters/read`. The new `read-parameter-values` examples use them.
 
 ### Changed
 

@@ -1325,11 +1325,11 @@ TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
   EXPECT_NE(result.error().find("1600"), std::string::npos);
 }
 
-TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
+TEST(DeviceReadFlatPdoMapping, AlignmentPdoWithoutAnObjectHasNoEntries) {
   // A TwinCAT-style alignment-padding PDO (0x1701) is assigned in the last slot but is not
   // implemented in the device's CoE dictionary, so uploading its subindex 0 aborts with
-  // "object does not exist" (0x06020000). readFlatPdoMapping must treat it as padding and skip it,
-  // not fail the whole map — the real 0x1600 entries must come through unchanged.
+  // "object does not exist" (0x06020000). That must not fail the whole map: the PDO has no entries,
+  // and the real 0x1600 entries must come through unchanged.
   SdoFakeDriver driver;
   driver.state = kPreOp;
   programCia402Mapping(driver);
@@ -1347,6 +1347,20 @@ TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
   EXPECT_EQ(m.outputs[0].index, 0x6040);
   EXPECT_EQ(m.outputs[2].index, 0x607A);
   EXPECT_EQ(m.outputBits, 56u);
+
+  // The grouped mapping keeps the PDO, so that a write of it keeps the assignment.
+  const auto grouped = device.readPdoMapping();
+  ASSERT_TRUE(grouped.has_value()) << grouped.error();
+  ASSERT_EQ(grouped->outputs.size(), 2u);
+  EXPECT_EQ(grouped->outputs[1].pdoIndex, 0x1701);
+  EXPECT_TRUE(grouped->outputs[1].entries.empty());
+
+  ASSERT_TRUE(device.writePdoMapping(*grouped).has_value());
+  const auto assigned = std::ranges::find_if(driver.writes, [](const SdoFakeDriver::Write& w) {
+    return w.index == 0x1C12 && w.subindex == 2;
+  });
+  ASSERT_NE(assigned, driver.writes.end());
+  EXPECT_EQ(assigned->data, u16le(0x1701));
 }
 
 TEST(DeviceReadFlatPdoMapping, MaxAssignmentCountTerminates) {

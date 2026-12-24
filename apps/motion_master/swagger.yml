@@ -6520,6 +6520,10 @@ components:
           example: 5632
         entries:
           type: array
+          description: >-
+            Empty when the PDO maps nothing, and when the device assigns a PDO that it does not have
+            in its object dictionary, such as the alignment PDOs 0x1701 and 0x1B01 of a Circulo with
+            a Safe Motion Module. A mapping that is written back must keep such a PDO.
           items:
             $ref: "#/components/schemas/PdoMappingEntry"
     PdoMapping:

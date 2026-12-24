@@ -10,14 +10,13 @@ from bench import Bench, server_timing_metrics
 _ASSIGNMENT = {"outputs": 0x1C12, "inputs": 0x1C13}
 
 
-def _assigned_pdos(bench: Bench, position: int, assignment: int) -> list[int]:
-    """Read the assigned PDOs over SDO, without the slots whose PDO the device does not have.
+def _assigned_pdos(bench: Bench, position: int, assignment: int) -> dict[int, int]:
+    """Read the assigned PDOs over SDO, in order, each with its number of entries.
 
     A Circulo with a Safe Motion Module assigns its alignment PDOs 0x1701 and 0x1B01, and refuses a
-    read of them (synapticon/somanet_software#5862). The server leaves out such a PDO, and only such
-    a PDO.
+    read of them (synapticon/somanet_software#5862). Such a PDO has no entries.
     """
-    pdos = []
+    pdos = {}
     for slot in range(1, bench.client.read_sdo(position, assignment, 0)[0] + 1):
         pdo = int.from_bytes(bench.client.read_sdo(position, assignment, slot), "little")
         if pdo == 0:
@@ -26,8 +25,9 @@ def _assigned_pdos(bench: Bench, position: int, assignment: int) -> list[int]:
         count = bench.client.call("readSdo", path=path, check=False)
         if count.status_code != 200:
             assert "0x06020000" in count.json()["error"], (position, hex(pdo), count.text)
+            pdos[pdo] = 0
             continue
-        pdos.append(pdo)
+        pdos[pdo] = count.json()["data"][0]
     return pdos
 
 
@@ -53,8 +53,9 @@ def test_get_pdo_mapping_reads_what_the_device_assigns(bench: Bench, record_prop
         assert mapping["origin"] == "objectDictionary", device
 
         for direction, assignment in _ASSIGNMENT.items():
-            pdos = [pdo["pdoIndex"] for pdo in mapping[direction]]
-            assert pdos == _assigned_pdos(bench, position, assignment), (device, direction)
+            pdos = [(pdo["pdoIndex"], len(pdo["entries"])) for pdo in mapping[direction]]
+            assigned = list(_assigned_pdos(bench, position, assignment).items())
+            assert pdos == assigned, (device, direction)
             entries = _entries(mapping, direction)
             assert entries, (device, direction)
             offset = 0

@@ -797,19 +797,20 @@ std::expected<std::vector<PdoMappingObject>, MailboxError> Device::readPdoAssign
       // and 0x1C13, and has neither object in its dictionary, so the read aborts with 0x06020000
       // (#257, synapticon/somanet_software#5862). The PDO has no bits until a master writes a
       // padding size, and Motion Master writes none. The SOEM port maps it with no bits by the
-      // same rule, so skipping it here keeps this view and the driver's layout equal, wherever
-      // the PDO sits in the assignment.
+      // same rule, so a PDO with no entries here keeps this view and the driver's layout equal,
+      // wherever the PDO sits in the assignment. The PDO itself stays in the mapping, because a
+      // client that writes the mapping back must not take it out of the assignment. The firmware
+      // accepts the write of its entry count.
       //
       // A padding size that another master wrote since the last power cycle is not 0. This view
       // and the driver's map then still agree with each other, and both are shorter than what
       // the drive uses.
       if (isObjectDoesNotExistAbort(entryCountBytes.error().message)) {
         spdlog::debug(
-            "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X} which "
-            "the "
-            "device does not implement (SDO abort 0x{:08X}) — treating as alignment padding, "
-            "skipping",
+            "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X}, which "
+            "the device does not implement (SDO abort 0x{:08X}), so the PDO has no entries",
             slavePosition_, assignmentIndex, i, mappingIndex, kSdoAbortObjectDoesNotExist);
+        objects.push_back(PdoMappingObject{.pdoIndex = mappingIndex, .entries = {}});
         continue;
       }
       return std::unexpected(pdoReadError(entryCountBytes.error(),

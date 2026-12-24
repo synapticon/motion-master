@@ -1,4 +1,4 @@
-"""Read and write the PDO mapping of each device, and read the process image built from it."""
+"""Test the PDO mapping of each device, the process image built from it, and the game loop."""
 
 from __future__ import annotations
 
@@ -16,6 +16,9 @@ _PADDING = {0, 0x2001, 0x2007}
 
 # How long the first cycles of a new image can take to answer.
 _HEALTHY_TIMEOUT_SECONDS = 2.0
+
+# How long the game loop runs with a new period before the test counts its cycles.
+_GAME_LOOP_WINDOW_SECONDS = 1.0
 
 
 def _assigned_pdos(bench: Bench, position: int, assignment: int) -> dict[int, int]:
@@ -295,3 +298,70 @@ def test_process_image_follows_the_pdo_mappings(bench: Bench, record_property):
         f"working counter {live['lastWkc']} of {live['expectedWkc']}, "
         f"{live['shortWkcCycles']} short cycles",
     )
+
+
+def _elapsed_cycles(health: dict) -> int:
+    """The periods that passed since the counters started, whether the loop ran or skipped them."""
+    return health["executedCycles"] + health["skippedCycles"]
+
+
+def test_game_loop_counts_from_a_change_of_its_period(bench: Bench, record_property):
+    # With no driver open, no device can miss process data while the period changes.
+    bench.client.reset()
+    before = bench.client.call("getGameLoop").json()
+    period = before["periodUs"]
+    new_period = 2 * period
+    try:
+        changed = bench.client.call("setGameLoopPeriod", body={"periodUs": new_period}).json()
+        first = bench.client.call("getGameLoop").json()
+        time.sleep(_GAME_LOOP_WINDOW_SECONDS)
+        second = bench.client.call("getGameLoop").json()
+        same = bench.client.call("setGameLoopPeriod", body={"periodUs": new_period}).json()
+    finally:
+        restored = bench.client.call("setGameLoopPeriod", body={"periodUs": period}).json()
+
+    assert changed["periodUs"] == new_period, changed
+    assert changed["targetHz"] == 1e6 / new_period, changed
+    # The answer comes right after the loop applied the period, so it holds few cycles.
+    assert _elapsed_cycles(changed) * new_period < 100_000, changed
+    cycles = _elapsed_cycles(second) - _elapsed_cycles(first)
+    expected = (second["timestampUs"] - first["timestampUs"]) / new_period
+    assert abs(cycles - expected) <= 0.05 * expected, (cycles, expected)
+    # The period that the loop already runs with keeps the counters.
+    assert same["periodUs"] == new_period, same
+    assert _elapsed_cycles(same) >= _elapsed_cycles(second), (second, same)
+    assert restored["periodUs"] == period, restored
+    record_property(
+        "message",
+        f"{period} us to {new_period} us and back: {cycles} cycles where {expected:.0f} fit, "
+        f"{second['skippedCycles']} of them skipped; SCHED_FIFO {before['schedFifo']}",
+    )
+
+
+def test_game_loop_refuses_a_bad_period(bench: Bench, record_property):
+    before = bench.client.call("getGameLoop").json()
+    bodies = [
+        {},
+        {"periodUs": "2000"},
+        {"periodUs": 0},
+        {"periodUs": -1},
+        {"periodUs": 1.5},
+        {"periodUs": 1_000_001},
+        # Does not fit a uint32. Without a range check it would set 5 us.
+        {"periodUs": 2**32 + 5},
+    ]
+    try:
+        answers = [
+            bench.client.call("setGameLoopPeriod", body=body, check=False) for body in bodies
+        ]
+        after = bench.client.call("getGameLoop").json()
+    finally:
+        bench.client.call("setGameLoopPeriod", body={"periodUs": before["periodUs"]})
+
+    for body, answer in zip(bodies, answers, strict=True):
+        assert answer.status_code == 400, (body, answer.text)
+        assert "periodUs" in answer.json()["error"], (body, answer.text)
+    assert after["periodUs"] == before["periodUs"], after
+    # A change of the period would have started the counters again.
+    assert _elapsed_cycles(after) >= _elapsed_cycles(before), (before, after)
+    record_property("message", f"{len(bodies)} bodies got 400 and the period stayed")

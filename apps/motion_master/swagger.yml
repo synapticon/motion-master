@@ -4987,8 +4987,10 @@ paths:
       description: >-
         Returns the whole-bus process image: the byte sizes of each direction,
         the expected and last working counters and overall health, the number of
-        retained image generations (one per re-map since the last reset), and
-        every mapped object resolved to its absolute bit offset. While an image
+        retained image generations (one per map since the last scan or reset), and
+        every mapped object resolved to its absolute bit offset. Padding in a
+        mapping is left out, so the offsets can have gaps, and the lengths can
+        add up to less than the size of the image. While an image
         is live `configured` is true and the layout describes it. When no image
         is published (no device is in SAFEOP/OP) but at least one generation has
         been mapped, `configured` is false and the layout describes the most
@@ -5032,7 +5034,9 @@ paths:
                     example: 3
                   lastWkc:
                     type: integer
-                    description: Working counter from the most recent exchange (0 before any)
+                    description: >-
+                      Working counter from the most recent exchange. 0 before the first exchange
+                      of an image and after a scan or a reset. -1 when no frame came back.
                     example: 3
                   healthy:
                     type: boolean
@@ -5076,7 +5080,9 @@ paths:
                     example: 0
                   generations:
                     type: integer
-                    description: Number of process images retained since the last reset
+                    description: >-
+                      Number of process images retained since the last scan or reset. Each map
+                      adds one.
                     example: 1
                   outputs:
                     type: array

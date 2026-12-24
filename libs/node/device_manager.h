@@ -112,7 +112,7 @@ struct ProcessImageObjectInfo {
 ///
 /// Built on the calling (non-RT) thread by @c DeviceManager::processImageInfo. When an image is
 /// live (@c configured true) the layout describes it. When no image is published (@c configured
-/// false) but generations were mapped since the last reset(), the byte sizes and object
+/// false) but generations were mapped since the last scan() or reset(), the byte sizes and object
 /// lists describe the most recent retained generation — the last-known layout — so a bus that has
 /// dropped out of SAFEOP/OP remains inspectable; @c lastWkc then holds the final exchange value
 /// while @c expectedWkc reflects the now-idle bus. The lists are empty only before any image has
@@ -122,8 +122,10 @@ struct ProcessImageInfo {
   uint32_t outputBytes = 0;  ///< Size of the output image (master→slave).
   uint32_t inputBytes = 0;   ///< Size of the input image (slave→master).
   int expectedWkc = 0;       ///< Working counter expected from the devices currently exchanging.
-  int lastWkc = 0;           ///< Working counter from the most recent exchange (0 before any).
-  bool healthy = false;      ///< Whether the last working counter meets the expected value.
+  /// Working counter from the most recent exchange. 0 before the first exchange of an image and
+  /// after a scan() or a reset(). -1 when no frame came back.
+  int lastWkc = 0;
+  bool healthy = false;  ///< Whether the last working counter meets the expected value.
   /// Cycles that answered short since the bus came up. @c healthy is a sample and can miss
   /// a fault that already cleared; this cannot.
   uint64_t shortWkcCycles = 0;
@@ -132,7 +134,8 @@ struct ProcessImageInfo {
   /// Input frames the driver dropped since the process data was configured. Only a transport that
   /// buffers input frames, such as SPoE, can drop one; every other transport reports 0.
   uint64_t droppedInputFrames = 0;
-  std::size_t generations = 0;  ///< Number of process images retained since the last reset().
+  /// Number of process images retained since the last scan() or reset().
+  std::size_t generations = 0;
   std::vector<ProcessImageObjectInfo> outputs;  ///< Output-mapped objects in image order.
   std::vector<ProcessImageObjectInfo> inputs;   ///< Input-mapped objects in image order.
 };
@@ -608,8 +611,10 @@ class DeviceManager {
   /// Resolves every mapped object to an absolute bit offset and a name (looked up from each
   /// device's parameter map, empty if the OD is not enumerated) and reports the byte
   /// sizes, expected/last working counter, health, and the number of retained image
-  /// generations. Returns @c configured false with empty object lists when no image is
-  /// published. Runs on the (non-RT) caller's thread; reads the published image lock-free.
+  /// generations. When no image is published, @c configured is false and the lists describe the
+  /// most recent retained image, or are empty when none was mapped. Padding is left out of the
+  /// lists. Runs on the (non-RT) caller's thread and holds processDataMutex_ shared, because a
+  /// scan or a reset frees the retained images.
   ProcessImageInfo processImageInfo() const;
 
   /// @brief Cycles that answered with a short working counter since the bus came up.

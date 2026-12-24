@@ -69,13 +69,14 @@ export default function ProcessImageExplainer() {
       </p>
 
       <p>
-        <strong>Generations.</strong> The image is rebuilt from scratch each time a device enters or
-        leaves SAFEOP/OP — every rebuild is a new <strong>generation</strong>. The whole-bus image
-        is mapped in one shot, so a rebuild briefly pauses exchange for everyone; that is the
-        accepted cost of bringing a device online. When the last exchanging device leaves SAFEOP/OP
-        the live image is torn down, but the most recent generation is <em>retained</em> so the
-        layout stays inspectable here even while the bus is idle (working-counter health then no
-        longer applies).
+        <strong>Generations.</strong> The image is rebuilt from scratch each time a device enters
+        SAFEOP/OP from a lower state — every rebuild is a new <strong>generation</strong>. The
+        whole-bus image is mapped in one shot, so a rebuild briefly pauses exchange for everyone;
+        that is the accepted cost of bringing a device online. A device that leaves SAFEOP/OP causes
+        no rebuild: its part of the image stays, and nothing is exchanged in it. When the last
+        exchanging device leaves SAFEOP/OP the live image is torn down, but the most recent
+        generation is <em>retained</em> until the next scan or reset, so the layout stays
+        inspectable here even while the bus is idle (working-counter health then no longer applies).
       </p>
 
       <p>

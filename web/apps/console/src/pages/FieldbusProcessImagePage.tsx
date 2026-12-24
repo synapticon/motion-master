@@ -175,8 +175,8 @@ export default function FieldbusProcessImagePage() {
           <>
             The whole-bus EtherCAT process image published for cyclic exchange — what each device
             maps, where it sits in its direction's image, and the working-counter health. Rebuilt
-            automatically whenever a device enters or leaves SAFEOP/OP; each rebuild is a new{' '}
-            <span className="font-mono">generation</span>.
+            automatically whenever a device enters SAFEOP/OP from a lower state; each rebuild is a
+            new <span className="font-mono">generation</span>.
           </>
         }
       />
@@ -228,7 +228,7 @@ export default function FieldbusProcessImagePage() {
               <Stat
                 label="Generations"
                 value={String(img.generations)}
-                hint="How many times the process image has been rebuilt since init. It is remapped each time a device enters or leaves SAFEOP/OP."
+                hint="How many times the process image has been built since the last scan or reset. It is built again each time a device enters SAFEOP/OP from a lower state."
               />
               <Stat
                 label="Working counter"

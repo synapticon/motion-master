@@ -2934,7 +2934,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the whole-bus process image: the byte sizes of each direction, the expected and last working counters and overall health, the number of retained image generations (one per re-map since the last reset), and every mapped object resolved to its absolute bit offset. While an image is live `configured` is true and the layout describes it. When no image is published (no device is in SAFEOP/OP) but at least one generation has been mapped, `configured` is false and the layout describes the most recent retained generation — the last-known mapping — so a bus that has dropped out of SAFEOP/OP stays inspectable; `lastWkc` then holds the final exchange value and working-counter health does not apply. The object lists are empty only before any image has ever been mapped. Object `name` is populated only for devices whose object dictionary has been enumerated.
+   * @description Returns the whole-bus process image: the byte sizes of each direction, the expected and last working counters and overall health, the number of retained image generations (one per map since the last scan or reset), and every mapped object resolved to its absolute bit offset. Padding in a mapping is left out, so the offsets can have gaps, and the lengths can add up to less than the size of the image. While an image is live `configured` is true and the layout describes it. When no image is published (no device is in SAFEOP/OP) but at least one generation has been mapped, `configured` is false and the layout describes the most recent retained generation — the last-known mapping — so a bus that has dropped out of SAFEOP/OP stays inspectable; `lastWkc` then holds the final exchange value and working-counter health does not apply. The object lists are empty only before any image has ever been mapped. Object `name` is populated only for devices whose object dictionary has been enumerated.
    *
    * @name GetProcessImage
    * @summary Inspect the published EtherCAT process image
@@ -2964,7 +2964,7 @@ export class Api<
          */
         expectedWkc: number;
         /**
-         * Working counter from the most recent exchange (0 before any)
+         * Working counter from the most recent exchange. 0 before the first exchange of an image and after a scan or a reset. -1 when no frame came back.
          * @example 3
          */
         lastWkc: number;
@@ -3000,7 +3000,7 @@ export class Api<
          */
         lastShortWkcUs: number;
         /**
-         * Number of process images retained since the last reset
+         * Number of process images retained since the last scan or reset. Each map adds one.
          * @example 1
          */
         generations: number;

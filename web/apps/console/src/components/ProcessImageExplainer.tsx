@@ -40,10 +40,14 @@ export default function ProcessImageExplainer() {
           granularity (a 1-bit flag sharing a byte with its neighbours).
         </li>
         <li>
-          <strong>Bits</strong> — the object&apos;s width. Sum the widths in a direction and you get
-          that section&apos;s size.
+          <strong>Bits</strong> — the object&apos;s width.
         </li>
       </ul>
+      <p>
+        A mapping can contain <strong>padding</strong>, bits that carry no object. The tables leave
+        it out, so the offsets can have gaps, and the widths can add up to less than the size of the
+        image. The line above each table shows how many bits are padding.
+      </p>
       <p>
         The set of objects, and therefore the whole layout, is the device&apos;s{' '}
         <strong>PDO mapping</strong> — the entries it lists in its object dictionary as exchangeable

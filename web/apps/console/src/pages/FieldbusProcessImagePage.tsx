@@ -65,21 +65,26 @@ const COLUMNS = [
 function MappingTable({
   title,
   entries,
+  totalBytes,
   deviceName,
 }: {
   title: string;
   entries: ProcessImageObject[];
+  totalBytes: number;
   deviceName: (pos: number) => string;
 }) {
-  const totalBits = entries.reduce((sum, e) => sum + e.bitLength, 0);
-  const totalBytes = Math.ceil(totalBits / 8);
+  const mappedBits = entries.reduce((sum, e) => sum + e.bitLength, 0);
+  // The server lists no padding, so the entries can cover less than the image.
+  const unlistedBits = totalBytes * 8 - mappedBits;
   return (
     <section>
       <div className="flex items-baseline justify-between mb-3 gap-4">
         <p className="eyebrow">{title}</p>
         <p className="text-[11px] text-grey-500 font-mono whitespace-nowrap">
-          {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · {totalBits} bit
-          {totalBits === 1 ? '' : 's'} ({totalBytes} byte{totalBytes === 1 ? '' : 's'})
+          {entries.length} {entries.length === 1 ? 'entry' : 'entries'} · {totalBytes}{' '}
+          {totalBytes === 1 ? 'byte' : 'bytes'}
+          {unlistedBits > 0 &&
+            ` · ${unlistedBits} ${unlistedBits === 1 ? 'bit' : 'bits'} of padding`}
         </p>
       </div>
       {entries.length === 0 ? (
@@ -277,8 +282,18 @@ export default function FieldbusProcessImagePage() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-              <MappingTable title="Outputs · RxPDO" entries={img.outputs} deviceName={deviceName} />
-              <MappingTable title="Inputs · TxPDO" entries={img.inputs} deviceName={deviceName} />
+              <MappingTable
+                title="Outputs · RxPDO"
+                entries={img.outputs}
+                totalBytes={img.outputBytes}
+                deviceName={deviceName}
+              />
+              <MappingTable
+                title="Inputs · TxPDO"
+                entries={img.inputs}
+                totalBytes={img.inputBytes}
+                deviceName={deviceName}
+              />
             </div>
           </>
         )}

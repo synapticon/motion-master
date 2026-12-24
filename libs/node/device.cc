@@ -962,6 +962,29 @@ std::expected<std::vector<DeviceParameter>, std::string> Device::buildSiiParamet
   return defs;
 }
 
+namespace {
+
+// The flat view is the grouped mapping with object boundaries dropped: entries keep their (already
+// derived) bitOffset, and each direction's total is the sum of its entry widths.
+FlatPdoMapping flatten(const PdoMapping& mapping) {
+  FlatPdoMapping flat;
+  for (const auto& obj : mapping.outputs) {
+    for (const auto& e : obj.entries) {
+      flat.outputs.push_back(e);
+      flat.outputBits += e.bitLength;
+    }
+  }
+  for (const auto& obj : mapping.inputs) {
+    for (const auto& e : obj.entries) {
+      flat.inputs.push_back(e);
+      flat.inputBits += e.bitLength;
+    }
+  }
+  return flat;
+}
+
+}  // namespace
+
 std::expected<void, std::string> Device::readFlatPdoMapping() {
   // A re-map covers the whole bus, and a device in INIT or BOOT must not stop it for the others.
   // Such a device has no mailbox to read the mapping from and exchanges nothing, so it contributes
@@ -972,26 +995,11 @@ std::expected<void, std::string> Device::readFlatPdoMapping() {
     return {};
   }
 
-  // The flat view is the grouped mapping with object boundaries dropped: entries keep their
-  // (already derived) bitOffset, and each direction's total is the sum of its entry widths.
   auto grouped = readPdoMapping();
   if (!grouped) {
     return std::unexpected(std::move(grouped.error().message));
   }
-  FlatPdoMapping flat;
-  for (const auto& obj : grouped->outputs) {
-    for (const auto& e : obj.entries) {
-      flat.outputs.push_back(e);
-      flat.outputBits += e.bitLength;
-    }
-  }
-  for (const auto& obj : grouped->inputs) {
-    for (const auto& e : obj.entries) {
-      flat.inputs.push_back(e);
-      flat.inputBits += e.bitLength;
-    }
-  }
-  flatPdoMapping_ = std::move(flat);
+  flatPdoMapping_ = flatten(*grouped);
   spdlog::debug(
       "Device {}: PDO mapping from the {} - {} output entries ({} bits), {} input entries ({} "
       "bits)",
@@ -1005,36 +1013,38 @@ const FlatPdoMapping& Device::flatPdoMapping() const { return flatPdoMapping_; }
 
 namespace {
 
-// Confirms one direction's read-back mapping matches the request exactly — same entries
-// (index/subindex/bitLength) in the same order. @p dir names the direction for the error message.
-std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingEntry>& readBack,
+// Confirms one direction's read-back mapping matches the request exactly: the same PDOs in the same
+// order, each with the same entries (index/subindex/bitLength) in the same order. @p dir names the
+// direction for the error message.
+std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingObject>& readBack,
                                                 const std::vector<PdoMappingObject>& requested,
                                                 std::string_view dir) {
-  size_t r = 0;
-  for (const auto& obj : requested) {
-    for (const auto& want : obj.entries) {
-      if (r >= readBack.size()) {
-        return std::unexpected(
-            std::format("{} mapping: device reports fewer entries ({}) than the "
-                        "{} written",
-                        dir, readBack.size(), r + 1));
-      }
-      const PdoMappingEntry& got = readBack[r];
-      if (got.index != want.index || got.subindex != want.subindex ||
-          got.bitLength != want.bitLength) {
-        return std::unexpected(std::format(
-            "{} mapping entry {}: wrote 0x{:04X}:{:02X}/{} bit(s) but read back 0x{:04X}:{:02X}/{} "
-            "bit(s)",
-            dir, r, want.index, want.subindex, want.bitLength, got.index, got.subindex,
-            got.bitLength));
-      }
-      ++r;
-    }
+  if (readBack.size() != requested.size()) {
+    return std::unexpected(std::format("{} mapping: wrote {} PDO(s) but read back {}", dir,
+                                       requested.size(), readBack.size()));
   }
-  if (r != readBack.size()) {
-    return std::unexpected(
-        std::format("{} mapping: device reports more entries ({}) than the {} written", dir,
-                    readBack.size(), r));
+  for (size_t o = 0; o < requested.size(); ++o) {
+    const PdoMappingObject& want = requested[o];
+    const PdoMappingObject& got = readBack[o];
+    if (got.pdoIndex != want.pdoIndex) {
+      return std::unexpected(std::format("{} PDO {}: wrote 0x{:04X} but read back 0x{:04X}", dir,
+                                         o + 1, want.pdoIndex, got.pdoIndex));
+    }
+    if (got.entries.size() != want.entries.size()) {
+      return std::unexpected(std::format("{} PDO 0x{:04X}: wrote {} entries but read back {}", dir,
+                                         want.pdoIndex, want.entries.size(), got.entries.size()));
+    }
+    for (size_t e = 0; e < want.entries.size(); ++e) {
+      const PdoMappingEntry& w = want.entries[e];
+      const PdoMappingEntry& g = got.entries[e];
+      if (packMappingEntry(g) != packMappingEntry(w)) {
+        return std::unexpected(
+            std::format("{} PDO 0x{:04X} entry {}: wrote 0x{:04X}:{:02X}/{} bit(s) but read back "
+                        "0x{:04X}:{:02X}/{} bit(s)",
+                        dir, want.pdoIndex, e + 1, w.index, w.subindex, w.bitLength, g.index,
+                        g.subindex, g.bitLength));
+      }
+    }
   }
   return {};
 }
@@ -1101,7 +1111,7 @@ std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assi
 
 }  // namespace
 
-std::expected<void, std::string> Device::writePdoMapping(const PdoMapping& mapping) {
+std::expected<PdoMapping, std::string> Device::writePdoMapping(const PdoMapping& mapping) {
   using mm::comm::AlState;
   const AlState state = mm::comm::alState(driver_.slaveState(slavePosition_));
   if (state != AlState::PreOp) {
@@ -1141,29 +1151,34 @@ std::expected<void, std::string> Device::writePdoMapping(const PdoMapping& mappi
   constexpr int kMaxAttempts = 3;
   std::string lastError;
   for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
-    auto applied = [&]() -> std::expected<void, std::string> {
+    auto applied = [&]() -> std::expected<PdoMapping, std::string> {
       if (auto r =
               writePdoDirection(*this, profile::objects::kSM2Assignment.index, mapping.outputs);
           !r) {
-        return r;
+        return std::unexpected(std::move(r.error()));
       }
       if (auto r = writePdoDirection(*this, profile::objects::kSM3Assignment.index, mapping.inputs);
           !r) {
-        return r;
+        return std::unexpected(std::move(r.error()));
       }
-      // Read back (this also refreshes flatPdoMapping()) and verify it matches the request.
-      if (auto r = readFlatPdoMapping(); !r) {
-        return std::unexpected("read-back failed: " + r.error());
+      auto readBack = readPdoMapping();
+      if (!readBack) {
+        return std::unexpected("read-back failed: " + readBack.error().message);
       }
-      if (auto r = matchesRequest(flatPdoMapping_.outputs, mapping.outputs, "output"); !r) {
-        return r;
+      // The device holds this mapping now, whether or not it is the requested one.
+      flatPdoMapping_ = flatten(*readBack);
+      if (auto r = matchesRequest(readBack->outputs, mapping.outputs, "output"); !r) {
+        return std::unexpected(std::move(r.error()));
       }
-      return matchesRequest(flatPdoMapping_.inputs, mapping.inputs, "input");
+      if (auto r = matchesRequest(readBack->inputs, mapping.inputs, "input"); !r) {
+        return std::unexpected(std::move(r.error()));
+      }
+      return std::move(*readBack);
     }();
     if (applied) {
       spdlog::info("Device {}: PDO mapping written ({} output object(s), {} input object(s))",
                    slavePosition_, mapping.outputs.size(), mapping.inputs.size());
-      return {};
+      return applied;
     }
     lastError = std::move(applied).error();
     spdlog::warn("Device {}: PDO mapping attempt {}/{} failed: {}", slavePosition_, attempt,

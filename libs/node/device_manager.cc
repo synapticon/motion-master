@@ -1941,8 +1941,8 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
   return *updated;
 }
 
-std::expected<void, std::string> DeviceManager::writeDevicePdoMapping(uint16_t slavePosition,
-                                                                      const PdoMapping& mapping) {
+std::expected<PdoMapping, std::string> DeviceManager::writeDevicePdoMapping(
+    uint16_t slavePosition, const PdoMapping& mapping) {
   // A control-plane operation, not a plain position-based write: rewriting 0x1C12/0x1C13 and the
   // 0x16xx/0x1Axx records is a multi-SDO sequence, and its read-back refreshes the device's
   // flatPdoMapping_ — the same field remapProcessImage() rewrites and buildProcessImage() reads.

@@ -1648,7 +1648,12 @@ TEST(DeviceWriteFlatPdoMapping, EmitsCoeSequenceInOrder) {
   programCia402ReadBack(driver);
   Device device(1, driver);
 
-  ASSERT_TRUE(device.writePdoMapping(cia402Request()).has_value());
+  const auto written = device.writePdoMapping(cia402Request());
+  ASSERT_TRUE(written.has_value()) << written.error();
+  // The answer is the mapping read back, which carries the offsets that the request does not.
+  ASSERT_EQ(written->outputs.size(), 1u);
+  ASSERT_EQ(written->outputs[0].entries.size(), 2u);
+  EXPECT_EQ(written->outputs[0].entries[1].bitOffset, 16u);
 
   // 14 writes: for each direction — clear assignment, clear/fill/count the mapping object, then
   // assign the object and write the assignment count. No retry, so exactly one pass.
@@ -1746,7 +1751,24 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackMismatchFails) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("output mapping entry 1"), std::string::npos);
+  EXPECT_NE(result.error().find("output PDO 0x1600 entry 2"), std::string::npos) << result.error();
+}
+
+TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
+  // The device reports the requested entries, but in another PDO than the request names.
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402ReadBack(driver);
+  driver.programRead(0x1C12, 0x01, u16le(0x1601));
+  driver.programRead(0x1601, 0x00, u8le(2));
+  driver.programRead(0x1601, 0x01, pdoEntry(0x6040, 0x00, 16));
+  driver.programRead(0x1601, 0x02, pdoEntry(0x607A, 0x00, 32));
+  Device device(1, driver);
+
+  const auto result = device.writePdoMapping(cia402Request());
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().find("wrote 0x1600 but read back 0x1601"), std::string::npos)
+      << result.error();
 }
 
 TEST(DeviceWriteFlatPdoMapping, TooManyEntriesRejected) {

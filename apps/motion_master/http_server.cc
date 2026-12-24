@@ -1475,49 +1475,30 @@ void HttpServer::run() {
                });
              });
 
-  router.put(
-      "/api/devices/:slavePosition/pdo-mapping",
-      [this](const mm::api::Request& req) -> mm::api::Response {
-        auto position = req.parameterAs<uint16_t>("slavePosition");
-        if (!position) {
-          return mm::api::badRequest("slavePosition must be a number");
-        }
-        const auto body = nlohmann::json::parse(req.body(), nullptr, false);
-        if (body.is_discarded()) {
-          return mm::api::badRequest("body must be JSON");
-        }
-        auto mapping = parseDevicePdoMapping(body);
-        if (!mapping) {
-          return mm::api::badRequest(mapping.error());
-        }
-        if (!deviceManager_.hasDevice(*position)) {
-          return noDevice(*position);
-        }
-        // Both the write and the verifying read-back are on the wire, so both are timed.
-        const auto t0 = std::chrono::steady_clock::now();
-        auto elapsed = [&t0] {
-          return std::chrono::duration_cast<std::chrono::microseconds>(
-              std::chrono::steady_clock::now() - t0);
-        };
-        // A failed write is usually a device-state precondition (not in PREOP) or a
-        // rejected/verify-mismatched mapping — a conflict with the device's state rather
-        // than a server fault.
-        if (auto r = deviceManager_.writeDevicePdoMapping(*position, *mapping); !r) {
-          return mm::api::withFieldbusTime(mm::api::error("409 Conflict", r.error()), elapsed());
-        }
-        // Echo the grouped read-back, whose entries carry the derived bitOffsets the
-        // request did not specify.
-        const auto device = deviceManager_.deviceAt(*position);
-        if (!device) {
-          return mm::api::withFieldbusTime(noDevice(*position), elapsed());
-        }
-        auto readBack = device->readPdoMapping();
-        if (!readBack) {
-          return mm::api::withFieldbusTime(
-              mm::api::error("500 Internal Server Error", readBack.error().message), elapsed());
-        }
-        return mm::api::withFieldbusTime(mm::api::json(nlohmann::json(*readBack)), elapsed());
-      });
+  router.put("/api/devices/:slavePosition/pdo-mapping",
+             [this](const mm::api::Request& req) -> mm::api::Response {
+               auto position = req.parameterAs<uint16_t>("slavePosition");
+               if (!position) {
+                 return mm::api::badRequest("slavePosition must be a number");
+               }
+               const auto body = nlohmann::json::parse(req.body(), nullptr, false);
+               if (body.is_discarded()) {
+                 return mm::api::badRequest("body must be JSON");
+               }
+               auto mapping = parseDevicePdoMapping(body);
+               if (!mapping) {
+                 return mm::api::badRequest(mapping.error());
+               }
+               if (!deviceManager_.hasDevice(*position)) {
+                 return noDevice(*position);
+               }
+               // A failed write is usually a device-state precondition (not in PREOP) or a
+               // rejected/verify-mismatched mapping — a conflict with the device's state rather
+               // than a server fault.
+               return mm::api::timed(
+                   [&] { return deviceManager_.writeDevicePdoMapping(*position, *mapping); },
+                   "409 Conflict");
+             });
 
   router.get("/api/devices/:slavePosition/cia402",
              [this](const mm::api::Request& req) -> mm::api::Response {

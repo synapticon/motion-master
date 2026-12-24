@@ -408,18 +408,19 @@ class Device {
   /// takes the device to PREOP, calls this, then transitions it back to SAFEOP/OP, at which point
   /// @c DeviceManager re-reads the mapping and rebuilds the whole-bus process image.
   ///
-  /// After writing, the mapping is read back (via @c readFlatPdoMapping, which also refreshes
-  /// @c flatPdoMapping()) and compared against @p mapping; a mismatch, or a transient SDO failure
-  /// mid-sequence, is retried up to a small fixed number of whole-mapping attempts before failing,
-  /// because a single dropped mailbox frame would otherwise leave the object dictionary
+  /// After writing, the mapping is read back (which also refreshes @c flatPdoMapping()) and
+  /// compared against @p mapping, PDO by PDO and entry by entry; a mismatch, or a transient SDO
+  /// failure mid-sequence, is retried up to a small fixed number of whole-mapping attempts before
+  /// failing, because a single dropped mailbox frame would otherwise leave the object dictionary
   /// half-configured. The apply is idempotent, so a retry is safe.
   ///
   /// @param mapping  The desired output (RxPDO) and input (TxPDO) mapping objects, in assignment
   ///                 order. An empty direction clears that sync manager's assignment.
-  /// @return Void on success (the device's mapping matches @p mapping), or an error string if the
-  ///         device is not in PREOP, an entry is malformed (bit length or count out of range), an
-  ///         SDO write/read-back fails after all retries, or the read-back does not match.
-  std::expected<void, std::string> writePdoMapping(const PdoMapping& mapping);
+  /// @return The mapping read back, which matches @p mapping and carries the @c bitOffset of each
+  ///         entry, or an error string if the device is not in PREOP, there are too many PDOs or
+  ///         entries, an SDO write/read-back fails after all retries, or the read-back does not
+  ///         match.
+  std::expected<PdoMapping, std::string> writePdoMapping(const PdoMapping& mapping);
 
   /// @brief Sets the parameter's value from its raw on-the-wire bytes (the bytes-domain setter).
   ///

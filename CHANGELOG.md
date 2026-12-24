@@ -66,6 +66,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - A parameter name from the drive that is not valid UTF-8 stopped the parameter cache file of that device from being written, so the device was never cached. The file now holds U+FFFD in place of each invalid byte.
 - A read of the number of assigned PDOs (0x1C12:00 or 0x1C13:00) that failed counted as "no PDOs". `GET /api/devices/{slavePosition}/pdo-mapping` then answered 200 with an empty mapping, also for a device with CoE in INIT or BOOT. A step to SAFEOP published a process image without the objects of that direction. The failed read is now an error, and the step to SAFEOP maps the bus again, up to three times.
 - The PDO mapping of a device without CoE included the PDOs of its SII that no Sync Manager carries. Such a PDO is not in the process data. The objects after such a PDO got a wrong offset, or the step to SAFEOP failed.
+- `PUT /api/devices/{slavePosition}/pdo-mapping` checked the entries that it read back, but not which PDO holds them. It now checks both. It also read the mapping a second time for the answer, and a failure of that read answered 500 after a good write. It now answers with the mapping that it checked.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

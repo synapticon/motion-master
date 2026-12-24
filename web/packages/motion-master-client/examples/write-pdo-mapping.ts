@@ -48,6 +48,12 @@ async function main(): Promise<void> {
     .parse()
     .opts<{ slave: number; file: string }>();
   const mapping = JSON.parse(readFileSync(file, 'utf8')) as PdoMapping;
+  // Checked here, because the write comes only after the device went through INIT.
+  if (mapping.origin === 'sii') {
+    console.error(`error: ${file} holds a mapping from an SII, which cannot be written`);
+    process.exitCode = 1;
+    return;
+  }
   const body = {
     outputs: requestObjects(mapping.outputs),
     inputs: requestObjects(mapping.inputs),

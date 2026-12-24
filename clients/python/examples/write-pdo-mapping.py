@@ -57,6 +57,9 @@ def main():
     ap.add_argument("--file", required=True, help="the mapping as JSON")
     args = ap.parse_args()
     mapping = json.loads(Path(args.file).read_text())
+    # Checked here, because the write comes only after the device went through INIT.
+    if mapping.get("origin") == "sii":
+        sys.exit(f"error: {args.file} holds a mapping from an SII, which cannot be written")
     body = {
         "outputs": request_objects(mapping["outputs"]),
         "inputs": request_objects(mapping["inputs"]),

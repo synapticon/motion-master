@@ -343,6 +343,13 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
   return "500 Internal Server Error";
 }
 
+// Maps a failed mailbox operation to its status line: the device has no mailbox in its AL state, or
+// the transfer failed.
+constexpr std::string_view mailboxErrorStatus(const mm::node::MailboxError& error) {
+  return error.kind == mm::node::MailboxErrorKind::kNoMailbox ? "409 Conflict"
+                                                              : "500 Internal Server Error";
+}
+
 // Release or engage a device's brake, which differ only in which operation runs — everything around
 // it (position, the optional settle, the timed call, the state read back) is identical, so the two
 // routes share this rather than duplicating it. A template because the uWS response/request types
@@ -1462,19 +1469,10 @@ void HttpServer::run() {
                if (!position) {
                  return mm::api::badRequest("slavePosition must be a number");
                }
-               if (!deviceManager_.hasDevice(*position)) {
-                 return noDevice(*position);
-               }
-               // Read fresh over SDO, so the mailbox must be live: INIT/BOOT is a 409.
-               return mm::api::timed(
-                   [&]() -> std::expected<mm::node::PdoMapping, std::string> {
-                     const auto device = deviceManager_.deviceAt(*position);
-                     if (!device) {
-                       return mm::node::deviceNotFound(*position);
-                     }
-                     return device->readPdoMapping();
-                   },
-                   "409 Conflict");
+               return withDeviceOr404(deviceManager_, *position, [](mm::node::Device& device) {
+                 return mm::api::timed([&device] { return device.readPdoMapping(); },
+                                       mailboxErrorStatus);
+               });
              });
 
   router.put(
@@ -1516,7 +1514,7 @@ void HttpServer::run() {
         auto readBack = device->readPdoMapping();
         if (!readBack) {
           return mm::api::withFieldbusTime(
-              mm::api::error("500 Internal Server Error", readBack.error()), elapsed());
+              mm::api::error("500 Internal Server Error", readBack.error().message), elapsed());
         }
         return mm::api::withFieldbusTime(mm::api::json(nlohmann::json(*readBack)), elapsed());
       });

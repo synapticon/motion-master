@@ -745,9 +745,18 @@ bool isObjectDoesNotExistAbort(const std::string& error) {
   return error.find(std::format("0x{:08X}", kSdoAbortObjectDoesNotExist)) != std::string::npos;
 }
 
+// Says which read of the PDO mapping failed. A device without a mailbox keeps its own message,
+// because it names the AL state and the way out, and no read was sent.
+MailboxError pdoReadError(const MailboxError& error, std::string_view what) {
+  if (error.kind == MailboxErrorKind::kNoMailbox) {
+    return error;
+  }
+  return MailboxError{error.kind, std::format("{} read failed: {}", what, error.message)};
+}
+
 }  // namespace
 
-std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignment(
+std::expected<std::vector<PdoMappingObject>, MailboxError> Device::readPdoAssignment(
     uint16_t assignmentIndex) {
   std::vector<PdoMappingObject> objects;
   uint32_t totalBits = 0;
@@ -761,8 +770,8 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
     if (isObjectDoesNotExistAbort(countBytes.error().message)) {
       return objects;
     }
-    return std::unexpected(std::format("0x{:04X}:00 (PDO assignment count) read failed: {}",
-                                       assignmentIndex, countBytes.error().message));
+    return std::unexpected(pdoReadError(
+        countBytes.error(), std::format("0x{:04X}:00 (PDO assignment count)", assignmentIndex)));
   }
   const uint8_t pdoCount = core::fromBytes<uint8_t>(*countBytes);
 
@@ -772,8 +781,9 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
   for (unsigned i = 1; i <= pdoCount; ++i) {
     auto pdoIndexBytes = readSdo(assignmentIndex, static_cast<uint8_t>(i));
     if (!pdoIndexBytes) {
-      return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) read failed: {}",
-                                         assignmentIndex, i, pdoIndexBytes.error().message));
+      return std::unexpected(
+          pdoReadError(pdoIndexBytes.error(),
+                       std::format("0x{:04X}:{:02X} (PDO assignment)", assignmentIndex, i)));
     }
     const uint16_t mappingIndex = core::fromBytes<uint16_t>(*pdoIndexBytes);
     if (mappingIndex == 0) {
@@ -802,8 +812,8 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
             slavePosition_, assignmentIndex, i, mappingIndex, kSdoAbortObjectDoesNotExist);
         continue;
       }
-      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping) read failed: {}", mappingIndex,
-                                         entryCountBytes.error().message));
+      return std::unexpected(pdoReadError(entryCountBytes.error(),
+                                          std::format("0x{:04X}:00 (PDO mapping)", mappingIndex)));
     }
     const uint8_t entryCount = core::fromBytes<uint8_t>(*entryCountBytes);
 
@@ -813,8 +823,9 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
     for (unsigned e = 1; e <= entryCount; ++e) {
       auto entryBytes = readSdo(mappingIndex, static_cast<uint8_t>(e));
       if (!entryBytes) {
-        return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) read failed: {}",
-                                           mappingIndex, e, entryBytes.error().message));
+        return std::unexpected(
+            pdoReadError(entryBytes.error(),
+                         std::format("0x{:04X}:{:02X} (PDO mapping entry)", mappingIndex, e)));
       }
       PdoMappingEntry entry = unpackMappingEntry(core::fromBytes<uint32_t>(*entryBytes));
       entry.bitOffset = totalBits;  // derived from the running offset, not the packed word
@@ -826,13 +837,17 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
   return objects;
 }
 
-std::expected<PdoMapping, std::string> Device::readPdoMapping() {
+std::expected<PdoMapping, MailboxError> Device::readPdoMapping() {
   // A slave with no CoE mailbox (an EtherCAT coupler / simple I/O terminal) cannot answer the
   // 0x1C12/0x1C13 SDO reads, and its PDO layout is fixed in the SII EEPROM. Gated on the fixed
   // capability, not on "CoE came back empty", so a real CoE drive with a deliberately-cleared
   // mapping is never silently overwritten from its SII defaults.
   if (!supportsCoe()) {
-    return readSiiPdoMapping();
+    auto mapping = readSiiPdoMapping();
+    if (!mapping) {
+      return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(mapping.error())});
+    }
+    return std::move(*mapping);
   }
 
   PdoMapping mapping;
@@ -961,7 +976,7 @@ std::expected<void, std::string> Device::readFlatPdoMapping() {
   // (already derived) bitOffset, and each direction's total is the sum of its entry widths.
   auto grouped = readPdoMapping();
   if (!grouped) {
-    return std::unexpected(grouped.error());
+    return std::unexpected(std::move(grouped.error().message));
   }
   FlatPdoMapping flat;
   for (const auto& obj : grouped->outputs) {

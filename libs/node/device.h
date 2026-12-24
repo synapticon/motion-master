@@ -385,8 +385,10 @@ class Device {
   /// device without CoE has a fixed mapping, which is read from its SII EEPROM in any AL state. The
   /// result's @c origin says which of the two it was.
   ///
-  /// @return The grouped mapping, or an error string if an object or the SII cannot be read.
-  std::expected<PdoMapping, std::string> readPdoMapping();
+  /// @return The grouped mapping, or why not: @c MailboxErrorKind::kNoMailbox for a device with CoE
+  ///         in INIT or BOOT, or @c MailboxErrorKind::kFailed if an object or the SII cannot be
+  ///         read.
+  std::expected<PdoMapping, MailboxError> readPdoMapping();
 
   /// @brief Writes a new PDO mapping to the device via SDO, then reads it back to verify.
   ///
@@ -896,8 +898,8 @@ class Device {
   ///
   /// @param assignmentIndex  @c 0x1C12 (outputs/RxPDO) or @c 0x1C13 (inputs/TxPDO).
   /// @return The mapping objects in assignment order (empty if the direction assigns nothing), or
-  ///         an error string if a referenced mapping object fails to read.
-  std::expected<std::vector<PdoMappingObject>, std::string> readPdoAssignment(
+  ///         the error of the read that failed.
+  std::expected<std::vector<PdoMappingObject>, MailboxError> readPdoAssignment(
       uint16_t assignmentIndex);
 
   /// @brief Builds the PDO mapping from the slave's SII EEPROM — the source for slaves with no CoE

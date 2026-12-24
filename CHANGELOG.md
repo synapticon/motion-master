@@ -52,6 +52,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `DELETE /api/parameter-cache/{id}` says in its 404 why no file was deleted: the id has the wrong form, no file has this id, or the file system refused the delete. Before, every 404 said "no cache entry with that id".
 - `PUT /api/devices/{slavePosition}/sdo/{index}/{subindex}` answers 409 for a device in INIT or BOOT, and writes nothing. Before, the download was sent in every state. The server also sends no SDO transfer of its own to a device in INIT or BOOT, such as a read of the PDO mapping. Before, such a transfer waited for the mailbox timeout in INIT, and went to the bootloader in BOOT.
 - `GET /api/devices/{slavePosition}/pdo-mapping` reads the mapping of a device without CoE, such as an I/O terminal, from its SII, in every AL state. Before, it answered with an empty mapping. The new field `origin` says where the mapping was read: `objectDictionary` or `sii`. The PDO Mapping page of the Console shows a mapping from the SII and does not let you edit it.
+- `GET /api/devices/{slavePosition}/pdo-mapping` answers 500, not 409, when a read of the mapping fails. It answers 409 only for a device with CoE in INIT or BOOT, and the error names the state.
 
 ### Fixed
 

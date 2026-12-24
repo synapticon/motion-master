@@ -1278,7 +1278,9 @@ TEST(DeviceReadFlatPdoMapping, UnansweredAssignmentCountIsAnError) {
     ASSERT_FALSE(flat.has_value());
     EXPECT_NE(flat.error().find(std::format("0x{:04X}:00", assignment)), std::string::npos)
         << flat.error();
-    EXPECT_FALSE(device.readPdoMapping().has_value());
+    const auto mapping = device.readPdoMapping();
+    ASSERT_FALSE(mapping.has_value());
+    EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kFailed);
     // The mapping of the read before stays.
     EXPECT_EQ(device.flatPdoMapping().outputs.size(), 3u);
     EXPECT_EQ(device.flatPdoMapping().inputs.size(), 3u);
@@ -1303,7 +1305,10 @@ TEST(DeviceReadFlatPdoMapping, DeviceWithoutMailboxContributesNothing) {
     EXPECT_EQ(device.flatPdoMapping().outputBits, 0u);
     EXPECT_EQ(driver.perSubReads, readsBefore);
     // A caller that asks for the mapping itself gets the reason instead.
-    EXPECT_FALSE(device.readPdoMapping().has_value());
+    const auto mapping = device.readPdoMapping();
+    ASSERT_FALSE(mapping.has_value());
+    EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_EQ(driver.perSubReads, readsBefore);
   }
 }
 
@@ -1475,7 +1480,9 @@ TEST(DeviceReadPdoMapping, ReportsAnSiiThatCannotBeRead) {
   SdoFakeDriver driver;
   driver.protocols = 0;  // no SII programmed, so the read fails
   Device device(1, driver);
-  EXPECT_FALSE(device.readPdoMapping().has_value());
+  const auto mapping = device.readPdoMapping();
+  ASSERT_FALSE(mapping.has_value());
+  EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kFailed);
 }
 
 TEST(DeviceReadFlatPdoMapping, NoCoeSlaveWithoutPdoCategoriesYieldsEmptyMapping) {

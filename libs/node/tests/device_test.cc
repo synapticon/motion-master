@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1246,7 +1247,12 @@ TEST(DeviceReadFlatPdoMapping, BuildsEntriesWithAccumulatedBitOffsets) {
 }
 
 TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
-  SdoFakeDriver driver;  // nothing programmed — 0x1C12/0x1C13 reads fail
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.reads[SdoFakeDriver::key(0x1C12, 0x00)] =
+      std::unexpected("SDOread slave 1 0x1C12:00 failed (SDO abort 0x06020000)");
+  driver.reads[SdoFakeDriver::key(0x1C13, 0x00)] =
+      std::unexpected("SDOread slave 1 0x1C13:00 failed (SDO abort 0x06020000)");
   Device device(1, driver);
 
   ASSERT_TRUE(device.readFlatPdoMapping().has_value());
@@ -1254,6 +1260,51 @@ TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
   EXPECT_TRUE(device.flatPdoMapping().inputs.empty());
   EXPECT_EQ(device.flatPdoMapping().outputBits, 0u);
   EXPECT_EQ(device.flatPdoMapping().inputBits, 0u);
+}
+
+TEST(DeviceReadFlatPdoMapping, UnansweredAssignmentCountIsAnError) {
+  // A read with no answer says nothing about the mapping. An empty mapping in its place would
+  // publish a process image without the objects that the drive exchanges.
+  for (const uint16_t assignment : {uint16_t{0x1C12}, uint16_t{0x1C13}}) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    programCia402Mapping(driver);
+    Device device(1, driver);
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+
+    driver.reads[SdoFakeDriver::key(assignment, 0x00)] =
+        std::unexpected("SDOread slave 1 failed (no response — mailbox timeout)");
+    const auto flat = device.readFlatPdoMapping();
+    ASSERT_FALSE(flat.has_value());
+    EXPECT_NE(flat.error().find(std::format("0x{:04X}:00", assignment)), std::string::npos)
+        << flat.error();
+    EXPECT_FALSE(device.readPdoMapping().has_value());
+    // The mapping of the read before stays.
+    EXPECT_EQ(device.flatPdoMapping().outputs.size(), 3u);
+    EXPECT_EQ(device.flatPdoMapping().inputs.size(), 3u);
+  }
+}
+
+TEST(DeviceReadFlatPdoMapping, DeviceWithoutMailboxContributesNothing) {
+  // A re-map reads every device on the bus, so one device in INIT or BOOT must not fail it.
+  for (const uint16_t state : {uint16_t{0x01}, uint16_t{0x03}}) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    programCia402Mapping(driver);
+    Device device(1, driver);
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+    ASSERT_EQ(device.flatPdoMapping().outputs.size(), 3u);
+
+    driver.state = state;
+    const int readsBefore = driver.perSubReads;
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+    EXPECT_TRUE(device.flatPdoMapping().outputs.empty());
+    EXPECT_TRUE(device.flatPdoMapping().inputs.empty());
+    EXPECT_EQ(device.flatPdoMapping().outputBits, 0u);
+    EXPECT_EQ(driver.perSubReads, readsBefore);
+    // A caller that asks for the mapping itself gets the reason instead.
+    EXPECT_FALSE(device.readPdoMapping().has_value());
+  }
 }
 
 TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
@@ -1298,6 +1349,8 @@ TEST(DeviceReadFlatPdoMapping, MaxAssignmentCountTerminates) {
   // With a `uint8_t i` the guard `i <= 255` is permanently true and i wraps 255->0; the
   // widened counter iterates exactly 255 (here all-unused) slots and then terminates.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.programRead(0x1C13, 0x00, u8le(0));
   driver.programRead(0x1C12, 0x00, u8le(255));
   for (unsigned s = 1; s <= 255; ++s) {
     driver.programRead(0x1C12, static_cast<uint8_t>(s), u16le(0));  // unused assignment slot
@@ -1377,8 +1430,11 @@ TEST(DeviceReadFlatPdoMapping, CoeSlaveWithEmptyAssignmentDoesNotFallBackToSii) 
   // A CoE drive that assigns no PDOs must report an empty mapping — never silently adopt its SII
   // defaults. The SII here *would* yield an output, but supportsCoe() being true must ignore it.
   SdoFakeDriver driver;  // protocols defaults to CoE
+  driver.state = kPreOp;
+  driver.programRead(0x1C12, 0x00, u8le(0));
+  driver.programRead(0x1C13, 0x00, u8le(0));
   driver.sii = buildSii({{51, siiPdo1(0x1600, 0x7000, 0x01, 8)}});
-  Device device(1, driver);  // 0x1C12/0x1C13 unprogrammed → empty CoE assignment
+  Device device(1, driver);
 
   ASSERT_TRUE(device.readFlatPdoMapping().has_value());
   EXPECT_TRUE(device.flatPdoMapping().outputs.empty());

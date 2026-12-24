@@ -752,12 +752,17 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
   std::vector<PdoMappingObject> objects;
   uint32_t totalBits = 0;
 
-  // Subindex 0 of the assignment object is the count of assigned PDO mapping objects. A
-  // device with no PDOs in this direction may not implement the object at all — treat a
-  // failed read (or a zero count) as "no entries here", which is not an error.
+  // Subindex 0 of the assignment object is the count of assigned PDO mapping objects. A device with
+  // no PDOs in this direction may not have the object at all, and says so with an abort. Any other
+  // failure says nothing about the mapping, so it is an error: an empty mapping in its place would
+  // publish a process image without the objects that the drive exchanges.
   auto countBytes = readSdo(assignmentIndex, 0);
   if (!countBytes) {
-    return objects;
+    if (isObjectDoesNotExistAbort(countBytes.error().message)) {
+      return objects;
+    }
+    return std::unexpected(std::format("0x{:04X}:00 (PDO assignment count) read failed: {}",
+                                       assignmentIndex, countBytes.error().message));
   }
   const uint8_t pdoCount = core::fromBytes<uint8_t>(*countBytes);
 
@@ -942,6 +947,14 @@ std::expected<void, std::string> Device::readFlatPdoMapping() {
         "entries ({} bits)",
         slavePosition_, flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits,
         flatPdoMapping_.inputs.size(), flatPdoMapping_.inputBits);
+    return {};
+  }
+
+  // A re-map covers the whole bus, and a device in INIT or BOOT must not stop it for the others.
+  // Such a device has no mailbox to read the mapping from and exchanges nothing, so it contributes
+  // no entries. The step that brings it back to SAFEOP maps the bus again.
+  if (!mailboxActive()) {
+    flatPdoMapping_ = {};
     return {};
   }
 

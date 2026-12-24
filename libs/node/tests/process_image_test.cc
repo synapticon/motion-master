@@ -657,6 +657,7 @@ std::unique_ptr<FakeBus> makeSubByteBus() {
   bus->program(0x1600, 0x00, u8le(2));
   bus->program(0x1600, 0x01, pdoEntry(0x2001, 0x00, 4));  // low nibble @0
   bus->program(0x1600, 0x02, pdoEntry(0x2002, 0x00, 4));  // high nibble @4
+  bus->program(0x1C13, 0x00, u8le(0));                    // no inputs
   bus->programOd(0x2001, 0x00, kU8);
   bus->programOd(0x2002, 0x00, kU8);
   bus->slaves = 1;

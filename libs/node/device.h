@@ -359,15 +359,16 @@ class Device {
   /// Walks the PDO assignment objects (@c 0x1C12 for outputs/RxPDO, @c 0x1C13 for
   /// inputs/TxPDO) and the mapping objects they reference (@c 0x16xx / @c 0x1Axx) via SDO
   /// upload, producing one @c PdoMappingEntry per mapped object with its bit offset and
-  /// width within the slave's process-data window.  Requires the device to be in PREOP,
-  /// SAFEOP, or OP (mailbox communication active).
+  /// width within the slave's process-data window.
   ///
-  /// A direction whose assignment object is absent or assigns nothing yields an empty list
-  /// for that direction (the device simply has no PDOs in it) and is not an error.  Calling
-  /// this again replaces the existing mapping.
+  /// A direction whose assignment object does not exist or assigns nothing yields an empty list
+  /// for that direction (the device simply has no PDOs in it) and is not an error. A device with
+  /// CoE in INIT or BOOT has no mailbox and exchanges nothing, so its mapping becomes empty, also
+  /// with no error. Calling this again replaces the existing mapping.
   ///
-  /// @return Void on success, or an error string if a mapping object referenced by an
-  ///         assignment cannot be read (an inconsistent mapping the caller must not exchange).
+  /// @return Void on success, or an error string if an assignment object or a mapping object it
+  ///         references cannot be read (a mapping the caller must not exchange). The mapping of the
+  ///         call before is then kept.
   std::expected<void, std::string> readFlatPdoMapping();
 
   /// @brief Returns the device's PDO mapping. Empty until @c readFlatPdoMapping() succeeds.

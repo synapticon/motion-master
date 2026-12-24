@@ -1,6 +1,8 @@
-"""Read and write the PDO mapping of each device."""
+"""Read and write the PDO mapping of each device, and read the process image built from it."""
 
 from __future__ import annotations
+
+import time
 
 from motion_master_client import AlState
 
@@ -8,6 +10,12 @@ from bench import Bench, server_timing_metrics
 
 # The PDO assignment object of each direction: the PDOs that the device exchanges.
 _ASSIGNMENT = {"outputs": 0x1C12, "inputs": 0x1C13}
+
+# A SOMANET dictionary names these indices, or 0, for the padding in a PDO.
+_PADDING = {0, 0x2001, 0x2007}
+
+# How long the first cycles of a new image can take to answer.
+_HEALTHY_TIMEOUT_SECONDS = 2.0
 
 
 def _assigned_pdos(bench: Bench, position: int, assignment: int) -> dict[int, int]:
@@ -206,4 +214,84 @@ def test_write_pdo_mapping_refuses_a_bad_request(bench: Bench, record_property):
         "message",
         f"{len(requests)} requests got 400 or 404, INIT and SAFEOP got 409; "
         f"the failed write says: {failed.json()['error']}",
+    )
+
+
+def _process_image(bench: Bench) -> dict:
+    return bench.client.call("getProcessImage").json()
+
+
+def _expected_layout(mappings: dict[int, dict], direction: str) -> tuple[list[tuple], int]:
+    """The objects and the size in bytes that the PDO mappings give for one direction.
+
+    The devices follow each other in bus order, and each starts at a full byte.
+    """
+    objects = []
+    size = 0
+    for position, mapping in sorted(mappings.items()):
+        entries = _entries(mapping, direction)
+        objects += [
+            (position, e["index"], e["subindex"], size * 8 + e["bitOffset"], e["bitLength"])
+            for e in entries
+            if e["index"] not in _PADDING
+        ]
+        size += (sum(e["bitLength"] for e in entries) + 7) // 8
+    return objects, size
+
+
+def test_process_image_follows_the_pdo_mappings(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    positions = [device["slavePosition"] for device in bench.client.call("getDevices").json()]
+    mappings = {
+        position: bench.client.call(
+            "getDevicePdoMapping", path={"slavePosition": position}
+        ).json()
+        for position in positions
+    }
+
+    # Nothing was mapped since the scan.
+    scanned = _process_image(bench)
+    assert not scanned["configured"] and not scanned["healthy"], scanned
+    assert (scanned["expectedWkc"], scanned["lastWkc"], scanned["generations"]) == (0, 0, 0)
+    assert (scanned["outputs"], scanned["inputs"]) == ([], [])
+
+    bench.client.ensure_state(AlState.SAFEOP)
+    deadline = time.monotonic() + _HEALTHY_TIMEOUT_SECONDS
+    live = _process_image(bench)
+    while not live["healthy"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+        live = _process_image(bench)
+    assert live["configured"] and live["healthy"], (live["lastWkc"], live["expectedWkc"])
+    # Each device of the bench maps outputs, which count 2, and inputs, which count 1.
+    assert live["expectedWkc"] == live["lastWkc"] == 3 * len(positions)
+    assert live["generations"] == 1
+    for direction, size_field in [("outputs", "outputBytes"), ("inputs", "inputBytes")]:
+        objects, size = _expected_layout(mappings, direction)
+        listed = [
+            (o["slavePosition"], o["index"], o["subindex"], o["bitOffset"], o["bitLength"])
+            for o in live[direction]
+        ]
+        assert listed == objects, direction
+        assert live[size_field] == size, direction
+
+    # The layout stays readable after the last device left SAFEOP. The way down goes through INIT.
+    bench.client.restart(AlState.PREOP)
+    idle = _process_image(bench)
+    assert not idle["configured"] and not idle["healthy"], idle
+    assert idle["expectedWkc"] == 0
+    for field in ["generations", "outputBytes", "inputBytes", "outputs", "inputs"]:
+        assert idle[field] == live[field], field
+
+    bench.client.reset()
+    closed = _process_image(bench)
+    # Every count is 0, both flags are false and both lists are empty.
+    assert not any(closed.values()), closed
+    record_property(
+        "message",
+        f"{live['outputBytes']} output bytes with {len(live['outputs'])} objects, "
+        f"{live['inputBytes']} input bytes with {len(live['inputs'])} objects, "
+        f"working counter {live['lastWkc']} of {live['expectedWkc']}, "
+        f"{live['shortWkcCycles']} short cycles",
     )

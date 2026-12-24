@@ -862,6 +862,11 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
       if (pdo.pdoIndex == 0) {
         continue;  // trailing zero padding within the category payload — not a real PDO
       }
+      // The driver reserves no room for a PDO that no Sync Manager carries. Its entries would move
+      // the offset of every entry after it, or make the mapping wider than the window.
+      if (!mm::comm::isAssignedToSyncManager(pdo)) {
+        continue;
+      }
       for (const auto& e : pdo.entries) {
         out.push_back(PdoMappingEntry{
             .index = e.entryIndex,

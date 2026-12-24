@@ -1175,18 +1175,18 @@ void programCia402Mapping(SdoFakeDriver& driver) {
 // flags) followed by one 8-byte entry (index, subindex, entryNameIdx, dataType, bitLen, flags).
 // This is the shape a simple I/O terminal uses — an EL2008 gives each channel its own 1-bit PDO.
 std::vector<uint8_t> siiPdo1(uint16_t pdoIndex, uint16_t entryIndex, uint8_t subindex, uint8_t bits,
-                             uint8_t dataType = 0) {
+                             uint8_t dataType = 0, uint8_t syncManager = 0) {
   std::vector<uint8_t> b;
   const auto push16 = [&](uint16_t v) {
     b.push_back(static_cast<uint8_t>(v));
     b.push_back(static_cast<uint8_t>(v >> 8));
   };
   push16(pdoIndex);
-  b.push_back(1);  // nEntry
-  b.push_back(0);  // syncM — irrelevant here: direction is split by category, not SM index
-  b.push_back(0);  // synchronization
-  b.push_back(0);  // nameIdx
-  push16(0);       // flags
+  b.push_back(1);            // nEntry
+  b.push_back(syncManager);  // direction is split by category, not by this number
+  b.push_back(0);            // synchronization
+  b.push_back(0);            // nameIdx
+  push16(0);                 // flags
   push16(entryIndex);
   b.push_back(subindex);
   b.push_back(0);         // entryNameIdx
@@ -1411,6 +1411,28 @@ TEST(DeviceReadFlatPdoMapping, SiiTxPdoCategoryMapsToInputs) {
   EXPECT_EQ(m.inputs[0].index, 0x6000);
   EXPECT_EQ(m.inputs[0].bitOffset, 0u);
   EXPECT_EQ(m.inputBits, 8u);
+}
+
+TEST(DeviceReadFlatPdoMapping, SiiPdoWithoutSyncManagerIsSkipped) {
+  // The SII lists a PDO that the slave supports and does not exchange. It sits between two PDOs
+  // that the slave does exchange, so its bits must not move the offset of the second one.
+  SdoFakeDriver driver;
+  driver.protocols = 0;
+  std::vector<uint8_t> txCat = siiPdo1(0x1A00, 0x6000, 0x01, 8, 0, 3);
+  for (const auto& pdo :
+       {siiPdo1(0x1A01, 0x6010, 0x01, 16, 0, 0xFF), siiPdo1(0x1A02, 0x6020, 0x01, 8, 0, 3)}) {
+    txCat.insert(txCat.end(), pdo.begin(), pdo.end());
+  }
+  driver.sii = buildSii({{50, txCat}});
+  Device device(1, driver);
+
+  ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+  const auto& m = device.flatPdoMapping();
+  ASSERT_EQ(m.inputs.size(), 2u);
+  EXPECT_EQ(m.inputs[0].index, 0x6000);
+  EXPECT_EQ(m.inputs[1].index, 0x6020);
+  EXPECT_EQ(m.inputs[1].bitOffset, 8u);
+  EXPECT_EQ(m.inputBits, 16u);
 }
 
 TEST(DeviceReadFlatPdoMapping, NoCoeSlaveWithoutPdoCategoriesYieldsEmptyMapping) {

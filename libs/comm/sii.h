@@ -109,6 +109,17 @@ struct SiiCategoryPdoElement {
                                                     ///< the category payload was truncated).
 };
 
+/// @brief Returns whether the SII assigns @p pdo to a Sync Manager, so that the slave exchanges it.
+///
+/// ETG.2010 Table 14 allows only PDOs that are mapped by default in the SII. SOEM also expects an
+/// SII that lists others, with 0xFF or another number that is no Sync Manager, and leaves their
+/// bits out of the slave's process data (@c ecx_siiPDO). The master's view of the mapping follows
+/// that rule, because both must give the same size.
+constexpr bool isAssignedToSyncManager(const SiiCategoryPdoElement& pdo) {
+  constexpr uint8_t kSyncManagers = 8;  // as many as SOEM configures (EC_MAXSM)
+  return pdo.syncM < kSyncManagers;
+}
+
 /// @brief One distributed-clock setting from SII category 60 (0x3C).
 struct SiiCategoryDistributedClockElement {
   uint32_t cycleTime0 = 0;       ///< SYNC0 cycle time (ns).

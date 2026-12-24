@@ -1239,6 +1239,97 @@ TEST(DeviceManagerProcessData, SubsetDownKeepsOthersExchangingAndRejoinRemaps) {
   EXPECT_EQ(dm.processImageInfo().generations, 2u);
 }
 
+// An SII image of a digital output terminal: a zeroed 128-byte header, then the RxPDO category (51)
+// with three single-entry PDOs, then the end marker. The one in the middle has Sync Manager 0xFF,
+// so the terminal supports it and does not exchange it.
+std::vector<uint8_t> terminalSii() {
+  std::vector<uint8_t> sii(128, 0);
+  sii.insert(sii.end(), {51, 0, 24, 0});  // category type, size in words
+  const auto pdo = [&sii](uint8_t number, uint8_t syncManager, uint8_t bits) {
+    sii.insert(sii.end(), {number, 0x16, 1, syncManager, 0, 0, 0, 0});
+    // Index 0x70<number>0, subindex 1, no name, UNSIGNED8.
+    sii.insert(sii.end(), {static_cast<uint8_t>(number << 4), 0x70, 1, 0, 0x05, bits, 0, 0});
+  };
+  pdo(0, 0, 8);
+  pdo(1, 0xFF, 8);
+  pdo(2, 0, 8);
+  sii.insert(sii.end(), {0xFF, 0xFF});
+  return sii;
+}
+
+TEST(DeviceManagerProcessData, DeviceWithoutCoeFollowsItsAlState) {
+  // A drive in SAFEOP and a terminal without CoE, whose PDO mapping comes from the SII. The SII is
+  // readable in every AL state, so the terminal keeps its mapping where a drive would lose it.
+  const auto kTimeout = std::chrono::milliseconds(10);
+  auto bus = makeCia402Bus();
+  bus->slaves = 2;
+  bus->slaveProtocols[2] = 0;
+  bus->siiImage = terminalSii();
+  bus->layout.outputBytes = 8;
+  bus->layout.slaves.push_back(SlaveIo{
+      .slavePosition = 2, .outputOffset = 6, .outputBytes = 2, .inputOffset = 6, .inputBytes = 0});
+  bus->slaveStates[1] = static_cast<uint16_t>(AlState::SafeOp);
+  bus->slaveStates[2] = static_cast<uint16_t>(AlState::PreOp);
+  FakeBus* busPtr = bus.get();
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(2, false).has_value());
+  const auto step = [&](uint16_t position, AlState target) {
+    busPtr->whileTransitioning = [busPtr, position, target] {
+      busPtr->slaveStates[position] = static_cast<uint16_t>(target);
+    };
+    const auto result = dm.changeState({position}, target, kTimeout);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+  };
+  // The terminal's two objects are in the image, right behind each other.
+  const auto expectTerminalMapped = [&dm] {
+    const auto image = dm.processImageInfo();
+    ASSERT_TRUE(image.configured);
+    ASSERT_EQ(image.outputs.size(), 4u);
+    EXPECT_EQ(image.outputs[2].index, 0x7000);
+    EXPECT_EQ(image.outputs[2].bitOffset, 48u);
+    EXPECT_EQ(image.outputs[3].index, 0x7020);
+    EXPECT_EQ(image.outputs[3].bitOffset, 56u);
+  };
+
+  // PREOP to SAFEOP maps the bus with the terminal, and SAFEOP to OP keeps that map.
+  step(2, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 5);
+  const std::size_t generations = dm.processImageInfo().generations;
+  step(2, AlState::Op);
+  EXPECT_EQ(dm.processImageInfo().generations, generations);
+  ASSERT_TRUE(
+      dm.writeDeviceParameter(2, 0x7020, 0x01, DeviceParameterValue{uint8_t{0xA5}}).has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(busPtr->lastOutputs.size(), 8u);
+  EXPECT_EQ(busPtr->lastOutputs[6], 0x00);
+  EXPECT_EQ(busPtr->lastOutputs[7], 0xA5);
+
+  // A drop to INIT keeps the image, because the drive still exchanges. Only the terminal's share of
+  // the working counter goes.
+  step(2, AlState::Init);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().generations, generations);
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 3);
+
+  // The drive leaves and comes back while the terminal is in INIT. The map runs again, reads the
+  // SII of the terminal in INIT, and does not count the terminal.
+  step(1, AlState::PreOp);
+  EXPECT_FALSE(dm.processDataConfigured());
+  step(1, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 3);
+
+  // The terminal comes back too.
+  step(2, AlState::PreOp);
+  step(2, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 5);
+}
+
 // Builds two OP devices exchanging a whole-bus image, each contributing 3 to the working counter.
 std::unique_ptr<FakeBus> makeTwoAxisOpBus() {
   auto bus = std::make_unique<FakeBus>();

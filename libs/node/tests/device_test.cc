@@ -1703,8 +1703,23 @@ TEST(DeviceWriteFlatPdoMapping, RejectsWhenNotPreOp) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("PREOP"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kNotPreOp);
+  EXPECT_NE(result.error().message.find("PREOP"), std::string::npos);
   EXPECT_TRUE(driver.writes.empty());  // guarded before any SDO write
+}
+
+TEST(DeviceWriteFlatPdoMapping, RejectsADeviceWithoutCoeInEveryState) {
+  for (const uint16_t state : {uint16_t{0x01}, kPreOp, uint16_t{0x04}}) {
+    SdoFakeDriver driver;
+    driver.protocols = 0;
+    driver.state = state;
+    Device device(1, driver);
+
+    const auto result = device.writePdoMapping(cia402Request());
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFixedMapping);
+    EXPECT_TRUE(driver.writes.empty());
+  }
 }
 
 TEST(DeviceWriteFlatPdoMapping, EmptyDirectionClearsAssignment) {
@@ -1741,7 +1756,8 @@ TEST(DeviceWriteFlatPdoMapping, RetriesThenFailsOnPersistentWriteError) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("after 3 attempts"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(result.error().message.find("after 3 attempts"), std::string::npos);
   // Each attempt reaches the failing 0x1600:01 write: clear SM2, clear 0x1600 count, then the
   // entry.
   int failingWrites = 0;
@@ -1765,7 +1781,9 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackMismatchFails) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("output PDO 0x1600 entry 2"), std::string::npos) << result.error();
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(result.error().message.find("output PDO 0x1600 entry 2"), std::string::npos)
+      << result.error();
 }
 
 TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
@@ -1781,7 +1799,7 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
 
   const auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("wrote 0x1600 but read back 0x1601"), std::string::npos)
+  EXPECT_NE(result.error().message.find("wrote 0x1600 but read back 0x1601"), std::string::npos)
       << result.error();
 }
 
@@ -1797,7 +1815,8 @@ TEST(DeviceWriteFlatPdoMapping, TooManyEntriesRejected) {
 
   auto result = device.writePdoMapping(m);
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("too many"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kInvalidMapping);
+  EXPECT_NE(result.error().message.find("too many"), std::string::npos);
   EXPECT_TRUE(driver.writes.empty());  // rejected before any write
 }
 

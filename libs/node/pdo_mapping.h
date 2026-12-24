@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
+#include <ostream>
+#include <string>
 #include <vector>
 
 #include "node/device_parameter.h"
@@ -95,6 +97,29 @@ struct PdoMapping {
   /// the SII, and nothing can write that one. Ignored on write.
   ParameterOrigin origin = ParameterOrigin::ObjectDictionary;
 };
+
+/// @brief Why a PDO mapping could not be written.
+///
+/// Structured rather than a string because the HTTP layer answers each kind with a different
+/// status: a mapping that no state lets the device take is 400, a device in the wrong state is 409,
+/// and a failed write is 500.
+struct PdoMappingError {
+  enum class Kind : uint8_t {
+    kUnknownDevice,   ///< No device holds that bus position. → 404
+    kFixedMapping,    ///< The device has no CoE, so its mapping is fixed in the SII. → 400
+    kInvalidMapping,  ///< The mapping has too many PDOs or entries. Nothing was written. → 400
+    kNotPreOp,        ///< The device is not in PREOP. Nothing was written. → 409
+    kFailed,          ///< A write or the read back failed, or the read back differs. → 500
+  };
+
+  Kind kind = Kind::kFailed;
+  std::string message;
+};
+
+/// @brief Streams the message, so `ASSERT_TRUE(r) << r.error()` works.
+inline std::ostream& operator<<(std::ostream& os, const PdoMappingError& e) {
+  return os << e.message;
+}
 
 /// @brief Serialises a single entry: @c index, @c subindex, @c bitLength, @c bitOffset.
 void to_json(nlohmann::json& j, const PdoMappingEntry& e);

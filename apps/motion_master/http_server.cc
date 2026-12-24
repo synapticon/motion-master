@@ -350,6 +350,22 @@ constexpr std::string_view mailboxErrorStatus(const mm::node::MailboxError& erro
                                                               : "500 Internal Server Error";
 }
 
+// Maps a failed write of a PDO mapping to its status line.
+constexpr std::string_view pdoMappingErrorStatus(const mm::node::PdoMappingError& error) {
+  switch (error.kind) {
+    case mm::node::PdoMappingError::Kind::kUnknownDevice:
+      return "404 Not Found";
+    case mm::node::PdoMappingError::Kind::kFixedMapping:
+    case mm::node::PdoMappingError::Kind::kInvalidMapping:
+      return "400 Bad Request";
+    case mm::node::PdoMappingError::Kind::kNotPreOp:
+      return "409 Conflict";
+    case mm::node::PdoMappingError::Kind::kFailed:
+      return "500 Internal Server Error";
+  }
+  return "500 Internal Server Error";
+}
+
 // Release or engage a device's brake, which differ only in which operation runs — everything around
 // it (position, the optional settle, the timed call, the state read back) is identical, so the two
 // routes share this rather than duplicating it. A template because the uWS response/request types
@@ -1492,12 +1508,9 @@ void HttpServer::run() {
                if (!deviceManager_.hasDevice(*position)) {
                  return noDevice(*position);
                }
-               // A failed write is usually a device-state precondition (not in PREOP) or a
-               // rejected/verify-mismatched mapping — a conflict with the device's state rather
-               // than a server fault.
                return mm::api::timed(
                    [&] { return deviceManager_.writeDevicePdoMapping(*position, *mapping); },
-                   "409 Conflict");
+                   pdoMappingErrorStatus);
              });
 
   router.get("/api/devices/:slavePosition/cia402",

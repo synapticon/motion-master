@@ -417,10 +417,10 @@ class Device {
   /// @param mapping  The desired output (RxPDO) and input (TxPDO) mapping objects, in assignment
   ///                 order. An empty direction clears that sync manager's assignment.
   /// @return The mapping read back, which matches @p mapping and carries the @c bitOffset of each
-  ///         entry, or an error string if the device is not in PREOP, there are too many PDOs or
-  ///         entries, an SDO write/read-back fails after all retries, or the read-back does not
-  ///         match.
-  std::expected<PdoMapping, std::string> writePdoMapping(const PdoMapping& mapping);
+  ///         entry, or why not (see @c PdoMappingError): the device has no CoE, there are too many
+  ///         PDOs or entries, the device is not in PREOP, or an SDO write or the check of the read
+  ///         back fails after all retries.
+  std::expected<PdoMapping, PdoMappingError> writePdoMapping(const PdoMapping& mapping);
 
   /// @brief Sets the parameter's value from its raw on-the-wire bytes (the bytes-domain setter).
   ///

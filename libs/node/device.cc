@@ -1112,13 +1112,15 @@ std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assi
 
 }  // namespace
 
-std::expected<PdoMapping, std::string> Device::writePdoMapping(const PdoMapping& mapping) {
-  using mm::comm::AlState;
-  const AlState state = mm::comm::alState(driver_.slaveState(slavePosition_));
-  if (state != AlState::PreOp) {
-    return std::unexpected(
-        std::format("device {}: PDO mapping can only be written in PREOP (device is in {})",
-                    slavePosition_, mm::comm::toString(state)));
+std::expected<PdoMapping, PdoMappingError> Device::writePdoMapping(const PdoMapping& mapping) {
+  // What no AL state changes comes before the AL state, so that the answer to such a request is the
+  // same in every state.
+  if (!supportsCoe()) {
+    return std::unexpected(PdoMappingError{
+        PdoMappingError::Kind::kFixedMapping,
+        std::format("device {} has no CoE, so its PDO mapping is fixed in the SII and cannot be "
+                    "written",
+                    slavePosition_)});
   }
 
   // The assignment count, each object's entry count, and every object/entry position are
@@ -1139,10 +1141,19 @@ std::expected<PdoMapping, std::string> Device::writePdoMapping(const PdoMapping&
     return {};
   };
   if (auto r = validate(mapping.outputs, "output"); !r) {
-    return std::unexpected(r.error());
+    return std::unexpected(
+        PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
   }
   if (auto r = validate(mapping.inputs, "input"); !r) {
-    return std::unexpected(r.error());
+    return std::unexpected(
+        PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
+  }
+
+  if (const auto state = alState(); state != mm::comm::AlState::PreOp) {
+    return std::unexpected(PdoMappingError{
+        PdoMappingError::Kind::kNotPreOp,
+        std::format("device {}: PDO mapping can only be written in PREOP (device is in {})",
+                    slavePosition_, mm::comm::toString(state))});
   }
 
   // Apply both directions, read the mapping back, and confirm it matches — retrying the whole
@@ -1179,14 +1190,16 @@ std::expected<PdoMapping, std::string> Device::writePdoMapping(const PdoMapping&
     if (applied) {
       spdlog::info("Device {}: PDO mapping written ({} output object(s), {} input object(s))",
                    slavePosition_, mapping.outputs.size(), mapping.inputs.size());
-      return applied;
+      return std::move(*applied);
     }
     lastError = std::move(applied).error();
     spdlog::warn("Device {}: PDO mapping attempt {}/{} failed: {}", slavePosition_, attempt,
                  kMaxAttempts, lastError);
   }
-  return std::unexpected(std::format("device {}: PDO mapping failed after {} attempts: {}",
-                                     slavePosition_, kMaxAttempts, lastError));
+  return std::unexpected(
+      PdoMappingError{PdoMappingError::Kind::kFailed,
+                      std::format("device {}: PDO mapping failed after {} attempts: {}",
+                                  slavePosition_, kMaxAttempts, lastError)});
 }
 
 std::expected<DeviceParameterValue, std::string> Device::setValueFromBytes(

@@ -1941,7 +1941,7 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
   return *updated;
 }
 
-std::expected<PdoMapping, std::string> DeviceManager::writeDevicePdoMapping(
+std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
     uint16_t slavePosition, const PdoMapping& mapping) {
   // A control-plane operation, not a plain position-based write: rewriting 0x1C12/0x1C13 and the
   // 0x16xx/0x1Axx records is a multi-SDO sequence, and its read-back refreshes the device's
@@ -1954,7 +1954,8 @@ std::expected<PdoMapping, std::string> DeviceManager::writeDevicePdoMapping(
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(PdoMappingError{PdoMappingError::Kind::kUnknownDevice,
+                                           deviceNotFound(slavePosition).error()});
   }
   return device->writePdoMapping(mapping);
 }

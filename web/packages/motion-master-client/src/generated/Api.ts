@@ -1238,16 +1238,9 @@ export class Api<
   ) =>
     this.request<
       PdoMapping,
-      | void
+      | ErrorBody
       | {
           /** @example "no device at bus position 9" */
-          error: string;
-        }
-      | {
-          /**
-           * Human-readable error message from the driver
-           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-           */
           error: string;
         }
     >({

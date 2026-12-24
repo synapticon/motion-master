@@ -956,11 +956,10 @@ class DeviceManager {
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @param mapping        Desired output (RxPDO) and input (TxPDO) mapping, in assignment order.
-  /// @return The mapping read back, or an error string if the device is unknown, is not in PREOP,
-  /// or
-  ///         the mapping write/verify fails.
-  std::expected<PdoMapping, std::string> writeDevicePdoMapping(uint16_t slavePosition,
-                                                               const PdoMapping& mapping);
+  /// @return The mapping read back, or why not: no device at that position, or an error of
+  ///         @c Device::writePdoMapping.
+  std::expected<PdoMapping, PdoMappingError> writeDevicePdoMapping(uint16_t slavePosition,
+                                                                   const PdoMapping& mapping);
 
   /// @brief Stages a batch of output objects into the process image in one call.
   ///

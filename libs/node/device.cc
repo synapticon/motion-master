@@ -740,9 +740,10 @@ namespace {
 // CLAUDE.md), so we match the formatted code the driver appends to its message; the format is
 // fixed at "0x{:08X}" in SoemFieldbusDriver::readSdo.
 constexpr uint32_t kSdoAbortObjectDoesNotExist = 0x06020000u;
+constexpr uint32_t kSdoAbortReadOnlyObject = 0x06010002u;
 
-bool isObjectDoesNotExistAbort(const std::string& error) {
-  return error.find(std::format("0x{:08X}", kSdoAbortObjectDoesNotExist)) != std::string::npos;
+bool isSdoAbort(const std::string& error, uint32_t code) {
+  return error.find(std::format("0x{:08X}", code)) != std::string::npos;
 }
 
 // Says which read of the PDO mapping failed. A device without a mailbox keeps its own message,
@@ -767,7 +768,7 @@ std::expected<std::vector<PdoMappingObject>, MailboxError> Device::readPdoAssign
   // publish a process image without the objects that the drive exchanges.
   auto countBytes = readSdo(assignmentIndex, 0);
   if (!countBytes) {
-    if (isObjectDoesNotExistAbort(countBytes.error().message)) {
+    if (isSdoAbort(countBytes.error().message, kSdoAbortObjectDoesNotExist)) {
       return objects;
     }
     return std::unexpected(pdoReadError(
@@ -805,7 +806,7 @@ std::expected<std::vector<PdoMappingObject>, MailboxError> Device::readPdoAssign
       // A padding size that another master wrote since the last power cycle is not 0. This view
       // and the driver's map then still agree with each other, and both are shorter than what
       // the drive uses.
-      if (isObjectDoesNotExistAbort(entryCountBytes.error().message)) {
+      if (isSdoAbort(entryCountBytes.error().message, kSdoAbortObjectDoesNotExist)) {
         spdlog::debug(
             "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X}, which "
             "the device does not implement (SDO abort 0x{:08X}), so the PDO has no entries",
@@ -1021,29 +1022,31 @@ std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingObje
                                                 const std::vector<PdoMappingObject>& requested,
                                                 std::string_view dir) {
   if (readBack.size() != requested.size()) {
-    return std::unexpected(std::format("{} mapping: wrote {} PDO(s) but read back {}", dir,
-                                       requested.size(), readBack.size()));
+    return std::unexpected(std::format("{} mapping: requested {} PDO(s), but the device reports {}",
+                                       dir, requested.size(), readBack.size()));
   }
   for (size_t o = 0; o < requested.size(); ++o) {
     const PdoMappingObject& want = requested[o];
     const PdoMappingObject& got = readBack[o];
     if (got.pdoIndex != want.pdoIndex) {
-      return std::unexpected(std::format("{} PDO {}: wrote 0x{:04X} but read back 0x{:04X}", dir,
-                                         o + 1, want.pdoIndex, got.pdoIndex));
+      return std::unexpected(
+          std::format("{} PDO {}: requested 0x{:04X}, but the device reports 0x{:04X}", dir, o + 1,
+                      want.pdoIndex, got.pdoIndex));
     }
     if (got.entries.size() != want.entries.size()) {
-      return std::unexpected(std::format("{} PDO 0x{:04X}: wrote {} entries but read back {}", dir,
-                                         want.pdoIndex, want.entries.size(), got.entries.size()));
+      return std::unexpected(
+          std::format("{} PDO 0x{:04X}: requested {} entries, but the device reports {}", dir,
+                      want.pdoIndex, want.entries.size(), got.entries.size()));
     }
     for (size_t e = 0; e < want.entries.size(); ++e) {
       const PdoMappingEntry& w = want.entries[e];
       const PdoMappingEntry& g = got.entries[e];
       if (packMappingEntry(g) != packMappingEntry(w)) {
-        return std::unexpected(
-            std::format("{} PDO 0x{:04X} entry {}: wrote 0x{:04X}:{:02X}/{} bit(s) but read back "
-                        "0x{:04X}:{:02X}/{} bit(s)",
-                        dir, want.pdoIndex, e + 1, w.index, w.subindex, w.bitLength, g.index,
-                        g.subindex, g.bitLength));
+        return std::unexpected(std::format(
+            "{} PDO 0x{:04X} entry {}: requested 0x{:04X}:{:02X}/{} bit(s), but the device reports "
+            "0x{:04X}:{:02X}/{} bit(s)",
+            dir, want.pdoIndex, e + 1, w.index, w.subindex, w.bitLength, g.index, g.subindex,
+            g.bitLength));
       }
     }
   }
@@ -1071,6 +1074,12 @@ std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assi
   //    written).
   for (const PdoMappingObject& obj : objects) {
     if (auto w = device.writeSdo(obj.pdoIndex, 0, core::toBytes<uint8_t>(0)); !w) {
+      // ETG.1000.6 allows a PDO whose entries are fixed, such as the safety PDOs 0x1700 and 0x1B00
+      // of a Circulo with a Safe Motion Module. It can still be assigned, and the comparison of the
+      // read back with the request finds a request that wants other entries in it.
+      if (isSdoAbort(w.error().message, kSdoAbortReadOnlyObject)) {
+        continue;
+      }
       return std::unexpected(std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}",
                                          obj.pdoIndex, w.error().message));
     }

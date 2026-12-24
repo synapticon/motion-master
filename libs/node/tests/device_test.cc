@@ -75,6 +75,8 @@ class SdoFakeDriver : public FieldbusDriver {
   std::vector<Write> writes;
   /// (index, subindex) pairs whose download must fail.
   std::set<uint32_t> failWrites;
+  /// The error of a download that must fail.
+  std::string failWriteError = "simulated write failure";
   /// Object dictionary entries returned by readObjectDictionary().
   std::vector<OdEntry> ods;
   /// Entries the enumeration asked for and never got. Above zero, @c ods is short by that many.
@@ -150,7 +152,7 @@ class SdoFakeDriver : public FieldbusDriver {
     }
     writes.push_back({index, subindex, std::vector<uint8_t>(data.begin(), data.end())});
     if (failWrites.contains(key(index, subindex))) {
-      return std::unexpected("simulated write failure");
+      return std::unexpected(failWriteError);
     }
     return {};
   }
@@ -1769,6 +1771,39 @@ TEST(DeviceWriteFlatPdoMapping, RetriesThenFailsOnPersistentWriteError) {
   EXPECT_EQ(failingWrites, 3);
 }
 
+TEST(DeviceWriteFlatPdoMapping, AssignsAPdoWithFixedEntries) {
+  // The safety PDOs of a Circulo with a Safe Motion Module are read-only. The abort is as
+  // SoemFieldbusDriver::writeSdo formats it.
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402ReadBack(driver);
+  driver.failWrites = {SdoFakeDriver::key(0x1600, 0x00), SdoFakeDriver::key(0x1600, 0x01)};
+  driver.failWriteError =
+      "SDOwrite slave 1 0x1600:00 failed (SDO abort 0x06010002: Attempt to write a read-only "
+      "object)";
+  Device device(1, driver);
+
+  const auto written = device.writePdoMapping(cia402Request());
+  ASSERT_TRUE(written.has_value()) << written.error();
+  const auto wrote = [&driver](uint16_t index, uint8_t subindex) {
+    return std::ranges::count_if(driver.writes, [&](const SdoFakeDriver::Write& w) {
+      return w.index == index && w.subindex == subindex;
+    });
+  };
+  EXPECT_EQ(wrote(0x1600, 0x01), 0);  // its entries are left alone
+  EXPECT_EQ(wrote(0x1C12, 0x01), 1);  // and it is assigned, in one attempt
+
+  // A request for other entries fails, because the device keeps its own.
+  auto other = cia402Request();
+  other.outputs[0].entries.pop_back();
+  const auto refused = device.writePdoMapping(other);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(refused.error().message.find("output PDO 0x1600: requested 1 entries"),
+            std::string::npos)
+      << refused.error();
+}
+
 TEST(DeviceWriteFlatPdoMapping, ReadBackMismatchFails) {
   // Writes succeed but the read-back does not match the request (device reports a different entry),
   // so verification fails — caught, retried, and ultimately reported.
@@ -1799,7 +1834,8 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
 
   const auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().message.find("wrote 0x1600 but read back 0x1601"), std::string::npos)
+  EXPECT_NE(result.error().message.find("requested 0x1600, but the device reports 0x1601"),
+            std::string::npos)
       << result.error();
 }
 

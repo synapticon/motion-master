@@ -2032,9 +2032,14 @@ paths:
 
 
         The write follows the CoE ordering rule (clear assignment, rewrite each mapping object, then
-        re-assign), and is read back and verified. The server makes up to 3 attempts. After a 500,
-        the device can hold a part of the new mapping, or no assignment at all. It stays in PREOP.
-        Write a mapping again before the device goes to SAFEOP. The response is the device's grouped
+        re-assign), and is read back and verified. A device can have a PDO with fixed entries, such
+        as the safety PDOs 0x1700 and 0x1B00 of a Circulo with a Safe Motion Module. Such a PDO can
+        be assigned, but a request with other entries for it answers 500.
+
+
+        The server makes up to 3 attempts. After a 500, the device can hold a part of the new
+        mapping, or no assignment at all. It stays in PREOP. Write a mapping again before the device
+        goes to SAFEOP. The response is the device's grouped
         read-back mapping (same shape as GET), whose `bitOffset` values are derived by the device
         (the request omits them). This endpoint does not itself change the AL state or re-map the
         process image.

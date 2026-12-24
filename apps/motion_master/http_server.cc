@@ -1129,15 +1129,16 @@ void HttpServer::run() {
     if (body.is_discarded() || !body.contains("periodUs")) {
       return mm::api::badRequest("body must be {\"periodUs\": <microseconds>}");
     }
-    const auto periodUs = mm::core::wholeNumberUpTo(body["periodUs"], GameLoopConfig::kMaxPeriodUs);
-    if (!periodUs) {
-      return mm::api::badRequest("periodUs must be a whole number from 1 to " +
-                                 std::to_string(GameLoopConfig::kMaxPeriodUs));
+    // A value that is no uint32_t reads as 0, which the check below refuses. A period that is too
+    // short for the host passes, because it shows in skippedCycles.
+    const auto periodUs = static_cast<uint32_t>(
+        mm::core::wholeNumberUpTo(body["periodUs"], std::numeric_limits<uint32_t>::max())
+            .value_or(0));
+    if (auto valid = validateGameLoopPeriod(periodUs); !valid) {
+      return mm::api::badRequest(valid.error());
     }
-    // The callback refuses 0, with the rule of the config file.
-    auto applied = config_.setGameLoopPeriod(static_cast<uint32_t>(*periodUs));
-    if (!applied) {
-      return mm::api::badRequest(applied.error());
+    if (auto applied = config_.setGameLoopPeriod(periodUs); !applied) {
+      return mm::api::error("500 Internal Server Error", applied.error());
     }
     return mm::api::json(nlohmann::json(config_.getGameLoopHealth()));
   });

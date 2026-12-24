@@ -5120,8 +5120,9 @@ paths:
       summary: Change the real-time cycle period
       description: >-
         Retimes the running RT loop to a new cycle period, in microseconds. The
-        change takes effect within one cycle and is transient — it is not written
-        back to the config file, so a restart reverts to the configured
+        change takes effect within one cycle, and the answer comes after it. It is
+        transient — it is not written back to the config file, so a restart
+        reverts to the configured
         `gameLoop.periodUs`. Intended for tuning on hosts that cannot sustain the
         configured rate: if `skippedCycles` climbs steadily (common on Windows
         userspace), raise the period (e.g. from 1000 to 2000 µs) until the loop
@@ -5158,6 +5159,10 @@ paths:
                 $ref: "#/components/schemas/GameLoopHealth"
         "400":
           description: The body has no `periodUs`, or it is not a whole number from 1 to 1000000
+        "500":
+          description: >-
+            The loop did not apply the period within 2 s, because it is stalled. It applies the
+            period when it runs again.
         "501":
           description: Game-loop control is not configured on this server
   /api/process-data/mark:

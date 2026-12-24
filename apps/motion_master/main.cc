@@ -359,14 +359,15 @@ int main(int argc, char** argv) {
           },
           .getGameLoopHealth = [&gameLoop] { return gameLoop.health(); },
           .setGameLoopPeriod = [&gameLoop](uint32_t periodUs) -> std::expected<void, std::string> {
-            // The rule of the config file. A period that is too short for the host passes, because
-            // it shows in skippedCycles.
-            if (auto valid = validateGameLoopPeriod(periodUs); !valid) {
-              return valid;
-            }
             // Retime the RT loop. The change is transient — it does not rewrite the config file.
             // The recorder ring is period-independent (sized in cycles), so nothing else to touch.
             gameLoop.setPeriod(std::chrono::microseconds{periodUs});
+            // The loop applies it at the end of the running period, which is at most one second.
+            if (!gameLoop.waitForPeriodChange(std::chrono::seconds{2})) {
+              return std::unexpected(
+                  "the real-time loop did not apply the new period within 2 s. It applies it when "
+                  "it runs again. Check GET /api/game-loop for a stalled loop");
+            }
             return {};
           },
           // Unset when nothing is running, which is what makes the routes answer 503 rather than

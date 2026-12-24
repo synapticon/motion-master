@@ -80,12 +80,11 @@ class HttpServer {
 
   /// @brief Callback type for `PUT /api/game-loop`.
   ///
-  /// Applies a new RT cycle period (microseconds). Validates the value and, on
-  /// success, retimes the running loop and updates the period recorded for the
-  /// recorder dumps.  Lives in main.cc so the server references neither the
-  /// @c GameLoop nor the @c DeviceManager for this — the same composition-root
-  /// pattern as @c GetGameLoopHealthFn.  Returns an error string on an invalid
-  /// value.
+  /// Retimes the running loop to a period that passed @c validateGameLoopPeriod,
+  /// and returns once the loop runs with it.  Lives in main.cc so the server does
+  /// not reference the @c GameLoop — the same composition-root pattern as
+  /// @c GetGameLoopHealthFn.  Returns an error string when the loop did not apply
+  /// the period in time.
   using SetGameLoopPeriodFn = std::function<std::expected<void, std::string>(uint32_t periodUs)>;
 
   /// @brief Callback type for `POST /api/auto-tuning/run` and `GET /api/auto-tuning/swagger.yml`.

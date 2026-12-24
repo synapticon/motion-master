@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <nlohmann/json.hpp>
+#include <thread>
 
 #include "core/cyclic_timer.h"
 #include "core/realtime.h"
@@ -28,7 +29,10 @@ uint64_t nowEpochUs() {
 
 GameLoop::GameLoop(mm::node::DeviceManager& deviceManager, std::chrono::microseconds period,
                    int cpuAffinity)
-    : period_(period), cpuAffinity_(cpuAffinity), deviceManager_(deviceManager) {}
+    : period_(period),
+      appliedPeriod_(period),
+      cpuAffinity_(cpuAffinity),
+      deviceManager_(deviceManager) {}
 
 void GameLoop::addTask(mm::core::CyclicTask* task) { tasks_.push_back(task); }
 
@@ -77,6 +81,7 @@ void GameLoop::run() {
   startMonoNs_.store(nowMonoNs(), std::memory_order_relaxed);
 
   std::chrono::microseconds currentPeriod = period_.load(std::memory_order_relaxed);
+  appliedPeriod_.store(currentPeriod, std::memory_order_release);
   mm::core::CyclicTimer timer(currentPeriod);
   // Without an OS timer the loop would not wait at all. main refuses such a host at startup with
   // checkCyclicTimer, so this holds only if the timer fails here alone.
@@ -107,6 +112,7 @@ void GameLoop::run() {
       maxExecNs_.store(0, std::memory_order_relaxed);
       sumExecNs_.store(0, std::memory_order_relaxed);
       startMonoNs_.store(nowMonoNs(), std::memory_order_relaxed);
+      appliedPeriod_.store(newPeriod, std::memory_order_release);
     }
     // executed = loop iterations run; skipped = cycles the timer skipped to catch
     // up after an overrun or scheduling stall. Counted silently for diagnostics —
@@ -157,6 +163,20 @@ void GameLoop::setPeriod(std::chrono::microseconds period) {
   period_.store(period, std::memory_order_relaxed);
 }
 
+bool GameLoop::waitForPeriodChange(std::chrono::milliseconds timeout) const {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  // Both are read again each time, so a caller whose period another caller replaced waits for the
+  // newer one instead of for a period that never comes.
+  while (appliedPeriod_.load(std::memory_order_acquire) !=
+         period_.load(std::memory_order_relaxed)) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+  }
+  return true;
+}
+
 uint64_t GameLoop::executedCycles() const {
   return executedCycles_.load(std::memory_order_relaxed);
 }
@@ -165,7 +185,7 @@ uint64_t GameLoop::skippedCycles() const { return skippedCycles_.load(std::memor
 
 GameLoopHealth GameLoop::health() const {
   GameLoopHealth h;
-  h.periodUs = static_cast<uint64_t>(period_.load(std::memory_order_relaxed).count());
+  h.periodUs = static_cast<uint64_t>(appliedPeriod_.load(std::memory_order_acquire).count());
   h.targetHz = h.periodUs > 0 ? 1'000'000.0 / static_cast<double>(h.periodUs) : 0.0;
   h.executedCycles = executedCycles_.load(std::memory_order_relaxed);
   h.skippedCycles = skippedCycles_.load(std::memory_order_relaxed);

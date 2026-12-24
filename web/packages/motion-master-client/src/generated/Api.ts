@@ -3040,9 +3040,10 @@ export class Api<
   setGameLoopPeriod = (
     data: {
       /**
-       * New cycle period in microseconds. Must be greater than 0.
+       * New cycle period in microseconds, at most one second.
        * @format int64
        * @min 1
+       * @max 1000000
        * @example 2000
        */
       periodUs: number;

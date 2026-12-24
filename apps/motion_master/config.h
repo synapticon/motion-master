@@ -80,7 +80,11 @@ struct TlsConfig {
 
 /// @brief @c "gameLoop" block — the real-time cyclic loop.
 struct GameLoopConfig {
-  uint32_t periodUs = 1000;  ///< Cyclic timer period in microseconds (must be > 0). 1000 = 1 ms.
+  /// The longest period: one second. The loop sees a stop or a new period only once per cycle, so
+  /// this is also the longest time that either can take.
+  static constexpr uint32_t kMaxPeriodUs = 1'000'000;
+
+  uint32_t periodUs = 1000;  ///< Cyclic timer period in microseconds, 1 to @c kMaxPeriodUs.
   /// Core to pin the real-time thread to; -1 (the default) leaves it unpinned. Linux only. Set this
   /// to a core the kernel booted with @c isolcpus: such a core is removed from the scheduler and
   /// runs nothing unless a thread asks for it by name, so an isolated core is wasted until this is
@@ -270,13 +274,16 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Config, server, fieldbus, loggin
 /// Pure: no file I/O, no process exit. Unknown keys are ignored (forward-compatible), except
 /// @c server.corsOrigin, which @c server.corsOrigins replaces and which is refused with a message
 /// that names the new key. nlohmann validates value *types*; this adds the enum and range checks it
-/// cannot (@c logging.level, @c fieldbus.driver, @c server.corsOrigins; @c gameLoop.periodUs,
-/// @c recorder.capacity and @c autoTuning.port must be > 0).
+/// cannot (@c logging.level, @c fieldbus.driver, @c server.corsOrigins; the range of
+/// @c gameLoop.periodUs; @c recorder.capacity and @c autoTuning.port must be > 0).
 ///
 /// @param doc A parsed JSON value (must be an object).
 /// @return The populated @c Config, or an error string on a wrong top-level type, a field type
 ///         mismatch (from nlohmann), or an invalid enum value.
 std::expected<Config, std::string> parseConfig(const nlohmann::json& doc);
+
+/// @brief Checks a period of the game loop. The config file and @c PUT @c /api/game-loop share it.
+std::expected<void, std::string> validateGameLoopPeriod(uint32_t periodUs);
 
 /// @brief Checks the @c "fieldbus" block. The config file and @c POST @c /api/init share it.
 ///

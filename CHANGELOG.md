@@ -73,6 +73,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` checked the entries that it read back, but not which PDO holds them. It now checks both. It also read the mapping a second time for the answer, and a failure of that read answered 500 after a good write. It now answers with the mapping that it checked.
 - `GET /api/process-image` kept the expected and the last working counter after a reset and after a scan, so it could report 12 of 12 with no device exchanging. Both are now 0 then. After a new map, `lastWkc` is 0 and `healthy` is false until the first cycle of that map was answered. Before, they could describe a cycle of the map before it.
 - The Process Image page of the Console gave the size of the listed objects as the size of the image, which is too small when a mapping contains padding, such as that of a Circulo with a Safe Motion Module. It now shows the size of the image and how many bits of it are padding.
+- The period of the game loop is at most one second, 1000000 µs, in `PUT /api/game-loop` and in `gameLoop.periodUs` of the config file. The loop sees a stop or a new period only once per cycle, so a long one made the server slow to react. On Linux and macOS, a period above one second also made the loop run without waiting. That is fixed too. The route also answers 400 for a number that does not fit. Before, 4294967297 set a period of 1 µs.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

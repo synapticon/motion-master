@@ -65,8 +65,8 @@ std::expected<Config, std::string> parseConfig(const nlohmann::json& doc) {
     return std::unexpected(fieldbus.error());
   }
 
-  if (config.gameLoop.periodUs == 0) {
-    return std::unexpected("gameLoop.periodUs must be greater than 0");
+  if (auto period = validateGameLoopPeriod(config.gameLoop.periodUs); !period) {
+    return std::unexpected("gameLoop." + period.error());
   }
 
   // Naming a core that does not exist would otherwise fail silently at startup (sched_setaffinity
@@ -92,6 +92,14 @@ std::expected<Config, std::string> parseConfig(const nlohmann::json& doc) {
   }
 
   return config;
+}
+
+std::expected<void, std::string> validateGameLoopPeriod(uint32_t periodUs) {
+  if (periodUs == 0 || periodUs > GameLoopConfig::kMaxPeriodUs) {
+    return std::unexpected("periodUs must be a whole number from 1 to " +
+                           std::to_string(GameLoopConfig::kMaxPeriodUs));
+  }
+  return {};
 }
 
 std::expected<void, std::string> validateFieldbusConfig(const FieldbusConfig& fieldbus) {

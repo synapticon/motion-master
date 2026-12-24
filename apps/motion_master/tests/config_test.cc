@@ -52,6 +52,13 @@ TEST(ConfigTest, ZeroGameLoopPeriodRejected) {
   EXPECT_FALSE(parseConfig(json::parse(R"({"gameLoop": {"periodUs": 0}})")).has_value());
 }
 
+TEST(ConfigTest, GameLoopPeriodAboveOneSecondRejected) {
+  EXPECT_TRUE(parseConfig(json::parse(R"({"gameLoop": {"periodUs": 1000000}})")).has_value());
+  const auto r = parseConfig(json::parse(R"({"gameLoop": {"periodUs": 1000001}})"));
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error(), "gameLoop.periodUs must be a whole number from 1 to 1000000");
+}
+
 TEST(ConfigTest, CpuAffinityDefaultsToUnpinned) {
   auto r = parseConfig(json::object());
   ASSERT_TRUE(r.has_value()) << r.error();

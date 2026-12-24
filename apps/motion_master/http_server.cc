@@ -1126,12 +1126,16 @@ void HttpServer::run() {
     // parse(..., allow_exceptions = false) rather than a try/catch: the no-exceptions mandate, and
     // a discarded value says everything a caught exception would.
     const auto body = nlohmann::json::parse(req.body(), nullptr, false);
-    if (body.is_discarded() || !body.contains("periodUs") ||
-        !body["periodUs"].is_number_unsigned()) {
+    if (body.is_discarded() || !body.contains("periodUs")) {
       return mm::api::badRequest("body must be {\"periodUs\": <microseconds>}");
     }
-    // Validation lives in the callback (main.cc) — the HTTP layer just forwards.
-    auto applied = config_.setGameLoopPeriod(body["periodUs"].get<uint32_t>());
+    const auto periodUs = mm::core::wholeNumberUpTo(body["periodUs"], GameLoopConfig::kMaxPeriodUs);
+    if (!periodUs) {
+      return mm::api::badRequest("periodUs must be a whole number from 1 to " +
+                                 std::to_string(GameLoopConfig::kMaxPeriodUs));
+    }
+    // The callback refuses 0, with the rule of the config file.
+    auto applied = config_.setGameLoopPeriod(static_cast<uint32_t>(*periodUs));
     if (!applied) {
       return mm::api::badRequest(applied.error());
     }

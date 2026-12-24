@@ -1126,8 +1126,12 @@ std::expected<PdoMapping, PdoMappingError> Device::writePdoMapping(const PdoMapp
   // The assignment count, each object's entry count, and every object/entry position are
   // single-byte SDO subindices, so at most 255 objects per sync manager and 255 entries per object.
   // (bitLength is already a uint8_t, so it cannot overflow the packed 7..0 field.)
-  auto validate = [](const std::vector<PdoMappingObject>& objs,
-                     std::string_view dir) -> std::expected<void, std::string> {
+  //
+  // The write clears subindex 0 of every PDO index it gets, so an index outside the range that
+  // ETG.1000.6 reserves for the PDO mapping objects of the direction would write to another object
+  // of the device.
+  auto validate = [](const std::vector<PdoMappingObject>& objs, std::string_view dir,
+                     uint16_t first, uint16_t last) -> std::expected<void, std::string> {
     if (objs.size() > 255) {
       return std::unexpected(
           std::format("too many {} PDO objects ({}, max 255)", dir, objs.size()));
@@ -1138,13 +1142,19 @@ std::expected<PdoMapping, PdoMappingError> Device::writePdoMapping(const PdoMapp
       return std::unexpected(std::format("0x{:04X}: too many entries ({}, max 255)",
                                          overfull->pdoIndex, overfull->entries.size()));
     }
+    const auto outside = std::ranges::find_if(
+        objs, [&](const PdoMappingObject& o) { return o.pdoIndex < first || o.pdoIndex > last; });
+    if (outside != objs.end()) {
+      return std::unexpected(std::format("0x{:04X} is not an {} PDO (0x{:04X} to 0x{:04X})",
+                                         outside->pdoIndex, dir, first, last));
+    }
     return {};
   };
-  if (auto r = validate(mapping.outputs, "output"); !r) {
+  if (auto r = validate(mapping.outputs, "output", 0x1600, 0x17FF); !r) {
     return std::unexpected(
         PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
   }
-  if (auto r = validate(mapping.inputs, "input"); !r) {
+  if (auto r = validate(mapping.inputs, "input", 0x1A00, 0x1BFF); !r) {
     return std::unexpected(
         PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
   }

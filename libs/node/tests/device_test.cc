@@ -1803,6 +1803,40 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
       << result.error();
 }
 
+TEST(DeviceWriteFlatPdoMapping, RejectsAnIndexThatIsNoPdoOfItsDirection) {
+  // 0x607A is the target position, and each direction refuses the PDOs of the other one.
+  const std::vector<std::pair<uint16_t, uint16_t>> refused = {
+      {0x607A, 0x1A00}, {0x1A00, 0x1A00}, {0x15FF, 0x1A00}, {0x1800, 0x1A00},
+      {0x1600, 0x1600}, {0x1600, 0x19FF}, {0x1600, 0x1C00}, {0x0000, 0x1A00},
+  };
+  for (const auto& [output, input] : refused) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    Device device(1, driver);
+    const auto result =
+        device.writePdoMapping({.outputs = {{output, {}}}, .inputs = {{input, {}}}});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kInvalidMapping)
+        << result.error();
+    EXPECT_TRUE(driver.writes.empty());
+  }
+}
+
+TEST(DeviceWriteFlatPdoMapping, AcceptsTheLastPdoOfEachDirection) {
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.programRead(0x1C12, 0x00, u8le(1));
+  driver.programRead(0x1C12, 0x01, u16le(0x17FF));
+  driver.programRead(0x17FF, 0x00, u8le(0));
+  driver.programRead(0x1C13, 0x00, u8le(1));
+  driver.programRead(0x1C13, 0x01, u16le(0x1BFF));
+  driver.programRead(0x1BFF, 0x00, u8le(0));
+  Device device(1, driver);
+
+  const auto result = device.writePdoMapping({.outputs = {{0x17FF, {}}}, .inputs = {{0x1BFF, {}}}});
+  EXPECT_TRUE(result.has_value()) << result.error();
+}
+
 TEST(DeviceWriteFlatPdoMapping, TooManyEntriesRejected) {
   SdoFakeDriver driver;
   driver.state = kPreOp;

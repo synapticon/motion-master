@@ -418,8 +418,8 @@ class Device {
   ///                 order. An empty direction clears that sync manager's assignment.
   /// @return The mapping read back, which matches @p mapping and carries the @c bitOffset of each
   ///         entry, or why not (see @c PdoMappingError): the device has no CoE, there are too many
-  ///         PDOs or entries, the device is not in PREOP, or an SDO write or the check of the read
-  ///         back fails after all retries.
+  ///         PDOs or entries, an index is not a PDO of its direction, the device is not in PREOP,
+  ///         or an SDO write or the check of the read back fails after all retries.
   std::expected<PdoMapping, PdoMappingError> writePdoMapping(const PdoMapping& mapping);
 
   /// @brief Sets the parameter's value from its raw on-the-wire bytes (the bytes-domain setter).

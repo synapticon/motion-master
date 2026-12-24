@@ -550,9 +550,9 @@ export interface PdoMappingRequestEntry {
 /** One PDO mapping object to write and its ordered entries. */
 export interface PdoMappingRequestObject {
   /**
-   * Mapping-object index (0x16xx RxPDO for outputs, 0x1Axx TxPDO for inputs)
-   * @min 0
-   * @max 65535
+   * Index of the PDO: 0x1600 to 0x17FF for `outputs`, 0x1A00 to 0x1BFF for `inputs`. Any other index answers 400.
+   * @min 5632
+   * @max 7167
    * @example 5632
    */
   pdoIndex: number;

@@ -54,6 +54,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `GET /api/devices/{slavePosition}/pdo-mapping` reads the mapping of a device without CoE, such as an I/O terminal, from its SII, in every AL state. Before, it answered with an empty mapping. The new field `origin` says where the mapping was read: `objectDictionary` or `sii`. The PDO Mapping page of the Console shows a mapping from the SII and does not let you edit it.
 - `GET /api/devices/{slavePosition}/pdo-mapping` answers 500, not 409, when a read of the mapping fails. It answers 409 only for a device with CoE in INIT or BOOT, and the error names the state.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` answers 409 only for a device that is not in PREOP. A write that fails, or a mapping read back that differs, answers 500. A mapping with more than 255 PDOs or entries, and a device without CoE, answer 400. Before, all of them answered 409.
+- `PUT /api/devices/{slavePosition}/pdo-mapping` takes a `pdoIndex` from 0x1600 to 0x17FF in `outputs` and from 0x1A00 to 0x1BFF in `inputs`, and answers 400 for any other. Before, it wrote to whatever object the index named.
 
 ### Fixed
 

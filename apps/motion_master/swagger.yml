@@ -6480,9 +6480,11 @@ components:
       properties:
         pdoIndex:
           type: integer
-          minimum: 0
-          maximum: 65535
-          description: Mapping-object index (0x16xx RxPDO for outputs, 0x1Axx TxPDO for inputs)
+          minimum: 5632
+          maximum: 7167
+          description: >-
+            Index of the PDO: 0x1600 to 0x17FF for `outputs`, 0x1A00 to 0x1BFF for `inputs`. Any
+            other index answers 400.
           example: 5632
         entries:
           type: array

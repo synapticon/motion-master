@@ -107,7 +107,7 @@ struct PdoMappingError {
   enum class Kind : uint8_t {
     kUnknownDevice,   ///< No device holds that bus position. → 404
     kFixedMapping,    ///< The device has no CoE, so its mapping is fixed in the SII. → 400
-    kInvalidMapping,  ///< The mapping has too many PDOs or entries. Nothing was written. → 400
+    kInvalidMapping,  ///< Too many PDOs or entries, or an index that is no PDO. → 400
     kNotPreOp,        ///< The device is not in PREOP. Nothing was written. → 409
     kFailed,          ///< A write or the read back failed, or the read back differs. → 500
   };

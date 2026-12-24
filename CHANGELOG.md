@@ -71,6 +71,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `GET /api/devices/{slavePosition}/pdo-mapping` left out a PDO that the device assigns but does not have in its object dictionary, such as the alignment PDOs 0x1701 and 0x1B01 of a Circulo with a Safe Motion Module. So the mapping did not show the whole assignment. The answer now lists such a PDO with no entries. `GET /api/eni` exports it too.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` failed for every mapping with a PDO whose entries are fixed, such as the safety PDOs 0x1700 and 0x1B00 of a Circulo with a Safe Motion Module, and left the device with a part of the mapping. It now assigns such a PDO without writing its entries. A request with other entries for it answers 500.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` checked the entries that it read back, but not which PDO holds them. It now checks both. It also read the mapping a second time for the answer, and a failure of that read answered 500 after a good write. It now answers with the mapping that it checked.
+- `GET /api/process-image` kept the expected and the last working counter after a reset and after a scan, so it could report 12 of 12 with no device exchanging. Both are now 0 then. After a new map, `lastWkc` is 0 and `healthy` is false until the first cycle of that map was answered. Before, they could describe a cycle of the map before it.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

@@ -1578,6 +1578,40 @@ TEST(DeviceManagerProcessData, CountsCyclesTheBusDidNotFullyAnswer) {
   EXPECT_EQ(dm.processImageInfo().lastShortWkcUs, 0u);
 }
 
+TEST(DeviceManagerProcessData, AWorkingCounterDoesNotOutliveItsImage) {
+  auto bus = makeTwoAxisOpBus();
+  FakeBus* busPtr = bus.get();
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(dm.processImageInfo().lastWkc, 6);
+  ASSERT_TRUE(dm.processImageInfo().healthy);
+
+  // The new image is not healthy until a cycle of its own was answered.
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
+  EXPECT_FALSE(dm.processImageInfo().healthy);
+  dm.exchangeProcessData();
+  EXPECT_TRUE(dm.processImageInfo().healthy);
+
+  // A scan that finds the devices in PREOP maps nothing.
+  busPtr->slaveStates[1] = busPtr->slaveStates[2] = static_cast<uint16_t>(AlState::PreOp);
+  ASSERT_TRUE(dm.scan().has_value());
+  EXPECT_FALSE(dm.processImageInfo().configured);
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 0);
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
+
+  busPtr->slaveStates[1] = busPtr->slaveStates[2] = static_cast<uint16_t>(AlState::Op);
+  ASSERT_TRUE(dm.scan().has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(dm.processImageInfo().expectedWkc, 6);
+  dm.reset();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 0);
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
+}
+
 TEST(DeviceManagerProcessData, CommandsOnlyLegalAlStateTransitions) {
   // Motion Master walks the EtherCAT AL state machine and never commands a transition it does not
   // allow. The critical case is BOOT -> SAFEOP/OP: entering an exchange state re-maps by reading

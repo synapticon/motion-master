@@ -233,6 +233,9 @@ std::expected<int, std::string> DeviceManager::scan() {
         "the real-time loop did not leave its cycle within 200 ms, so nothing was changed — check "
         "GET /api/game-loop for a stalled loop or a cyclic task that overruns");
   }
+  // Both describe the devices of the set that is about to be replaced.
+  pd_->expectedWkc.store(0, std::memory_order_relaxed);
+  pd_->lastWkc.store(0, std::memory_order_relaxed);
   pd_->setPublished(nullptr);
   {
     // The recording and the retained images describe a device set that is about to be replaced, so
@@ -290,6 +293,9 @@ void DeviceManager::reset() {
   pd_->shortWkcCycles.store(0, std::memory_order_relaxed);
   pd_->firstShortWkcNs.store(0, std::memory_order_relaxed);
   pd_->lastShortWkcNs.store(0, std::memory_order_relaxed);
+  // No device is left to answer a cycle.
+  pd_->expectedWkc.store(0, std::memory_order_relaxed);
+  pd_->lastWkc.store(0, std::memory_order_relaxed);
   pd_->setPublished(nullptr);
   {
     const std::unique_lock processDataLock(processDataMutex_);
@@ -455,6 +461,9 @@ std::expected<void, std::string> DeviceManager::remapProcessImage() {
     // published, so the RT writer cannot touch the ring while it is being rebuilt.
     pd_->ring.allocate(shared->inputBytes, shared->outputBytes, config_.recorderCapacity);
 
+    // A counter of the previous image says nothing about this one, so the bus is healthy only once
+    // the first cycle of this image was answered.
+    pd_->lastWkc.store(0, std::memory_order_relaxed);
     pd_->generations.push_back(shared);
     pd_->image.store(shared.get(), std::memory_order_release);
     // A new image is published: object offsets may differ from the previous one, so signal

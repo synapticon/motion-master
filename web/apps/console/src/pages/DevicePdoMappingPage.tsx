@@ -489,16 +489,19 @@ export default function DevicePdoMappingPage() {
             <Callout variant="info">
               Rewrites the device's sync-manager PDO assignment (0x1C12 / 0x1C13) and mapping
               objects (0x16xx / 0x1Axx) over CoE. <strong>The device must be in PREOP</strong> — the
-              mapping is writable only there. Take it to PREOP on the Control page, write here, then
-              bring it back to SAFEOP/OP, which re-maps the whole-bus process image. The write is
-              verified against a read-back; it does not change the AL state itself.
+              mapping is writable only there. On the Control page, take it to INIT and then to
+              PREOP, write here, then bring it back to SAFEOP/OP, which re-maps the whole-bus
+              process image. Do not step it down from SAFEOP or OP to PREOP: some Integro firmware
+              then refuses the write. The write is verified against a read-back; it does not change
+              the AL state itself. After a failed write the device can hold a part of the new
+              mapping, so write again before you take it to SAFEOP.
             </Callout>
           )}
 
           {state && !inPreOp && !readOnly && (
             <Callout variant="warning">
-              The device is not in PREOP, so a write will be rejected. Take it to PREOP first
-              (Control page) to edit its mapping.
+              The device is not in PREOP, so a write will be rejected. On the Control page, take it
+              to INIT and then to PREOP.
             </Callout>
           )}
 

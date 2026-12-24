@@ -2024,14 +2024,17 @@ paths:
 
         **The device must be in PREOP.** The mapping and assignment objects are writable only in
         PREOP; in SAFEOP/OP the sync managers are active and the slave rejects the write, and
-        INIT/BOOT have no CoE mailbox. This is the "drop to PREOP, remap, climb back" flow: take
-        the device to PREOP (`POST /api/devices/state`), call this, then transition it back to
-        SAFEOP/OP — at which point the whole-bus process image is re-mapped from the new mapping.
+        INIT/BOOT have no CoE mailbox. Take the device to PREOP through INIT with
+        `POST /api/devices/state/restart`, call this, then transition it back to SAFEOP/OP with
+        `POST /api/devices/state/transition`. The step to SAFEOP maps the process image of the whole
+        bus again, from the new mapping. Do not step the device down from SAFEOP or OP to PREOP:
+        some firmware of the SOMANET Integro then refuses the write with SDO abort 0x08000000.
 
 
         The write follows the CoE ordering rule (clear assignment, rewrite each mapping object, then
-        re-assign), is read back and verified, and is retried a few times so a dropped mailbox frame
-        cannot leave the object dictionary half-configured. The response is the device's grouped
+        re-assign), and is read back and verified. The server makes up to 3 attempts. After a 500,
+        the device can hold a part of the new mapping, or no assignment at all. It stays in PREOP.
+        Write a mapping again before the device goes to SAFEOP. The response is the device's grouped
         read-back mapping (same shape as GET), whose `bitOffset` values are derived by the device
         (the request omits them). This endpoint does not itself change the AL state or re-map the
         process image.
@@ -2082,7 +2085,7 @@ paths:
         "500":
           description: >
             The device refused a write or did not answer, or the mapping read back is not the
-            requested one, on each of 3 attempts.
+            requested one, on each of 3 attempts. The device can hold a part of the new mapping.
           headers:
             Server-Timing:
               $ref: "#/components/headers/ServerTiming"

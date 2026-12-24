@@ -404,15 +404,18 @@ class Device {
   ///
   /// **Requires the device to be in PREOP.** The mapping and assignment objects are writable only
   /// in PREOP — INIT/BOOT have no CoE mailbox, and in SAFEOP/OP the sync managers are active and
-  /// the slave aborts the write. This is the "drop to PREOP, remap, climb back" flow: the caller
-  /// takes the device to PREOP, calls this, then transitions it back to SAFEOP/OP, at which point
-  /// @c DeviceManager re-reads the mapping and rebuilds the whole-bus process image.
+  /// the slave aborts the write. The caller takes the device to PREOP through INIT, calls this,
+  /// then transitions it back to SAFEOP/OP, at which point @c DeviceManager re-reads the mapping
+  /// and rebuilds the whole-bus process image. A step down from SAFEOP or OP is not enough on an
+  /// Integro whose firmware has synapticon/somanet_software#5823, which then aborts with
+  /// 0x08000000.
   ///
   /// After writing, the mapping is read back (which also refreshes @c flatPdoMapping()) and
   /// compared against @p mapping, PDO by PDO and entry by entry; a mismatch, or a transient SDO
   /// failure mid-sequence, is retried up to a small fixed number of whole-mapping attempts before
   /// failing, because a single dropped mailbox frame would otherwise leave the object dictionary
-  /// half-configured. The apply is idempotent, so a retry is safe.
+  /// half-configured. The apply is idempotent, so a retry is safe. When every attempt fails,
+  /// nothing restores the mapping that the device had before.
   ///
   /// @param mapping  The desired output (RxPDO) and input (TxPDO) mapping objects, in assignment
   ///                 order. An empty direction clears that sync manager's assignment.

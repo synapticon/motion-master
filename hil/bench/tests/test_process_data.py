@@ -125,7 +125,7 @@ def test_write_pdo_mapping_writes_a_change_and_the_original(bench: Bench, record
         path = {"slavePosition": device["slavePosition"]}
         original = bench.client.call("getDevicePdoMapping", path=path).json()
         originals[device["slavePosition"]] = original
-        # Without the last input PDO that maps something. No offset before it changes, so the answer
+        # Without the last input PDO that maps something. No other offset changes, so the answer
         # must equal the request. The server ignores the fields that only an answer has.
         dropped = [pdo["pdoIndex"] for pdo in original["inputs"] if pdo["entries"]][-1]
         inputs = [pdo for pdo in original["inputs"] if pdo["pdoIndex"] != dropped]
@@ -177,9 +177,9 @@ def test_write_pdo_mapping_refuses_a_bad_request(bench: Bench, record_property):
         for name, (p, body, _) in requests.items()
     }
     unchanged = bench.client.call("getDevicePdoMapping", path=path).json()
-    # The drive refuses an object that it does not have, and can then hold a part of the mapping.
+    # The entries of the safety PDO 0x1700 of device 2 are fixed, so the drive keeps them.
     failed = bench.client.call(
-        "writeDevicePdoMapping", path=path, body=one_output(0x1600, 0x5FFF), check=False
+        "writeDevicePdoMapping", path=path, body=one_output(0x1700, 0x6040), check=False
     )
     restored = bench.client.call("writeDevicePdoMapping", path=path, body=original, check=False)
     wrong_state = {}
@@ -195,7 +195,7 @@ def test_write_pdo_mapping_refuses_a_bad_request(bench: Bench, record_property):
         assert answers[name].json()["error"], (name, answers[name].text)
     assert unchanged == original
     assert failed.status_code == 500, failed.text
-    assert "0x1600:01" in failed.json()["error"], failed.text
+    assert "0x1700" in failed.json()["error"], failed.text
     assert restored.status_code == 200, restored.text
     assert restored.json() == original
     for state, answer in wrong_state.items():

@@ -301,10 +301,10 @@ export interface OperationModeInfo {
   deprecated?: boolean;
 }
 
-/** Point-in-time health of the real-time game loop. Times are nanoseconds; rates are hertz. All fields are diagnostic (relaxed reads), not synchronised. */
+/** Point-in-time health of the real-time game loop. Times are nanoseconds; rates are hertz. All fields are diagnostic (relaxed reads), not synchronised. "Since start" means since the loop started or since its period last changed. */
 export interface GameLoopHealth {
   /**
-   * Configured target cycle period, in microseconds
+   * Cycle period that the loop runs with, in microseconds
    * @format int64
    * @example 1000
    */
@@ -316,7 +316,7 @@ export interface GameLoopHealth {
    */
   targetHz: number;
   /**
-   * Cumulative average rate since the loop started (executedCycles / uptime), in hertz; 0 before the loop starts. Below targetHz means the host cannot sustain the configured period.
+   * Average rate since the loop started or its period last changed, in hertz; 0 before the loop starts. Below targetHz means the host cannot sustain the period.
    * @format double
    * @example 999.56
    */

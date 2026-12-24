@@ -5099,13 +5099,15 @@ paths:
       summary: Inspect real-time game-loop health
       description: >-
         Returns a point-in-time snapshot of the RT cyclic loop: the configured
-        period and target rate, the cumulative achieved rate since start, the
+        period and target rate, the cumulative achieved rate, the
         executed- and skipped-cycle counters, per-cycle task-execution timing
         (last / worst / mean), and whether real-time scheduling was acquired.
         Skipped cycles accumulate whenever the loop cannot meet its period
         (common on non-RT hosts such as Windows userspace) — a steadily rising
         `skippedCycles`, or an `achievedHz` well below `targetHz`, means the
-        configured period is too aggressive for the hardware. Poll this endpoint
+        configured period is too aggressive for the hardware. The counters run
+        since the loop started or since the last change of the period with
+        `PUT /api/game-loop`. Poll this endpoint
         and diff `executedCycles`/`skippedCycles` against `timestampUs` to chart
         the instantaneous rate over time.
       operationId: getGameLoop
@@ -5116,6 +5118,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GameLoopHealth"
+        "501":
+          description: Game-loop health is not configured on this server
     put:
       summary: Change the real-time cycle period
       description: >-
@@ -5133,7 +5137,8 @@ paths:
         counters (`executedCycles`, `skippedCycles`, the `achievedHz` average, and
         `maxExecNs`/`avgExecNs`) reset so the snapshot reflects only the new
         period — letting you see straight away whether the change improved the
-        loop's health. Returns the updated health snapshot.
+        loop's health. The period that the loop already runs with changes nothing
+        and keeps the counters. Returns the updated health snapshot.
       operationId: setGameLoopPeriod
       requestBody:
         required: true
@@ -6225,7 +6230,8 @@ components:
       description: >-
         Point-in-time health of the real-time game loop. Times are nanoseconds;
         rates are hertz. All fields are diagnostic (relaxed reads), not
-        synchronised.
+        synchronised. "Since start" means since the loop started or since its
+        period last changed.
       required:
         [periodUs, targetHz, achievedHz, executedCycles, skippedCycles,
          lastExecNs, maxExecNs, avgExecNs, schedFifo, memLocked, cpuAffinity,
@@ -6234,7 +6240,7 @@ components:
         periodUs:
           type: integer
           format: int64
-          description: Configured target cycle period, in microseconds
+          description: Cycle period that the loop runs with, in microseconds
           example: 1000
         targetHz:
           type: number
@@ -6245,9 +6251,9 @@ components:
           type: number
           format: double
           description: >-
-            Cumulative average rate since the loop started (executedCycles /
-            uptime), in hertz; 0 before the loop starts. Below targetHz means
-            the host cannot sustain the configured period.
+            Average rate since the loop started or its period last changed, in
+            hertz; 0 before the loop starts. Below targetHz means the host cannot
+            sustain the period.
           example: 999.56
         executedCycles:
           type: integer

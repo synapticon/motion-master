@@ -827,6 +827,14 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
 }
 
 std::expected<PdoMapping, std::string> Device::readPdoMapping() {
+  // A slave with no CoE mailbox (an EtherCAT coupler / simple I/O terminal) cannot answer the
+  // 0x1C12/0x1C13 SDO reads, and its PDO layout is fixed in the SII EEPROM. Gated on the fixed
+  // capability, not on "CoE came back empty", so a real CoE drive with a deliberately-cleared
+  // mapping is never silently overwritten from its SII defaults.
+  if (!supportsCoe()) {
+    return readSiiPdoMapping();
+  }
+
   PdoMapping mapping;
   auto outputs = readPdoAssignment(profile::objects::kSM2Assignment.index);
   if (!outputs) {
@@ -841,7 +849,7 @@ std::expected<PdoMapping, std::string> Device::readPdoMapping() {
   return mapping;
 }
 
-std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
+std::expected<PdoMapping, std::string> Device::readSiiPdoMapping() {
   auto raw = readSii();
   if (!raw) {
     return std::unexpected(std::format("SII read failed: {}", raw.error()));
@@ -850,14 +858,13 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
   if (!sii) {
     return std::unexpected(std::format("SII parse failed: {}", sii.error()));
   }
-  // Flatten one direction's default PDOs into window-ordered entries, deriving each entry's
-  // bitOffset from the running offset — identical to readPdoAssignment's CoE path. A SOMANET-free
-  // simple slave packs all its PDOs (e.g. an EL2008's eight 1-bit 0x160x objects) into one SII
-  // category record; parseSii already unpacks the concatenated PDO structs, so this just chains
-  // their entries. An entryIndex of 0 is an alignment gap (same convention as an unpacked CoE
-  // mapping word) and is preserved so later offsets stay aligned.
-  const auto flatten = [](const std::vector<mm::comm::SiiCategoryPdoElement>& pdos,
-                          std::vector<PdoMappingEntry>& out, uint32_t& totalBits) {
+  // Convert one direction's default PDOs, deriving each entry's bitOffset from the running offset,
+  // as readPdoAssignment does. A simple slave packs all its PDOs (e.g. an EL2008's eight 1-bit
+  // 0x160x objects) into one SII category record, and parseSii already unpacks them. An entryIndex
+  // of 0 is an alignment gap, as in a CoE mapping word, and is kept so later offsets stay aligned.
+  const auto convert = [](const std::vector<mm::comm::SiiCategoryPdoElement>& pdos) {
+    std::vector<PdoMappingObject> objects;
+    uint32_t totalBits = 0;
     for (const auto& pdo : pdos) {
       if (pdo.pdoIndex == 0) {
         continue;  // trailing zero padding within the category payload — not a real PDO
@@ -867,8 +874,10 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
       if (!mm::comm::isAssignedToSyncManager(pdo)) {
         continue;
       }
+      PdoMappingObject object{.pdoIndex = pdo.pdoIndex, .entries = {}};
+      object.entries.reserve(pdo.entries.size());
       for (const auto& e : pdo.entries) {
-        out.push_back(PdoMappingEntry{
+        object.entries.push_back(PdoMappingEntry{
             .index = e.entryIndex,
             .subindex = e.subindex,
             .bitLength = e.bitLen,
@@ -876,12 +885,15 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
         });
         totalBits += e.bitLen;
       }
+      objects.push_back(std::move(object));
     }
+    return objects;
   };
-  FlatPdoMapping flat;
-  flatten(sii->category.rxPdos, flat.outputs, flat.outputBits);  // RxPDO (master→slave) = outputs
-  flatten(sii->category.txPdos, flat.inputs, flat.inputBits);    // TxPDO (slave→master) = inputs
-  return flat;
+  return PdoMapping{
+      .outputs = convert(sii->category.rxPdos),  // RxPDO (master→slave) = outputs
+      .inputs = convert(sii->category.txPdos),   // TxPDO (slave→master) = inputs
+      .origin = ParameterOrigin::Sii,
+  };
 }
 
 std::expected<std::vector<DeviceParameter>, std::string> Device::buildSiiParameterDefinitions() {
@@ -936,29 +948,11 @@ std::expected<std::vector<DeviceParameter>, std::string> Device::buildSiiParamet
 }
 
 std::expected<void, std::string> Device::readFlatPdoMapping() {
-  // A slave with no CoE mailbox (an EtherCAT coupler / simple I/O terminal) cannot answer the
-  // 0x1C12/0x1C13 SDO reads — its PDO layout is fixed in the SII EEPROM. Read from SII and skip
-  // the CoE attempt entirely (which would only time out). Gated on the fixed capability, not on
-  // "CoE came back empty", so a real CoE drive with a deliberately-cleared mapping is never
-  // silently overwritten from its SII defaults.
-  if (!supportsCoe()) {
-    auto siiFlat = readSiiPdoMapping();
-    if (!siiFlat) {
-      return std::unexpected(siiFlat.error());
-    }
-    flatPdoMapping_ = std::move(*siiFlat);
-    spdlog::debug(
-        "Device {}: no CoE mailbox - PDO mapping from SII: {} output entries ({} bits), {} input "
-        "entries ({} bits)",
-        slavePosition_, flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits,
-        flatPdoMapping_.inputs.size(), flatPdoMapping_.inputBits);
-    return {};
-  }
-
   // A re-map covers the whole bus, and a device in INIT or BOOT must not stop it for the others.
   // Such a device has no mailbox to read the mapping from and exchanges nothing, so it contributes
-  // no entries. The step that brings it back to SAFEOP maps the bus again.
-  if (!mailboxActive()) {
+  // no entries. The step that brings it back to SAFEOP maps the bus again. The SII needs no
+  // mailbox, so a device without CoE is read in every state.
+  if (supportsCoe() && !mailboxActive()) {
     flatPdoMapping_ = {};
     return {};
   }
@@ -983,9 +977,12 @@ std::expected<void, std::string> Device::readFlatPdoMapping() {
     }
   }
   flatPdoMapping_ = std::move(flat);
-  spdlog::debug("Device {}: PDO mapping - {} output entries ({} bits), {} input entries ({} bits)",
-                slavePosition_, flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits,
-                flatPdoMapping_.inputs.size(), flatPdoMapping_.inputBits);
+  spdlog::debug(
+      "Device {}: PDO mapping from the {} - {} output entries ({} bits), {} input entries ({} "
+      "bits)",
+      slavePosition_, grouped->origin == ParameterOrigin::Sii ? "SII" : "object dictionary",
+      flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits, flatPdoMapping_.inputs.size(),
+      flatPdoMapping_.inputBits);
   return {};
 }
 

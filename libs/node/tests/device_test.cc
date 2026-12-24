@@ -1435,6 +1435,49 @@ TEST(DeviceReadFlatPdoMapping, SiiPdoWithoutSyncManagerIsSkipped) {
   EXPECT_EQ(m.inputBits, 16u);
 }
 
+TEST(DeviceReadPdoMapping, SaysThatACoeMappingComesFromTheObjectDictionary) {
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402Mapping(driver);
+  Device device(1, driver);
+
+  const auto mapping = device.readPdoMapping();
+  ASSERT_TRUE(mapping.has_value()) << mapping.error();
+  EXPECT_EQ(nlohmann::json(*mapping).at("origin"), "objectDictionary");
+}
+
+TEST(DeviceReadPdoMapping, GroupsTheSiiMappingOfADeviceWithoutCoe) {
+  // The SII needs no mailbox, so the mapping reads in INIT, and no SDO goes out.
+  SdoFakeDriver driver;
+  driver.protocols = 0;
+  driver.state = 0x01;
+  std::vector<uint8_t> rxCat = siiPdo1(0x1600, 0x7000, 0x01, 1);
+  const auto second = siiPdo1(0x1601, 0x7010, 0x01, 1);
+  rxCat.insert(rxCat.end(), second.begin(), second.end());
+  driver.sii = buildSii({{51, rxCat}, {50, siiPdo1(0x1A00, 0x6000, 0x01, 8)}});
+  Device device(1, driver);
+
+  const auto mapping = device.readPdoMapping();
+  ASSERT_TRUE(mapping.has_value()) << mapping.error();
+  EXPECT_EQ(nlohmann::json(*mapping).at("origin"), "sii");
+  ASSERT_EQ(mapping->outputs.size(), 2u);
+  EXPECT_EQ(mapping->outputs[0].pdoIndex, 0x1600);
+  EXPECT_EQ(mapping->outputs[1].pdoIndex, 0x1601);
+  ASSERT_EQ(mapping->outputs[1].entries.size(), 1u);
+  EXPECT_EQ(mapping->outputs[1].entries[0].index, 0x7010);
+  EXPECT_EQ(mapping->outputs[1].entries[0].bitOffset, 1u);
+  ASSERT_EQ(mapping->inputs.size(), 1u);
+  EXPECT_EQ(mapping->inputs[0].pdoIndex, 0x1A00);
+  EXPECT_EQ(driver.perSubReads, 0);
+}
+
+TEST(DeviceReadPdoMapping, ReportsAnSiiThatCannotBeRead) {
+  SdoFakeDriver driver;
+  driver.protocols = 0;  // no SII programmed, so the read fails
+  Device device(1, driver);
+  EXPECT_FALSE(device.readPdoMapping().has_value());
+}
+
 TEST(DeviceReadFlatPdoMapping, NoCoeSlaveWithoutPdoCategoriesYieldsEmptyMapping) {
   // An EK1100-style coupler: no CoE mailbox and no PDO categories in SII at all → no process data.
   // The SII path succeeds with an empty mapping, so buildProcessImage skips the device.

@@ -1962,10 +1962,10 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/pdo-mapping:
     get:
-      summary: Read a device's PDO mapping grouped by object (CoE)
+      summary: Read a device's PDO mapping grouped by object
       operationId: getDevicePdoMapping
       description: >
-        Reads the PDO mapping of the slave at `slavePosition` over CoE, grouped by mapping object:
+        Reads the PDO mapping of the slave at `slavePosition`, grouped by mapping object:
         the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping
         object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects
         (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived
@@ -1973,8 +1973,13 @@ paths:
         of the flat, whole-bus `GET /api/process-image`.
 
 
-        Reads fresh over SDO, so the device's mailbox must be active (PREOP, SAFEOP, or OP); a
-        device in INIT or BOOT yields 409.
+        The mapping of a device with CoE is read over SDO on every call, so the device must be in
+        PREOP, SAFEOP or OP. In INIT and BOOT it has no mailbox, and the answer is 409.
+
+
+        A device without CoE, such as an I/O terminal, has a fixed mapping in its SII EEPROM. It is
+        read from there in every AL state, and `origin` is then `sii`. Such a mapping cannot be
+        written.
       parameters:
         - name: slavePosition
           in: path
@@ -1999,12 +2004,12 @@ paths:
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":
-          description: The device's mailbox is not active (it is in INIT or BOOT)
+          description: The device has CoE and is in INIT or BOOT, where it has no mailbox
           headers:
             Server-Timing:
               $ref: "#/components/headers/ServerTiming"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Rewrite a device's PDO mapping (CoE)
       operationId: writeDevicePdoMapping
@@ -6519,12 +6524,20 @@ components:
             $ref: "#/components/schemas/PdoMappingEntry"
     PdoMapping:
       type: object
-      required: [outputs, inputs]
+      required: [origin, outputs, inputs]
       description: >
         A device's PDO mapping grouped by mapping object — the read/write-back shape. `outputs` are
         RxPDO objects (0x1C12), `inputs` are TxPDO objects (0x1C13), each in sync-manager assignment
         order with its entries and derived bit offsets.
       properties:
+        origin:
+          type: string
+          enum: [objectDictionary, sii]
+          description: >-
+            Where the mapping was read. `objectDictionary` — over SDO, from the PDO assignment and
+            the mapping objects. `sii` — from the SII EEPROM of a device without CoE, whose mapping
+            is fixed.
+          example: "objectDictionary"
         outputs:
           type: array
           description: RxPDO objects (master→slave), in assignment order

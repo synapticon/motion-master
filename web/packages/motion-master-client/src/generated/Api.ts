@@ -1197,10 +1197,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reads the PDO mapping of the slave at `slavePosition` over CoE, grouped by mapping object: the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived `bitOffset` within the direction's window. This is the grouped, round-trippable counterpart of the flat, whole-bus `GET /api/process-image`. Reads fresh over SDO, so the device's mailbox must be active (PREOP, SAFEOP, or OP); a device in INIT or BOOT yields 409.
+   * @description Reads the PDO mapping of the slave at `slavePosition`, grouped by mapping object: the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived `bitOffset` within the direction's window. This is the grouped, round-trippable counterpart of the flat, whole-bus `GET /api/process-image`. The mapping of a device with CoE is read over SDO on every call, so the device must be in PREOP, SAFEOP or OP. In INIT and BOOT it has no mailbox, and the answer is 409. A device without CoE, such as an I/O terminal, has a fixed mapping in its SII EEPROM. It is read from there in every AL state, and `origin` is then `sii`. Such a mapping cannot be written.
    *
    * @name GetDevicePdoMapping
-   * @summary Read a device's PDO mapping grouped by object (CoE)
+   * @summary Read a device's PDO mapping grouped by object
    * @request GET:/api/devices/{slavePosition}/pdo-mapping
    */
   getDevicePdoMapping = (slavePosition: number, params: RequestParams = {}) =>
@@ -1214,7 +1214,7 @@ export class Api<
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }

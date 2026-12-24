@@ -51,6 +51,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `GET /api/parameter-cache/{id}` says in its 404 why there is no file: the id has the wrong form, or no file has this id. Before, both said "no cache entry with that id".
 - `DELETE /api/parameter-cache/{id}` says in its 404 why no file was deleted: the id has the wrong form, no file has this id, or the file system refused the delete. Before, every 404 said "no cache entry with that id".
 - `PUT /api/devices/{slavePosition}/sdo/{index}/{subindex}` answers 409 for a device in INIT or BOOT, and writes nothing. Before, the download was sent in every state. The server also sends no SDO transfer of its own to a device in INIT or BOOT, such as a read of the PDO mapping. Before, such a transfer waited for the mailbox timeout in INIT, and went to the bootloader in BOOT.
+- `GET /api/devices/{slavePosition}/pdo-mapping` reads the mapping of a device without CoE, such as an I/O terminal, from its SII, in every AL state. Before, it answered with an empty mapping. The new field `origin` says where the mapping was read: `objectDictionary` or `sii`. The PDO Mapping page of the Console shows a mapping from the SII and does not let you edit it.
 
 ### Fixed
 
@@ -62,6 +63,8 @@ the HTTP/WebSocket API may break between any two alphas.
 - A rescan could free the process image while a parameter read, the monitoring or `POST /api/process-data/outputs` still used it. A read off the real-time thread now holds the image until it is done, and a rescan does not wait for it (#302).
 - `GET /api/parameter-cache` listed a copy of a cache file under another name, with the id of the original. `GET` and `DELETE /api/parameter-cache/{id}` could not reach the copy with that id. The list now leaves such a file out. It is also sorted by `id`. Before, its order could change between two calls.
 - A parameter name from the drive that is not valid UTF-8 stopped the parameter cache file of that device from being written, so the device was never cached. The file now holds U+FFFD in place of each invalid byte.
+- A read of the number of assigned PDOs (0x1C12:00 or 0x1C13:00) that failed counted as "no PDOs". `GET /api/devices/{slavePosition}/pdo-mapping` then answered 200 with an empty mapping, also for a device with CoE in INIT or BOOT. A step to SAFEOP published a process image without the objects of that direction. The failed read is now an error, and the step to SAFEOP maps the bus again, up to three times.
+- The PDO mapping of a device without CoE included the PDOs of its SII that no Sync Manager carries. Such a PDO is not in the process data. The objects after such a PDO got a wrong offset, or the step to SAFEOP failed.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

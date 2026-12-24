@@ -4,6 +4,8 @@
 #include <nlohmann/json_fwd.hpp>
 #include <vector>
 
+#include "node/device_parameter.h"
+
 namespace mm::node {
 
 /// @brief One object mapped into a slave's process data, with its position in the window.
@@ -89,6 +91,9 @@ struct PdoMappingObject {
 struct PdoMapping {
   std::vector<PdoMappingObject> outputs;  ///< RxPDO objects, assigned to @c 0x1C12.
   std::vector<PdoMappingObject> inputs;   ///< TxPDO objects, assigned to @c 0x1C13.
+  /// Where a mapping that was read came from. A device without CoE describes its fixed mapping in
+  /// the SII, and nothing can write that one. Ignored on write.
+  ParameterOrigin origin = ParameterOrigin::ObjectDictionary;
 };
 
 /// @brief Serialises a single entry: @c index, @c subindex, @c bitLength, @c bitOffset.
@@ -97,8 +102,9 @@ void to_json(nlohmann::json& j, const PdoMappingEntry& e);
 /// @brief Serialises one mapping object: @c pdoIndex and its ordered @c entries.
 void to_json(nlohmann::json& j, const PdoMappingObject& o);
 
-/// @brief Serialises a device's grouped mapping: @c outputs / @c inputs object arrays. The response
-///        shape of the PDO-mapping routes (each entry carries its derived @c bitOffset).
+/// @brief Serialises a device's grouped mapping: @c origin and the @c outputs / @c inputs object
+///        arrays. The response shape of the PDO-mapping routes (each entry carries its derived
+///        @c bitOffset).
 void to_json(nlohmann::json& j, const PdoMapping& m);
 
 }  // namespace mm::node

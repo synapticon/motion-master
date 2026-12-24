@@ -6,6 +6,9 @@ assigned PDOs, and each PDO object lists the objects it maps. The script prints 
 its bit offset from the start of the outputs or the inputs of the device, its bit length and its
 name. --output also saves the mapping as JSON, in the shape that write-pdo-mapping.py takes.
 
+A device without CoE, such as an I/O terminal, has no object dictionary. The server reads its fixed
+mapping from the SII, and that mapping cannot be written.
+
 Opens the fieldbus driver, scans and moves the device to PREOP first when needed. A device in
 SAFEOP or OP stays there.
 
@@ -47,6 +50,7 @@ def main():
         out.write_text(json.dumps(mapping, indent=2))
         print(f"saved -> {out}")
 
+    print(f"origin: {mapping['origin']}")
     for direction in ("outputs", "inputs"):
         print(f"{direction}:")
         for pdo in mapping[direction]:

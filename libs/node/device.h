@@ -378,10 +378,14 @@ class Device {
   ///
   /// The grouped counterpart of @c readFlatPdoMapping: instead of one flat list per direction, each
   /// mapping object keeps its @c pdoIndex and its own entries (with derived @c bitOffset), so the
-  /// result round-trips into @c writePdoMapping. Reads fresh over SDO; does not touch the cached
-  /// @c flatPdoMapping(). Requires the device to be in PREOP, SAFEOP, or OP (mailbox active).
+  /// result round-trips into @c writePdoMapping. Reads fresh; does not touch the cached
+  /// @c flatPdoMapping().
   ///
-  /// @return The grouped mapping, or an error string if a referenced mapping object cannot be read.
+  /// A device with CoE is read over SDO and must be in PREOP, SAFEOP, or OP (mailbox active). A
+  /// device without CoE has a fixed mapping, which is read from its SII EEPROM in any AL state. The
+  /// result's @c origin says which of the two it was.
+  ///
+  /// @return The grouped mapping, or an error string if an object or the SII cannot be read.
   std::expected<PdoMapping, std::string> readPdoMapping();
 
   /// @brief Writes a new PDO mapping to the device via SDO, then reads it back to verify.
@@ -896,17 +900,17 @@ class Device {
   std::expected<std::vector<PdoMappingObject>, std::string> readPdoAssignment(
       uint16_t assignmentIndex);
 
-  /// @brief Builds the flat PDO mapping from the slave's SII EEPROM — the fallback for slaves with
-  ///        no CoE mailbox (couplers / simple I/O terminals) whose mapping is fixed in EEPROM.
+  /// @brief Builds the PDO mapping from the slave's SII EEPROM — the source for slaves with no CoE
+  ///        mailbox (couplers / simple I/O terminals), whose mapping is fixed in EEPROM.
   ///
-  /// Reads the raw SII (@c readSii), decodes it (@c mm::comm::parseSii), and flattens the default
+  /// Reads the raw SII (@c readSii), decodes it (@c mm::comm::parseSii), and converts the default
   /// PDO categories: RxPDOs (category 51, master→slave) → outputs, TxPDOs (category 50,
   /// slave→master) → inputs. The direction split is by category, never by Sync-Manager index — a
   /// mailbox-less slave's process-data SM is SM0, so an SM2/SM3 assumption would misclassify it.
   /// Each entry's @c bitOffset is derived from the running per-direction offset, exactly as
-  /// @c readPdoAssignment does for the CoE path. Used by @c readFlatPdoMapping when
-  /// @c supportsCoe() is @c false.
-  std::expected<FlatPdoMapping, std::string> readSiiPdoMapping();
+  /// @c readPdoAssignment does for the CoE path. Used by @c readPdoMapping when @c supportsCoe() is
+  /// @c false.
+  std::expected<PdoMapping, std::string> readSiiPdoMapping();
 
   /// @brief Builds parameter definitions from the slave's SII EEPROM — the object-dictionary
   ///        fallback for slaves with no CoE mailbox (couplers / simple I/O terminals).

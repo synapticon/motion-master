@@ -601,6 +601,11 @@ export interface PdoMappingObject {
 
 /** A device's PDO mapping grouped by mapping object — the read/write-back shape. `outputs` are RxPDO objects (0x1C12), `inputs` are TxPDO objects (0x1C13), each in sync-manager assignment order with its entries and derived bit offsets. */
 export interface PdoMapping {
+  /**
+   * Where the mapping was read. `objectDictionary` — over SDO, from the PDO assignment and the mapping objects. `sii` — from the SII EEPROM of a device without CoE, whose mapping is fixed.
+   * @example "objectDictionary"
+   */
+  origin: "objectDictionary" | "sii";
   /** RxPDO objects (master→slave), in assignment order */
   outputs: PdoMappingObject[];
   /** TxPDO objects (slave→master), in assignment order */

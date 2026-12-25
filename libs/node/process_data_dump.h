@@ -41,21 +41,27 @@ namespace mm::node {
 ///         u16 index · u8 subindex · u8 direction (1 = output/RxPDO, 0 = input/TxPDO)
 ///         u16 dataType (0 = unknown) · u16 bitLength · u32 bitOffset
 ///         str name                          (empty when the object dictionary is not enumerated)
-///   Rows (rowCount entries, fixed stride 16 + inputBytes + outputBytes):
-///     u64 sequence · u64 timestampNs · u8 inputs[inputBytes] · u8 outputs[outputBytes]
+///   Rows (rowCount entries, fixed stride 24 + inputBytes + outputBytes):
+///     u64 sequence · u64 timestampNs · i32 wkc · i32 expectedWkc · u8 inputs[inputBytes] ·
+///     u8 outputs[outputBytes]
+///
+/// The expected working counter is in every row, because it changes when a device leaves or joins
+/// the exchange, and that does not start a new recording. In a row with @c wkc below
+/// @c expectedWkc, the inputs of a device can be those of an earlier cycle.
 ///
 /// A row's input/output regions are padded with zeros (or truncated) to the header sizes, so the
 /// stride is fixed and a reader can index any cycle directly. The timestamp keeps full epoch-ns
 /// precision (unlike the live monitoring row, which reduces it to microseconds for JavaScript).
 ///
-/// Version 1 has no span: its prefix ends at @c deviceCount, 36 bytes. A reader accepts both.
+/// Version 1 has no span: its prefix ends at @c deviceCount, 36 bytes. Versions 1 and 2 have no
+/// working counters: their stride is 16 + inputBytes + outputBytes. A reader accepts all three.
 
 /// @brief Magic at the very start of every dump file.
 inline constexpr std::array<char, 4> kDumpMagic = {'M', 'M', 'P', 'D'};
 
 /// @brief Current dump format version. A reader rejects an unknown major shape; bump on layout
 ///        changes so old files stay identifiable.
-inline constexpr uint16_t kDumpFormatVersion = 2;
+inline constexpr uint16_t kDumpFormatVersion = 3;
 
 /// @brief A flag bit: the dump is of a span, and the ring no longer holds every cycle of that span
 ///        right after its start. A re-map or a reset discarded some, or the ring overwrote them.

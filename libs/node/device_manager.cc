@@ -557,7 +557,8 @@ void DeviceManager::exchangeProcessData() {
   // belong to it, rather than a fresh count beside a stale or still-zero time. Reading the counter
   // first rather than using fetch_add is what allows that ordering, and is exact because this
   // thread is its only writer while the bus exchanges (reset() clears it with the cycle drained).
-  if (wkc < pd_->expectedWkc.load(std::memory_order_relaxed)) {
+  const int expectedWkc = pd_->expectedWkc.load(std::memory_order_relaxed);
+  if (wkc < expectedWkc) {
     const uint64_t shortCycles = pd_->shortWkcCycles.load(std::memory_order_relaxed);
     if (shortCycles == 0) {
       pd_->firstShortWkcNs.store(timestampNs, std::memory_order_relaxed);
@@ -565,7 +566,7 @@ void DeviceManager::exchangeProcessData() {
     pd_->lastShortWkcNs.store(timestampNs, std::memory_order_relaxed);
     pd_->shortWkcCycles.store(shortCycles + 1, std::memory_order_release);
   }
-  pd_->ring.write(timestampNs, wkc,
+  pd_->ring.write(timestampNs, wkc, expectedWkc,
                   std::span<const uint8_t>(pd_->inScratch.bytes.data(), image->inputBytes),
                   std::span<const uint8_t>(pd_->outScratch.bytes.data(), outputBytes));
   decodeInputsIntoCells(*image, *set->driver);

@@ -85,6 +85,8 @@ std::expected<DumpRows, std::string> writeProcessDataDump(std::ostream& out,
     }
     putLE<uint64_t>(out, rec.seq);
     putLE<uint64_t>(out, rec.timestampNs);
+    putLE<int32_t>(out, rec.wkc);
+    putLE<int32_t>(out, rec.expectedWkc);
     putRegion(out, rec.inputs, header.inputBytes);
     putRegion(out, rec.outputs, header.outputBytes);
     ++rows.count;

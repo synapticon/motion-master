@@ -15,7 +15,7 @@ using mm::node::ProcessDataRing;
 void writeSeq(ProcessDataRing& ring, uint64_t seq, uint32_t inBytes, uint32_t outBytes) {
   std::vector<uint8_t> in(inBytes, static_cast<uint8_t>(seq & 0xFF));
   std::vector<uint8_t> out(outBytes, static_cast<uint8_t>((seq >> 8) & 0xFF));
-  ring.write(/*timestampNs=*/seq * 1000, /*wkc=*/3, in, out);
+  ring.write(/*timestampNs=*/seq * 1000, /*wkc=*/3, /*expectedWkc=*/3, in, out);
 }
 
 TEST(ProcessDataRingTest, UnallocatedIsInert) {
@@ -28,7 +28,7 @@ TEST(ProcessDataRingTest, UnallocatedIsInert) {
   EXPECT_FALSE(ring.readRecord(0, rec));
   // write() on an unallocated ring is a safe no-op.
   std::vector<uint8_t> bytes{1, 2, 3};
-  ring.write(123, 3, bytes, bytes);
+  ring.write(123, 3, /*expectedWkc=*/3, bytes, bytes);
   EXPECT_EQ(ring.head(), 0u);
 }
 
@@ -38,8 +38,8 @@ TEST(ProcessDataRingTest, WriteThenReadRoundTrips) {
   ASSERT_TRUE(ring.allocated());
   EXPECT_EQ(ring.capacity(), 8u);
 
-  ring.write(/*timestampNs=*/123456, /*wkc=*/3, std::vector<uint8_t>{1, 2, 3, 4, 5, 6},
-             std::vector<uint8_t>{9, 8, 7, 6});
+  ring.write(/*timestampNs=*/123456, /*wkc=*/3, /*expectedWkc=*/6,
+             std::vector<uint8_t>{1, 2, 3, 4, 5, 6}, std::vector<uint8_t>{9, 8, 7, 6});
   ASSERT_EQ(ring.head(), 1u);
 
   ProcessDataRing::Record rec;
@@ -47,6 +47,7 @@ TEST(ProcessDataRingTest, WriteThenReadRoundTrips) {
   EXPECT_EQ(rec.seq, 0u);
   EXPECT_EQ(rec.timestampNs, 123456u);
   EXPECT_EQ(rec.wkc, 3);
+  EXPECT_EQ(rec.expectedWkc, 6);
   EXPECT_EQ(rec.inputs, (std::vector<uint8_t>{1, 2, 3, 4, 5, 6}));
   EXPECT_EQ(rec.outputs, (std::vector<uint8_t>{9, 8, 7, 6}));
 }
@@ -99,7 +100,8 @@ TEST(ProcessDataRingTest, ReallocateRestartsRecording) {
   ProcessDataRing::Record rec;
   EXPECT_FALSE(ring.readRecord(0, rec));
 
-  ring.write(7, 3, std::vector<uint8_t>{0xAA, 0xBB}, std::vector<uint8_t>{0xCC, 0xDD});
+  ring.write(7, 3, /*expectedWkc=*/3, std::vector<uint8_t>{0xAA, 0xBB},
+             std::vector<uint8_t>{0xCC, 0xDD});
   ASSERT_TRUE(ring.readRecord(0, rec));
   EXPECT_EQ(rec.inputs, (std::vector<uint8_t>{0xAA, 0xBB}));
 }
@@ -133,7 +135,8 @@ TEST(ProcessDataRingTest, ClampsOversizedPayload) {
   ProcessDataRing ring;
   ring.allocate(/*inputCap=*/2, /*outputCap=*/2, /*capacityCycles=*/2);
   // Pass more bytes than the per-direction capacity — must be clamped, not overflow.
-  ring.write(1, 3, std::vector<uint8_t>{1, 2, 3, 4, 5}, std::vector<uint8_t>{6, 7, 8});
+  ring.write(1, 3, /*expectedWkc=*/3, std::vector<uint8_t>{1, 2, 3, 4, 5},
+             std::vector<uint8_t>{6, 7, 8});
   ProcessDataRing::Record rec;
   ASSERT_TRUE(ring.readRecord(0, rec));
   EXPECT_EQ(rec.inputs.size(), 2u);
@@ -157,7 +160,7 @@ TEST(ProcessDataRingTest, ConcurrentWriterAndReaderNeverTears) {
       const uint8_t b = static_cast<uint8_t>(s & 0xFF);
       std::vector<uint8_t> in(8, b);
       std::vector<uint8_t> out(8, b);
-      ring.write(s, 3, in, out);
+      ring.write(s, 3, /*expectedWkc=*/3, in, out);
     }
     stop.store(true, std::memory_order_release);
   });

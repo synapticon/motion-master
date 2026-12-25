@@ -89,8 +89,8 @@ void ProcessDataRing::clear() {
   head_.store(0, std::memory_order_release);
 }
 
-void ProcessDataRing::write(uint64_t timestampNs, int wkc, std::span<const uint8_t> inputs,
-                            std::span<const uint8_t> outputs) {
+void ProcessDataRing::write(uint64_t timestampNs, int wkc, int expectedWkc,
+                            std::span<const uint8_t> inputs, std::span<const uint8_t> outputs) {
   if (capacity_ == 0) {
     return;
   }
@@ -105,10 +105,12 @@ void ProcessDataRing::write(uint64_t timestampNs, int wkc, std::span<const uint8
   const uint32_t ib = std::min<uint32_t>(static_cast<uint32_t>(inputs.size()), inputCap_);
   const uint32_t ob = std::min<uint32_t>(static_cast<uint32_t>(outputs.size()), outputCap_);
   const int32_t w = static_cast<int32_t>(wkc);
+  const int32_t ew = static_cast<int32_t>(expectedWkc);
   std::memcpy(rec + 0, &timestampNs, sizeof(timestampNs));
   std::memcpy(rec + 8, &w, sizeof(w));
-  std::memcpy(rec + 12, &ib, sizeof(ib));
-  std::memcpy(rec + 16, &ob, sizeof(ob));
+  std::memcpy(rec + 12, &ew, sizeof(ew));
+  std::memcpy(rec + 16, &ib, sizeof(ib));
+  std::memcpy(rec + 20, &ob, sizeof(ob));
   std::memcpy(rec + kHeaderBytes, inputs.data(), ib);
   std::memcpy(rec + kHeaderBytes + inputCap_, outputs.data(), ob);
 
@@ -134,18 +136,21 @@ bool ProcessDataRing::readRecord(uint64_t seq, Record& out) const {
   const uint8_t* rec = buffer_.data() + slot * stride_;
   uint64_t ts = 0;
   int32_t w = 0;
+  int32_t ew = 0;
   uint32_t ib = 0;
   uint32_t ob = 0;
   std::memcpy(&ts, rec + 0, sizeof(ts));
   std::memcpy(&w, rec + 8, sizeof(w));
-  std::memcpy(&ib, rec + 12, sizeof(ib));
-  std::memcpy(&ob, rec + 16, sizeof(ob));
+  std::memcpy(&ew, rec + 12, sizeof(ew));
+  std::memcpy(&ib, rec + 16, sizeof(ib));
+  std::memcpy(&ob, rec + 20, sizeof(ob));
   // Clamp against a torn header read so the copies below stay in bounds.
   ib = std::min<uint32_t>(ib, inputCap_);
   ob = std::min<uint32_t>(ob, outputCap_);
   out.seq = seq;
   out.timestampNs = ts;
   out.wkc = w;
+  out.expectedWkc = ew;
   out.inputs.assign(rec + kHeaderBytes, rec + kHeaderBytes + ib);
   out.outputs.assign(rec + kHeaderBytes + inputCap_, rec + kHeaderBytes + inputCap_ + ob);
 

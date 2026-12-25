@@ -5268,7 +5268,8 @@ paths:
         oldest still in the ring up to the newest at the instant of the call, or only
         the cycles between `from` and `to` — to a
         `.mmpd` file and returns its path. Each cycle's full raw input and output
-        images, sequence, and epoch-nanosecond timestamp are written, with the
+        images, sequence, epoch-nanosecond timestamp, and working counter with the
+        expected one are written, with the
         process image (per-device identity and PDO object layout, including object
         names and data types where the object dictionary has been enumerated)
         embedded as a header, so the file decodes fully offline with no running

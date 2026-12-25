@@ -173,6 +173,7 @@ export default function DataRecorderPage() {
   }
 
   const flat = useMemo(() => (file ? flatten(file) : []), [file]);
+  const shortWkcCycles = useMemo(() => file?.shortWkcCycles() ?? null, [file]);
 
   // The columns of the chosen objects: the time stamp of each cycle in epoch µs, then one decoded
   // column per object, with NaN while its device was not exchanging. The chart counts the seconds
@@ -388,6 +389,18 @@ export default function DataRecorderPage() {
               <span className="font-medium text-grey-800">{source}</span>
               {' · '}
               {file.header.devices.length} device{file.header.devices.length === 1 ? '' : 's'}
+              {shortWkcCycles !== null && (
+                <>
+                  {' · '}
+                  <span
+                    className={shortWkcCycles > 0 ? 'text-status-bad' : ''}
+                    title="Cycles whose working counter was below the expected one. The inputs of a device can be those of an earlier cycle there."
+                  >
+                    {shortWkcCycles.toLocaleString()} short working counter cycle
+                    {shortWkcCycles === 1 ? '' : 's'}
+                  </span>
+                </>
+              )}
             </div>
 
             {chart.traces.length > 0 ? (

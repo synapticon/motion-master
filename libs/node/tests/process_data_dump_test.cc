@@ -63,7 +63,7 @@ class DumpReader {
 void writeSeq(ProcessDataRing& ring, uint64_t seq, uint32_t inBytes, uint32_t outBytes) {
   std::vector<uint8_t> in(inBytes, static_cast<uint8_t>(seq & 0xFF));
   std::vector<uint8_t> out(outBytes, static_cast<uint8_t>((seq >> 8) & 0xFF));
-  ring.write(/*timestampNs=*/seq * 1000 + 7, /*wkc=*/3, in, out);
+  ring.write(/*timestampNs=*/seq * 1000 + 7, /*wkc=*/3, /*expectedWkc=*/6, in, out);
 }
 
 DumpHeader makeHeader(uint32_t inputBytes, uint32_t outputBytes) {
@@ -175,6 +175,8 @@ TEST(ProcessDataDumpTest, RoundTripsHeaderAndRows) {
   for (uint64_t seq = 0; seq < 10; ++seq) {
     EXPECT_EQ(r.getLE<uint64_t>(), seq);             // sequence
     EXPECT_EQ(r.getLE<uint64_t>(), seq * 1000 + 7);  // timestampNs
+    EXPECT_EQ(r.getLE<int32_t>(), 3);                // wkc
+    EXPECT_EQ(r.getLE<int32_t>(), 6);                // expectedWkc
     EXPECT_EQ(r.getBytes(kIn), std::vector<uint8_t>(kIn, static_cast<uint8_t>(seq & 0xFF)));
     EXPECT_EQ(r.getBytes(kOut),
               std::vector<uint8_t>(kOut, static_cast<uint8_t>((seq >> 8) & 0xFF)));
@@ -207,7 +209,7 @@ TEST(ProcessDataDumpTest, PadsAndTruncatesRegionsToHeaderSizes) {
   ring.allocate(kRingIn, kRingOut, 8);
   std::vector<uint8_t> in(kRingIn, 0xAB);
   std::vector<uint8_t> out(kRingOut, 0xCD);
-  ring.write(42, 3, in, out);
+  ring.write(42, 3, 3, in, out);
 
   DumpHeader header = makeHeader(/*inputBytes=*/4, /*outputBytes=*/12);
   std::ostringstream os(std::ios::binary);
@@ -235,6 +237,7 @@ TEST(ProcessDataDumpTest, PadsAndTruncatesRegionsToHeaderSizes) {
   // Single row: input truncated to 4 bytes, output zero-padded to 12.
   EXPECT_EQ(r.getLE<uint64_t>(), 0u);   // sequence
   EXPECT_EQ(r.getLE<uint64_t>(), 42u);  // timestampNs
+  r.skip(8);                            // wkc, expectedWkc
   EXPECT_EQ(r.getBytes(4), std::vector<uint8_t>(4, 0xAB));
   std::vector<uint8_t> expectedOut(8, 0xCD);
   expectedOut.resize(12, 0x00);

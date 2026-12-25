@@ -494,3 +494,104 @@ def test_process_data_dump_refusals(bench: Bench, record_property):
         f"{len(bad)} spans got 400 from both operations; a span in the future and a server with no "
         "process image got 409",
     )
+
+
+def _watchdog(bench: Bench, position: int) -> dict:
+    response = bench.client.call("getProcessDataWatchdog", path={"slavePosition": position})
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    return response.json()
+
+
+def _set_watchdog(bench: Bench, position: int, timeout_ms: float) -> dict:
+    response = bench.client.call(
+        "setProcessDataWatchdog", path={"slavePosition": position}, body={"timeoutMs": timeout_ms}
+    )
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    return response.json()
+
+
+def test_watchdog_keeps_a_new_timeout_over_a_rescan(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    before = {d["slavePosition"]: _watchdog(bench, d["slavePosition"]) for d in devices}
+
+    try:
+        programmed = {}
+        for position, watchdog in before.items():
+            tick_ms = 40e-6 * (watchdog["divider"] + 2)
+            assert abs(watchdog["timeoutMs"] - watchdog["ticks"] * tick_ms) < 1e-6, watchdog
+            # Between two ticks, so that the answer shows the rounding.
+            ticks = watchdog["ticks"] + 500
+            programmed[position] = _set_watchdog(bench, position, (ticks + 0.3) * tick_ms)
+            assert programmed[position]["ticks"] == ticks, programmed[position]
+            assert programmed[position]["enabled"], programmed[position]
+            assert _watchdog(bench, position)["ticks"] == ticks, position
+
+        bench.client.scan()
+        for position, watchdog in programmed.items():
+            assert _watchdog(bench, position)["ticks"] == watchdog["ticks"], position
+
+        for position in before:
+            _set_watchdog(bench, position, 0)
+            disabled = _watchdog(bench, position)
+            assert (disabled["enabled"], disabled["running"]) == (False, False), disabled
+            assert (disabled["ticks"], disabled["timeoutMs"]) == (0, 0), disabled
+    finally:
+        for position, watchdog in before.items():
+            _set_watchdog(bench, position, watchdog["timeoutMs"])
+
+    # In OP the outputs arrive every cycle, so an enabled watchdog runs.
+    bench.client.restart(AlState.OP)
+    for position, watchdog in before.items():
+        after = _watchdog(bench, position)
+        assert after["ticks"] == watchdog["ticks"], position
+        assert after["running"] == watchdog["enabled"], after
+    record_property(
+        "message",
+        "timeout changed, kept over a rescan, disabled and restored: "
+        + ", ".join(f"device {p}: {w['timeoutMs']:g} ms" for p, w in before.items()),
+    )
+
+
+def test_watchdog_refuses_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    before = _watchdog(bench, 1)
+    longest_ms = 65535 * 40e-6 * (before["divider"] + 2)
+    bodies = [
+        None,
+        {},
+        {"timeoutMs": "100"},
+        {"timeoutMs": -1},
+        {"timeoutMs": 2**31},
+        # The device cannot hold it, which the server knows only from the device.
+        {"timeoutMs": longest_ms * 1.01},
+    ]
+    answers = [
+        bench.client.call(
+            "setProcessDataWatchdog", path={"slavePosition": 1}, body=body, check=False
+        )
+        for body in bodies
+    ]
+    after = _watchdog(bench, 1)
+    for body, answer in zip(bodies, answers, strict=True):
+        assert answer.status_code == 400, (body, answer.text)
+        assert answer.json()["error"], (body, answer.text)
+    assert f"{longest_ms:g}" in answers[-1].json()["error"], answers[-1].text
+    assert after["ticks"] == before["ticks"]
+
+    unknown = {"slavePosition": len(bench.client.call("getDevices").json()) + 1}
+    for operation, body in (
+        ("getProcessDataWatchdog", None),
+        ("setProcessDataWatchdog", {"timeoutMs": 100}),
+    ):
+        answer = bench.client.call(operation, path=unknown, body=body, check=False)
+        assert answer.status_code == 404, (operation, answer.text)
+    record_property(
+        "message",
+        f"{len(bodies)} bodies got 400 and wrote nothing, the longest timeout is {longest_ms:g} ms; "
+        "an unknown device got 404",
+    )

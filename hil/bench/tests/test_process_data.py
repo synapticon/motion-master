@@ -1,7 +1,9 @@
-"""Test the PDO mapping of each device, the process image built from it, and the game loop."""
+"""Test the PDO mapping, the process image built from it, the game loop and the recorder dumps."""
 
 from __future__ import annotations
 
+import posixpath
+import struct
 import time
 
 from motion_master_client import AlState
@@ -19,6 +21,14 @@ _HEALTHY_TIMEOUT_SECONDS = 2.0
 
 # How long the game loop runs with a new period before the test counts its cycles.
 _GAME_LOOP_WINDOW_SECONDS = 1.0
+
+# How long the span of a recorder dump is.
+_DUMP_SPAN_SECONDS = 0.5
+
+# The fixed start of a .mmpd file, and the start of each of its rows before the process image. The
+# layout is in libs/node/process_data_dump.h.
+_MMPD_PREFIX = struct.Struct("<4sHHQQIIIQQ")
+_MMPD_ROW = struct.Struct("<QQii")
 
 
 def _assigned_pdos(bench: Bench, position: int, assignment: int) -> dict[int, int]:
@@ -365,3 +375,122 @@ def test_game_loop_refuses_a_bad_period(bench: Bench, record_property):
     # A change of the period would have started the counters again.
     assert _elapsed_cycles(after) >= _elapsed_cycles(before), (before, after)
     record_property("message", f"{len(bodies)} bodies got 400 and the period stayed")
+
+
+def _dump_rows(data: bytes) -> tuple[dict, list[tuple[int, int, int, int]]]:
+    """Return the prefix of a .mmpd file, and (sequence, timestampNs, wkc, expectedWkc) per row."""
+    magic, version, flags, start, count, inputs, outputs, devices, span_from, span_to = (
+        _MMPD_PREFIX.unpack_from(data)
+    )
+    assert (magic, version) == (b"MMPD", 3)
+    stride = _MMPD_ROW.size + inputs + outputs
+    # The rows end the file, so their start needs no walk through the device table.
+    first = len(data) - count * stride
+    rows = [_MMPD_ROW.unpack_from(data, first + i * stride) for i in range(count)]
+    prefix = {
+        "flags": flags,
+        "startSequence": start,
+        "rowCount": count,
+        "inputBytes": inputs,
+        "outputBytes": outputs,
+        "deviceCount": devices,
+        "spanFromNs": span_from,
+        "spanToNs": span_to,
+    }
+    return prefix, rows
+
+
+def test_process_data_dump_holds_the_cycles_between_two_marks(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.SAFEOP)
+    deadline = time.monotonic() + _HEALTHY_TIMEOUT_SECONDS
+    image = _process_image(bench)
+    while not image["healthy"] and time.monotonic() < deadline:
+        time.sleep(0.05)
+        image = _process_image(bench)
+    assert image["healthy"], (image["lastWkc"], image["expectedWkc"])
+    period = bench.client.call("getGameLoop").json()["periodUs"]
+    device_count = len(bench.client.call("getDevices").json())
+
+    from_us = bench.client.process_data_mark()
+    time.sleep(_DUMP_SPAN_SECONDS)
+    to_us = bench.client.process_data_mark()
+    short_cycles = _process_image(bench)["shortWkcCycles"] - image["shortWkcCycles"]
+
+    span = {"from": from_us, "to": to_us}
+    data = bench.client.process_data_dump(from_us=from_us, to_us=to_us)
+    prefix, rows = _dump_rows(data)
+    assert prefix["flags"] == 0, prefix
+    assert (prefix["spanFromNs"], prefix["spanToNs"]) == (from_us * 1000, to_us * 1000 + 999)
+    assert prefix["inputBytes"] == image["inputBytes"], prefix
+    assert prefix["outputBytes"] == image["outputBytes"], prefix
+    assert prefix["deviceCount"] == device_count, prefix
+    expected_rows = (to_us - from_us) / period
+    assert abs(len(rows) - expected_rows) <= 0.05 * expected_rows, (len(rows), expected_rows)
+    # Every cycle of the span is there once, in order, and none from outside it.
+    first = prefix["startSequence"]
+    assert [row[0] for row in rows] == list(range(first, first + len(rows)))
+    assert from_us * 1000 <= rows[0][1] and rows[-1][1] <= to_us * 1000 + 999
+    assert {row[3] for row in rows} == {image["expectedWkc"]}
+    assert sum(wkc < expected for _, _, wkc, expected in rows) <= short_cycles
+
+    # The files hold the same bytes, and two in a row get two names.
+    root = bench.client.list_user_cache_files()["root"]
+    saved = []
+    try:
+        for _ in range(2):
+            answer = bench.client.call("dumpProcessData", query=span).json()
+            saved.append(posixpath.relpath(answer["path"], root))
+            assert (answer["rows"], answer["incompleteStart"]) == (len(rows), False), answer
+        assert len(set(saved)) == 2, saved
+        for path in saved:
+            assert bench.client.read_user_cache_file(path) == data, path
+    finally:
+        for path in set(saved):
+            bench.client.remove_user_cache_file(path)
+
+    # The span stays readable after the devices left SAFEOP.
+    bench.client.restart(AlState.PREOP)
+    assert bench.client.process_data_dump(from_us=from_us, to_us=to_us) == data
+    record_property(
+        "message",
+        f"{len(rows)} cycles in {(to_us - from_us) / 1000:.0f} ms, {len(data)} bytes, "
+        f"{short_cycles} short cycles",
+    )
+
+
+def test_process_data_dump_refusals(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.SAFEOP)
+    # The first cycle can take a moment. After it, only the span decides.
+    time.sleep(0.1)
+    now = bench.client.process_data_mark()
+    bad = [
+        {"from": "yesterday"},
+        {"from": -1},
+        {"to": 1.5},
+        {"from": 2**64},
+        {"from": now, "to": now - 1},
+    ]
+    operations = ["streamProcessDataDump", "dumpProcessData"]
+    for operation in operations:
+        for query in bad:
+            answer = bench.client.call(operation, query=query, check=False)
+            assert answer.status_code == 400, (operation, query, answer.text[:200])
+        later = {"from": now + 3_600_000_000}
+        answer = bench.client.call(operation, query=later, check=False)
+        assert answer.status_code == 409, (operation, answer.text[:200])
+        assert "no cycle in the span" in answer.json()["error"], operation
+
+    bench.client.reset()
+    for operation in operations:
+        answer = bench.client.call(operation, check=False)
+        assert answer.status_code == 409, (operation, answer.text[:200])
+        assert "no process image" in answer.json()["error"], operation
+    record_property(
+        "message",
+        f"{len(bad)} spans got 400 from both operations; a span in the future and a server with no "
+        "process image got 409",
+    )

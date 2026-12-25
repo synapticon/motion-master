@@ -321,6 +321,22 @@ struct ParameterError {
 /// @brief Streams the message, so `ASSERT_TRUE(r) << r.error()` and spdlog `{}` work unchanged.
 std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 
+/// @brief One parameter that @c DeviceManager::readDeviceParameters reads.
+struct DeviceParameterRead {
+  uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
+  uint16_t index = 0;          ///< CoE object index.
+  uint8_t subindex = 0;        ///< CoE object subindex.
+};
+
+/// @brief What became of one @c DeviceParameterRead.
+struct DeviceParameterReadResult {
+  DeviceParameterRead request;                                  ///< Echoes the request.
+  std::expected<DeviceParameterValue, ParameterError> outcome;  ///< The value, or why not.
+};
+
+/// @brief Serialises the result to JSON. @c error is null when the value was read.
+void to_json(nlohmann::json& j, const DeviceParameterReadResult& result);
+
 /// @brief One value of @c DeviceManager::writeDeviceParameters.
 struct DeviceParameterWrite {
   uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
@@ -365,9 +381,9 @@ void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result);
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
 ///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
-///   @c writeDeviceParameters (it writes a list to one device set), @c writeDeviceParameter and
-///   @c deviceParameterView (they compose two steps into one call so a
-///   re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
+///   @c readDeviceParameters and @c writeDeviceParameters (they work through a list on one device
+///   set), @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call
+///   so a re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
 /// - *the cycle:* @c CycleGuard (taken by @c GameLoop, never by a task)
 ///
@@ -978,6 +994,17 @@ class DeviceManager {
   ///         @c Device::writePdoMapping.
   std::expected<PdoMapping, PdoMappingError> writeDevicePdoMapping(uint16_t slavePosition,
                                                                    const PdoMapping& mapping);
+
+  /// @brief Reads many parameters, of one or more devices, one after another.
+  ///
+  /// Each one follows the rules of @c deviceParameterView with a refresh, so a mapped object of a
+  /// device that exchanges process data comes from the process data, and any other is read over
+  /// SDO. A read that is refused or fails does not stop the ones after it. Every read goes to the
+  /// device set of the moment of the call, also when a scan replaces the set in between.
+  ///
+  /// @return One result per read, in the same order.
+  std::vector<DeviceParameterReadResult> readDeviceParameters(
+      std::span<const DeviceParameterRead> reads);
 
   /// @brief Writes many parameters, of one or more devices, one after another.
   ///

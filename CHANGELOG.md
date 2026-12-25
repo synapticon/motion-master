@@ -25,6 +25,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - The Python client has `read_parameter_values(position)` and the TypeScript client has `readParameterValues(slavePosition)`, for `POST /api/devices/{slavePosition}/parameters/read`. The new `read-parameter-values` examples use them.
 - Each item of `GET /api/parameter-cache` carries `fileName`, the name of the file in the cache directory. The Console downloads a file under that name.
 - A process-data dump holds the working counter of every cycle and the one that was expected at that cycle, so a reader finds the cycles that the bus did not fully answer. The Data Recorder page of the Console shows how many there are, and `MmpdFile` of the TypeScript client has `shortWkcCycles()`. The `.mmpd` format is now version 3. The TypeScript client and the Console still read versions 1 and 2. A client of an earlier release refuses a version 3 file.
+- `POST /api/devices/parameters/read` (`readDeviceParameters`) reads many parameters of one or more devices in one request, and answers with a value or an error for each. The clients have `read_values()` and `readValues()`, with the example `read-parameters`.
 
 ### Changed
 

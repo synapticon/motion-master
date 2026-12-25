@@ -417,44 +417,76 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
   return std::unexpected<std::string>("unsupported value type; expected number, string, or array");
 }
 
-// Parses a POST /api/devices/parameters/write body. The body is an array of
-// [slavePosition, index, subindex, value] rows — the monitoring [[pos,index,sub]] shape with a
-// value appended, so the wire stays compact and consistent. The three ids must be non-negative
-// integers; value is anything parseParameterValue accepts and is coerced to the object's declared
-// type by the node layer. Returns the first shape problem as an error.
+// Parses the first three elements of a row of a parameter list, [slavePosition, index, subindex].
+// The caller has checked the length of the row.
+std::expected<mm::node::DeviceParameterRead, std::string> parseParameterAddress(
+    const nlohmann::json& row) {
+  const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
+  const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
+  const auto subindex = mm::core::wholeNumberUpTo(row[2], std::numeric_limits<uint8_t>::max());
+  if (!position || !index || !subindex) {
+    return std::unexpected<std::string>(
+        "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
+        "255");
+  }
+  return mm::node::DeviceParameterRead{.slavePosition = static_cast<uint16_t>(*position),
+                                       .index = static_cast<uint16_t>(*index),
+                                       .subindex = static_cast<uint8_t>(*subindex)};
+}
+
+// Parses a POST /api/devices/parameters/read body, an array of [slavePosition, index, subindex]
+// rows. Returns the first shape problem as an error.
+std::expected<std::vector<mm::node::DeviceParameterRead>, std::string> parseParameterReads(
+    const nlohmann::json& body) {
+  if (!body.is_array()) {
+    return std::unexpected<std::string>(
+        "expected an array of [slavePosition, index, subindex] entries");
+  }
+  std::vector<mm::node::DeviceParameterRead> reads;
+  reads.reserve(body.size());
+  for (const auto& row : body) {
+    if (!row.is_array() || row.size() != 3) {
+      return std::unexpected<std::string>("each entry must be [slavePosition, index, subindex]");
+    }
+    auto read = parseParameterAddress(row);
+    if (!read) {
+      return std::unexpected(read.error());
+    }
+    reads.push_back(*read);
+  }
+  return reads;
+}
+
+// Parses a POST /api/devices/parameters/write body, an array of [slavePosition, index, subindex,
+// value] rows. The value is anything parseParameterValue accepts, and the node layer converts it to
+// the declared type of the object. Returns the first shape problem as an error.
 std::expected<std::vector<mm::node::DeviceParameterWrite>, std::string> parseParameterWrites(
     const nlohmann::json& body) {
   if (!body.is_array()) {
     return std::unexpected<std::string>(
         "expected an array of [slavePosition, index, subindex, value] entries");
   }
-  std::vector<mm::node::DeviceParameterWrite> requests;
-  requests.reserve(body.size());
+  std::vector<mm::node::DeviceParameterWrite> writes;
+  writes.reserve(body.size());
   for (const auto& row : body) {
     if (!row.is_array() || row.size() != 4) {
       return std::unexpected<std::string>(
           "each entry must be [slavePosition, index, subindex, value]");
     }
-    const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
-    const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
-    const auto subindex = mm::core::wholeNumberUpTo(row[2], std::numeric_limits<uint8_t>::max());
-    if (!position || !index || !subindex) {
-      return std::unexpected<std::string>(
-          "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
-          "255");
+    const auto address = parseParameterAddress(row);
+    if (!address) {
+      return std::unexpected(address.error());
     }
     auto value = parseParameterValue(row[3]);
     if (!value) {
       return std::unexpected(value.error());
     }
-    mm::node::DeviceParameterWrite req;
-    req.slavePosition = static_cast<uint16_t>(*position);
-    req.index = static_cast<uint16_t>(*index);
-    req.subindex = static_cast<uint8_t>(*subindex);
-    req.value = std::move(*value);
-    requests.push_back(std::move(req));
+    writes.push_back(mm::node::DeviceParameterWrite{.slavePosition = address->slavePosition,
+                                                    .index = address->index,
+                                                    .subindex = address->subindex,
+                                                    .value = std::move(*value)});
   }
-  return requests;
+  return writes;
 }
 
 // Parses one direction ("outputs"/"inputs") of a PDO-mapping body into mapping objects. Each object
@@ -2270,6 +2302,22 @@ void HttpServer::run() {
                    },
                    parameterErrorStatus);
              });
+
+  // Many reads in one request. Each entry has its own outcome, so the answer is 200 also when some
+  // of them failed, and a client reads the error of each.
+  router.post(
+      "/api/devices/parameters/read", [this](const mm::api::Request& req) -> mm::api::Response {
+        if (auto refused = driverUnavailable(deviceManager_); refused) {
+          return *refused;
+        }
+        const auto reads = parseParameterReads(nlohmann::json::parse(req.body(), nullptr, false));
+        if (!reads) {
+          return mm::api::badRequest(reads.error());
+        }
+        return mm::api::timedResponse([&]() -> mm::api::Response {
+          return mm::api::json(nlohmann::json(deviceManager_.readDeviceParameters(*reads)));
+        });
+      });
 
   // Many writes in one request. Each entry has its own outcome, so the answer is 200 also when some
   // of them failed, and a client reads the error of each.

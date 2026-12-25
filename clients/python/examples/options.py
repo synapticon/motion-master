@@ -69,19 +69,27 @@ def byte_list(text):
     return values
 
 
+def parameter_address(text):
+    """Parse SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for read_values()."""
+    parts = text.split(":")
+    if len(parts) != 3:
+        raise ValueError("Not SLAVE:INDEX:SUBINDEX.")
+    position, index, subindex = (integer(part) for part in parts)
+    return position, (index, subindex)
+
+
 def assignment(text):
     """Parse SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for write_values()."""
     address, equals, value = text.partition("=")
-    parts = address.split(":")
-    if not equals or len(parts) != 3:
+    if not equals:
         raise ValueError("Not SLAVE:INDEX:SUBINDEX=VALUE.")
-    position, index, subindex = (integer(part) for part in parts)
+    position, obj = parameter_address(address)
     for convert in (integer, float):
         try:
-            return position, (index, subindex), convert(value)
+            return position, obj, convert(value)
         except ValueError:
             continue
-    return position, (index, subindex), value
+    return position, obj, value
 
 
 # The AL states that a device can be moved to, by their names in lower case: init to op.

@@ -56,6 +56,22 @@ export function byteList(text: string): number[] {
   });
 }
 
+/** One object for `readValues()`: the position and the address. */
+export type ParameterAddress = [
+  slavePosition: number,
+  address: { index: number; subindex: number },
+];
+
+/** Parses SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for `readValues()`. */
+export function parameterAddress(text: string): ParameterAddress {
+  const parts = text.split(':');
+  if (parts.length !== 3) {
+    throw new InvalidArgumentError('Not SLAVE:INDEX:SUBINDEX.');
+  }
+  const [slavePosition, index, subindex] = parts.map(integer) as [number, number, number];
+  return [slavePosition, { index, subindex }];
+}
+
 /** One value for `writeValues()`: the position, the address and the value. */
 export type Assignment = [
   slavePosition: number,
@@ -66,14 +82,13 @@ export type Assignment = [
 /** Parses SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for `writeValues()`. */
 export function assignment(text: string): Assignment {
   const equals = text.indexOf('=');
-  const parts = text.slice(0, Math.max(equals, 0)).split(':');
-  if (parts.length !== 3) {
+  if (equals < 0) {
     throw new InvalidArgumentError('Not SLAVE:INDEX:SUBINDEX=VALUE.');
   }
-  const [slavePosition, index, subindex] = parts.map(integer) as [number, number, number];
+  const [slavePosition, address] = parameterAddress(text.slice(0, equals));
   const value = text.slice(equals + 1);
   const number = parseInteger(value) ?? (value.trim() === '' ? NaN : Number(value));
-  return [slavePosition, { index, subindex }, Number.isFinite(number) ? number : value];
+  return [slavePosition, address, Number.isFinite(number) ? number : value];
 }
 
 /** The AL states that a device can be moved to, by their names in lower case: init to op. */

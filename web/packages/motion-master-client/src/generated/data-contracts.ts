@@ -1996,6 +1996,35 @@ export interface ProcedureRequest {
   [key: string]: any;
 }
 
+/** What became of one read. `error` is null when the value was read. */
+export interface DeviceParameterReadResult {
+  /**
+   * 1-based bus position of the device, from the request
+   * @example 1
+   */
+  slavePosition: number;
+  /**
+   * CoE object index, from the request
+   * @example 24676
+   */
+  index: number;
+  /**
+   * CoE object subindex, from the request
+   * @example 0
+   */
+  subindex: number;
+  /**
+   * The value, or null when it was not read
+   * @example 100000
+   */
+  value: ParameterValue | null;
+  /**
+   * Why the value was not read, or null
+   * @example null
+   */
+  error: string | null;
+}
+
 /** What became of one value. Exactly one of `via` and `error` is not null. */
 export interface DeviceParameterWriteResult {
   /**

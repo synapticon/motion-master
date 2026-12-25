@@ -439,6 +439,27 @@ export class MotionMasterClient {
   }
 
   /**
+   * Reads many objects, of one or more devices, in one request (`readDeviceParameters`). Returns one
+   * result for each, in the same order. A read that fails does not throw and does not stop the ones
+   * after it. Its value is `null`, and its `error` says why, so check `error` of every result.
+   *
+   *     await client.readValues([
+   *       [1, Cia402.STATUSWORD],
+   *       [2, Cia402.STATUSWORD],
+   *     ]);
+   */
+  async readValues(
+    objects: [slavePosition: number, address: ObjectAddress<unknown>][],
+  ): Promise<Data<'readDeviceParameters'>> {
+    const body = objects.map(([slavePosition, address]) => [
+      slavePosition,
+      address.index,
+      address.subindex,
+    ]);
+    return (await this.api.readDeviceParameters(body)).data;
+  }
+
+  /**
    * Writes many objects, of one or more devices, in one request (`writeDeviceParameters`). Returns
    * one result for each, in the same order. `via` is `'pdo'` for a value in the process data,
    * `'sdo'` for one written by SDO, and `null` for one that was not written. A value that fails does

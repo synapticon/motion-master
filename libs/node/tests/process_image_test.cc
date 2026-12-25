@@ -1137,6 +1137,38 @@ TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchanging
   EXPECT_EQ(busPtr->lastOutputs, (std::vector<uint8_t>{0x0F, 0x00, 0xFE, 0xFF, 0xFF, 0xFF}));
 }
 
+TEST(DeviceManagerProcessData, AListOfReadsReturnsAValueOrAnErrorForEach) {
+  using Kind = mm::node::ParameterError::Kind;
+  auto bus = makeCia402Bus();
+  // Statusword 0x0237, actual position -2.
+  bus->cannedInputs = {0x37, 0x02, 0xFE, 0xFF, 0xFF, 0xFF};
+  bus->wkc = 3;
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  dm.exchangeProcessData();
+
+  const std::vector<mm::node::DeviceParameterRead> reads = {
+      {.slavePosition = 1, .index = 0x6064, .subindex = 0},
+      {.slavePosition = 99, .index = 0x6041, .subindex = 0},
+      {.slavePosition = 1, .index = 0x5FFF, .subindex = 0},
+      {.slavePosition = 1, .index = 0x6041, .subindex = 0}};
+  const auto results = dm.readDeviceParameters(reads);
+  ASSERT_EQ(results.size(), reads.size());
+  EXPECT_EQ(results[1].outcome.error().kind, Kind::kUnknownDevice);
+  EXPECT_EQ(results[2].outcome.error().kind, Kind::kUnknownParameter);
+
+  const nlohmann::json json = results;
+  EXPECT_EQ(json[0]["value"], -2);
+  EXPECT_TRUE(json[0]["error"].is_null());
+  EXPECT_EQ(json[1]["slavePosition"], 99);
+  EXPECT_TRUE(json[1]["value"].is_null());
+  EXPECT_TRUE(json[1]["error"].is_string());
+  EXPECT_EQ(json[3]["value"], 0x0237);
+}
+
 // SPoE in Monitor mode exchanges process data and drops the outputs.
 TEST(DeviceManagerProcessData, AWriteOfAnOutputThatTheDriverDoesNotSendIsRefused) {
   using Kind = mm::node::ParameterError::Kind;

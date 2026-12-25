@@ -4418,6 +4418,63 @@ paths:
           description: The file is not an Ethernet pcap
         "404":
           description: No such file under `captures/`
+  /api/devices/parameters/read:
+    post:
+      summary: Read many parameters, of one or more devices
+      operationId: readDeviceParameters
+      description: >
+        Reads the parameters one after another, in the order of the list. Each one follows the
+        rules of `readDeviceParameter` with `source=auto`: a mapped object, on a device in SAFEOP or
+        OP, comes from the process data. Any other object is read with an SDO upload.
+
+
+        A read that is refused or fails does not stop the ones after it. The answer is 200 with one
+        result for each entry, so check the `error` of every result. The values are not from one
+        moment, because each SDO upload takes time. To record values of the same cycle, create a
+        monitoring.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              description: The parameters to read, each as `[slavePosition, index, subindex]`
+              items:
+                type: array
+                minItems: 3
+                maxItems: 3
+                description: >
+                  [slavePosition, index, subindex]. slavePosition and index are whole numbers from
+                  0 to 65535, and subindex from 0 to 255.
+                items:
+                  type: integer
+              example: [[1, 24676, 0], [2, 24676, 0]]
+      responses:
+        "200":
+          description: One result for each entry, in the order of the request
+          headers:
+            Server-Timing:
+              $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeviceParameterReadResult"
+        "400":
+          description: >-
+            The body is not an array of `[slavePosition, index, subindex]` entries, or a number is
+            out of range. Nothing is read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: No fieldbus driver is open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
   /api/devices/parameters/write:
     post:
       summary: Write many parameters, of one or more devices
@@ -8373,6 +8430,34 @@ components:
             `none` configures the drive and excites nothing. `plant-identification` arms the chirp
             itself.
           example: none
+    DeviceParameterReadResult:
+      type: object
+      description: What became of one read. `error` is null when the value was read.
+      required: [slavePosition, index, subindex, value, error]
+      properties:
+        slavePosition:
+          type: integer
+          description: 1-based bus position of the device, from the request
+          example: 1
+        index:
+          type: integer
+          description: CoE object index, from the request
+          example: 24676
+        subindex:
+          type: integer
+          description: CoE object subindex, from the request
+          example: 0
+        value:
+          description: The value, or null when it was not read
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ParameterValue"
+          example: 100000
+        error:
+          type: string
+          nullable: true
+          description: Why the value was not read, or null
+          example: null
     DeviceParameterWriteResult:
       type: object
       description: What became of one value. Exactly one of `via` and `error` is not null.

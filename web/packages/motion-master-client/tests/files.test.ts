@@ -29,6 +29,25 @@ describe('object values', () => {
     expect(requests[0].body).toEqual({ value: 250 });
   });
 
+  it('reads many objects in one request, and returns one result for each', async () => {
+    const results = [
+      { slavePosition: 1, index: 0x6041, subindex: 0, value: 567, error: null },
+      { slavePosition: 9, index: 0x6041, subindex: 0, value: null, error: 'no device' },
+    ];
+    const { client, requests } = fakeServer({
+      'POST /api/devices/parameters/read': () => [200, results],
+    });
+    const answer = await client.readValues([
+      [1, Cia402.STATUSWORD],
+      [9, Cia402.STATUSWORD],
+    ]);
+    expect(answer).toEqual(results);
+    expect(requests[0].body).toEqual([
+      [1, 0x6041, 0],
+      [9, 0x6041, 0],
+    ]);
+  });
+
   it('writes many objects in one request, and returns one result for each', async () => {
     const results = [
       { slavePosition: 1, index: 0x60ff, subindex: 0, via: 'pdo', error: null },

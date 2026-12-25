@@ -979,6 +979,19 @@ class MotionMasterClient:
         path = _path(position, index=index, subindex=subindex)
         return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
 
+    def read_values(self, objects):
+        """Read many objects, of one or more devices, in one request (readDeviceParameters).
+
+        `objects` is a list of (position, obj), with `obj` as for read_value(). Returns one result
+        for each, in the same order: {"slavePosition", "index", "subindex", "value", "error"}. A
+        read that fails does not raise and does not stop the ones after it. Its value is None, and
+        its `error` says why, so check `error` of every result.
+
+            client.read_values([(1, Cia402.STATUSWORD), (2, Cia402.STATUSWORD)])
+        """
+        body = [[position, *obj] for position, obj in objects]
+        return self.call("readDeviceParameters", body=body).json()
+
     def write_values(self, values):
         """Write many objects, of one or more devices, in one request (writeDeviceParameters).
 

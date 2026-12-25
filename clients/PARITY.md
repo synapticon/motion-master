@@ -135,6 +135,7 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `read_parameter_values` | `readParameterValues` | |
 | `hardware_description` | `hardwareDescription` | |
 | `read_value` | `readValue` | |
+| `read_values` | `readValues` | |
 | `write_value` | `writeValue` | |
 | `write_values` | `writeValues` | |
 | `read_sdo` | `readSdo` | |
@@ -226,6 +227,7 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `read-file.py` | `read-file.ts` | |
 | `read-hardware-description.py` | `read-hardware-description.ts` | |
 | `read-parameter.py` | `read-parameter.ts` | |
+| `read-parameters.py` | `read-parameters.ts` | |
 | `read-parameter-values.py` | `read-parameter-values.ts` | |
 | `read-pdo-mapping.py` | `read-pdo-mapping.ts` | |
 | `read-register.py` | `read-register.ts` | |

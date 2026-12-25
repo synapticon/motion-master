@@ -1858,6 +1858,57 @@ std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slave
   return {};
 }
 
+namespace {
+
+// The body of deviceParameterView, for a device that the caller found and keeps constructed.
+// cacheHint says that the caller can ask for the held value instead, so a refusal names that way.
+std::expected<DeviceParameter, ParameterError> readParameterChecked(Device& device, uint16_t index,
+                                                                    uint8_t subindex,
+                                                                    bool refreshFromBus,
+                                                                    bool cacheHint) {
+  // Looked up before the refresh, so an unknown address is told apart from a failed read.
+  const auto declared = device.parameter(index, subindex);
+  if (!declared) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  // A write-only object is never readable, in any state. The device would abort the upload, and the
+  // failure would mark the value that the master wrote stale.
+  if (refreshFromBus && !declared->isReadable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotReadable,
+        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read{}",
+                    device.slavePosition(), index, subindex,
+                    cacheHint ? "; source=cache serves the last value written" : "")});
+  }
+  // Without a mailbox the device answers no read, and the value the cache holds is the last one
+  // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a
+  // fresh read is refused, and a client that wants the cached value asks for it.
+  if (refreshFromBus && !device.mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read{}",
+                    device.slavePosition(), mm::comm::toString(device.alState()), index, subindex,
+                    cacheHint ? "; source=cache serves the last value read"
+                              : "; bring it to PREOP first")});
+  }
+  // refreshFromBus == false is the ?source=cache path: serve the cached struct without any bus I/O.
+  // refreshFromBus == true (?source=auto) first syncs the cache via the live PDO image or an SDO
+  // upload (routing lives in Device::readParameter), then returns the updated struct.
+  if (refreshFromBus) {
+    if (auto r = device.readParameter(index, subindex); !r) {
+      return std::unexpected(
+          ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+    }
+  }
+  auto copy = device.parameter(index, subindex);
+  if (!copy) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  return *copy;
+}
+
+}  // namespace
+
 std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
   // The snapshot keeps the device and the driver constructed for the read and the copy below. A
@@ -1868,44 +1919,29 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // Looked up before the refresh, so an unknown address is told apart from a failed read.
-  const auto declared = device->parameter(index, subindex);
-  if (!declared) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
-  }
-  // A write-only object is never readable, in any state. The device would abort the upload, and the
-  // failure would mark the value that the master wrote stale.
-  if (refreshFromBus && !declared->isReadable()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNotReadable,
-        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read; "
-                    "source=cache serves the last value written",
-                    slavePosition, index, subindex)});
-  }
-  // Without a mailbox the device answers no read, and the value the cache holds is the last one
-  // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a
-  // fresh read is refused, and a client that wants the cached value asks for it.
-  if (refreshFromBus && !device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
-                    "source=cache serves the last value read",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
-  // refreshFromBus == false is the ?source=cache path: serve the cached struct without any bus I/O.
-  // refreshFromBus == true (?source=auto) first syncs the cache via the live PDO image or an SDO
-  // upload (routing lives in Device::readParameter), then returns the updated struct.
-  if (refreshFromBus) {
-    if (auto r = device->readParameter(index, subindex); !r) {
-      return std::unexpected(
-          ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+  return readParameterChecked(*device, index, subindex, refreshFromBus, /*cacheHint=*/true);
+}
+
+std::vector<DeviceParameterReadResult> DeviceManager::readDeviceParameters(
+    std::span<const DeviceParameterRead> reads) {
+  // One snapshot for the whole list, so a scan in between cannot read the second half from other
+  // devices.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  std::vector<DeviceParameterReadResult> results;
+  results.reserve(reads.size());
+  for (const DeviceParameterRead& read : reads) {
+    std::expected<DeviceParameterValue, ParameterError> outcome;
+    if (Device* device = set->find(read.slavePosition); device == nullptr) {
+      outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                               deviceNotFound(read.slavePosition).error()});
+    } else {
+      outcome = readParameterChecked(*device, read.index, read.subindex, /*refreshFromBus=*/true,
+                                     /*cacheHint=*/false)
+                    .transform([](const DeviceParameter& p) { return p.currentValue(); });
     }
+    results.push_back(DeviceParameterReadResult{.request = read, .outcome = std::move(outcome)});
   }
-  auto copy = device->parameter(index, subindex);
-  if (!copy) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
-  }
-  return *copy;
+  return results;
 }
 
 namespace {
@@ -2031,6 +2067,19 @@ std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
                                            deviceNotFound(slavePosition).error()});
   }
   return device->writePdoMapping(mapping);
+}
+
+void to_json(nlohmann::json& j, const DeviceParameterReadResult& result) {
+  j = {{"slavePosition", result.request.slavePosition},
+       {"index", result.request.index},
+       {"subindex", result.request.subindex},
+       {"value", nullptr},
+       {"error", nullptr}};
+  if (result.outcome) {
+    std::visit([&j](const auto& v) { j["value"] = v; }, *result.outcome);
+  } else {
+    j["error"] = result.outcome.error().message;
+  }
 }
 
 void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result) {

@@ -25,6 +25,7 @@ import {
   DeviceDiagnostics,
   DeviceFile,
   DeviceParameter,
+  DeviceParameterReadResult,
   DeviceParameterWriteResult,
   Encoders,
   ErrorBody,
@@ -40,6 +41,7 @@ import {
   HardwareDescription,
   HrdRecording,
   IcHausRegister,
+  IcMuCalibrationCurve,
   IcMuRestoreFile,
   IcMuStatusBit,
   IdentifiedPlantModel,
@@ -2538,6 +2540,25 @@ export class Api<
     >({
       path: `/api/captures/${name}`,
       method: "GET",
+      format: "json",
+      ...params,
+    });
+  /**
+   * @description Reads the parameters one after another, in the order of the list. Each one follows the rules of `readDeviceParameter` with `source=auto`: a mapped object, on a device in SAFEOP or OP, comes from the process data. Any other object is read with an SDO upload. A read that is refused or fails does not stop the ones after it. The answer is 200 with one result for each entry, so check the `error` of every result. The values are not from one moment, because each SDO upload takes time. To record values of the same cycle, create a monitoring.
+   *
+   * @name ReadDeviceParameters
+   * @summary Read many parameters, of one or more devices
+   * @request POST:/api/devices/parameters/read
+   */
+  readDeviceParameters = (
+    data: IcMuCalibrationCurve,
+    params: RequestParams = {},
+  ) =>
+    this.request<DeviceParameterReadResult[], ErrorBody>({
+      path: `/api/devices/parameters/read`,
+      method: "POST",
+      body: data,
+      type: ContentType.Json,
       format: "json",
       ...params,
     });

@@ -907,6 +907,28 @@ std::unique_ptr<FakeDriver> controlwordDriver(mm::comm::AlState state) {
   return driver;
 }
 
+TEST(DeviceManagerReadParameters, InInitTheReadIsRefusedAndNothingIsSent) {
+  auto driver = controlwordDriver(mm::comm::AlState::PreOp);
+  FakeDriver* raw = driver.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(driver)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  raw->reportState = static_cast<uint16_t>(mm::comm::AlState::Init);
+  ASSERT_TRUE(dm.deviceStates({}).has_value());
+
+  const int before = raw->sdoReads;
+  const std::vector<mm::node::DeviceParameterRead> reads = {
+      {.slavePosition = 1, .index = 0x6040, .subindex = 0}};
+  const auto results = dm.readDeviceParameters(reads);
+  ASSERT_FALSE(results[0].outcome.has_value());
+  EXPECT_EQ(results[0].outcome.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
+  // The list has no source=cache, so the refusal does not send the caller there.
+  EXPECT_EQ(results[0].outcome.error().message.find("source=cache"), std::string::npos);
+  EXPECT_EQ(raw->sdoReads, before);
+}
+
 TEST(DeviceManagerWriteParameters, AFailedValueDoesNotStopTheOnesAfterIt) {
   using Kind = mm::node::ParameterError::Kind;
   DeviceManager dm;

@@ -435,12 +435,24 @@ struct DcSyncDiagnostics {
 /// @c setProcessDataWatchdog.
 struct ProcessDataWatchdogConfig {
   bool enabled = false;                 ///< False when the time register (0x0420) is zero.
-  bool running = false;                 ///< Live status (0x0440 bit 0): true = counting, false =
-                                        ///< expired or disabled. Meaningful only while @c enabled.
+  bool running = false;                 ///< True while outputs arrive within the timeout. False
+                                        ///< when expired, not started yet, or disabled.
   std::chrono::nanoseconds timeout{0};  ///< Decoded timeout: ticks × 40 ns × (divider + 2).
   uint16_t divider = 0;                 ///< Raw 0x0400 divider (shared with the PDI watchdog).
   uint16_t ticks = 0;                   ///< Raw 0x0420 process-data watchdog time register.
 };
+
+/// @brief Length of one watchdog tick for a raw divider register (0x0400).
+constexpr std::chrono::nanoseconds watchdogTick(uint16_t divider) {
+  return std::chrono::nanoseconds(40) * (static_cast<int64_t>(divider) + 2);
+}
+
+/// @brief Decodes the watchdog divider (0x0400), time (0x0420) and status (0x0440) registers.
+///
+/// Bit 0 of the status is 1 for a disabled watchdog too, so @c running also needs a time that is
+/// not zero.
+ProcessDataWatchdogConfig decodeProcessDataWatchdog(uint16_t divider, uint16_t ticks,
+                                                    uint16_t status);
 
 /// @brief Abstract interface for an EtherCAT fieldbus driver.
 ///

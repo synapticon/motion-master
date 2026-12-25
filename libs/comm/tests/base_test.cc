@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -299,6 +300,25 @@ TEST(EnumerateNetworkAdaptersTest, EntriesAreWellFormed) {
         << "MAC forms disagree for " << adapter.macLinux;
     EXPECT_FALSE(adapter.name.empty()) << "interface name is empty for MAC " << adapter.macLinux;
   }
+}
+
+// Bit 0 of the status register is 1 for a disabled watchdog too.
+TEST(DecodeProcessDataWatchdog, RunsOnlyWhenEnabledAndActive) {
+  const auto running = decodeProcessDataWatchdog(2498, 1000, 1);
+  EXPECT_TRUE(running.enabled);
+  EXPECT_TRUE(running.running);
+  EXPECT_EQ(running.timeout, std::chrono::milliseconds(100));
+  EXPECT_EQ(running.divider, 2498);
+  EXPECT_EQ(running.ticks, 1000);
+
+  const auto notRunning = decodeProcessDataWatchdog(2498, 1000, 0);
+  EXPECT_TRUE(notRunning.enabled);
+  EXPECT_FALSE(notRunning.running);
+
+  const auto disabled = decodeProcessDataWatchdog(2498, 0, 1);
+  EXPECT_FALSE(disabled.enabled);
+  EXPECT_FALSE(disabled.running);
+  EXPECT_EQ(disabled.timeout, std::chrono::nanoseconds::zero());
 }
 
 }  // namespace

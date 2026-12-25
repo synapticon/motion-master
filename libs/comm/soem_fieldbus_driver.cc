@@ -1795,26 +1795,11 @@ std::expected<void, std::string> SoemFieldbusDriver::writeRegister(uint16_t slav
 }
 
 namespace {
-// ESC watchdog registers (ETG.1000.4 §Table 32). The divider (0x0400) is the common time base
-// for both the process-data (0x0420) and PDI (0x0410) watchdogs; the time register counts ticks
-// of that base. One tick = 40 ns × (divider + 2). A zero time register disables the watchdog.
+// ESC watchdog registers. The divider is the common time base of the process-data and PDI
+// watchdogs, and the time register counts ticks of it.
 constexpr uint16_t kWatchdogDividerReg = 0x0400;
 constexpr uint16_t kWatchdogTimePdReg = 0x0420;
-constexpr uint16_t kWatchdogStatusPdReg = 0x0440;  // bit 0: 1 = running, 0 = expired.
-constexpr int64_t kEscClockNs = 40;  // ESC reference clock period feeding the watchdog divider.
-
-int64_t watchdogTickNs(uint16_t divider) {
-  return kEscClockNs * (static_cast<int64_t>(divider) + 2);
-}
-
-mm::comm::ProcessDataWatchdogConfig decodeWatchdog(uint16_t divider, uint16_t ticks,
-                                                   uint16_t status) {
-  return {.enabled = ticks != 0,
-          .running = (status & 0x0001u) != 0,
-          .timeout = std::chrono::nanoseconds(watchdogTickNs(divider) * ticks),
-          .divider = divider,
-          .ticks = ticks};
-}
+constexpr uint16_t kWatchdogStatusPdReg = 0x0440;
 }  // namespace
 
 std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::processDataWatchdog(
@@ -1844,7 +1829,7 @@ std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::proces
     return std::unexpected(
         std::format("FPRD slave {} PD watchdog status (0x0440) failed", slavePosition));
   }
-  return decodeWatchdog(divider, ticks, status);
+  return decodeProcessDataWatchdog(divider, ticks, status);
 }
 
 std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::setProcessDataWatchdog(
@@ -1865,7 +1850,7 @@ std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::setPro
     return std::unexpected(
         std::format("FPRD slave {} watchdog divider (0x0400) failed", slavePosition));
   }
-  const int64_t tickNs = watchdogTickNs(divider);
+  const int64_t tickNs = watchdogTick(divider).count();
   // Round to the nearest tick. A zero timeout maps to zero ticks (watchdog disabled).
   int64_t ticks64 = (timeout.count() + tickNs / 2) / tickNs;
   if (ticks64 > 0xFFFF) {
@@ -1895,7 +1880,7 @@ std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::setPro
     return std::unexpected(
         std::format("FPRD slave {} PD watchdog status (0x0440) failed", slavePosition));
   }
-  return decodeWatchdog(divider, ticks, status);
+  return decodeProcessDataWatchdog(divider, ticks, status);
 }
 
 namespace {

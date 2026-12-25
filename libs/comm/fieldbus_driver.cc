@@ -17,6 +17,16 @@ std::array<uint8_t, kSyncManagerRegisterBytes> encodeSyncManager(const SyncManag
           0x00};
 }
 
+ProcessDataWatchdogConfig decodeProcessDataWatchdog(uint16_t divider, uint16_t ticks,
+                                                    uint16_t status) {
+  const bool enabled = ticks != 0;
+  return {.enabled = enabled,
+          .running = enabled && (status & 0x0001u) != 0,
+          .timeout = watchdogTick(divider) * ticks,
+          .divider = divider,
+          .ticks = ticks};
+}
+
 std::optional<SyncManagerConfig> decodeSyncManager(uint8_t index, std::span<const uint8_t> bytes) {
   if (bytes.size() < kSyncManagerRegisterBytes) {
     return std::nullopt;

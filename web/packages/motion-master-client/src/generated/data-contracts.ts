@@ -465,7 +465,7 @@ export interface ProcessDataWatchdog {
    */
   enabled: boolean;
   /**
-   * Live status register (0x0440 bit 0): true = the watchdog is counting, false = expired or disabled. Meaningful only when enabled; it counts down only while process data flows.
+   * True while the outputs arrive within the timeout. False when the watchdog has expired, when no output has arrived yet, for example in PREOP after power-on, and when the watchdog is disabled. Read from the status register (0x0440).
    * @example true
    */
   running: boolean;

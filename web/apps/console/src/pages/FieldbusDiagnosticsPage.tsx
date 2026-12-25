@@ -219,15 +219,10 @@ function WatchdogControl({
   const value = Number(shown);
   const canSet = shown !== '' && Number.isFinite(value) && value >= 0 && !mutation.isPending;
 
-  // Live run state: disabled (ticks 0), running (counting), or expired (timed out / not yet fed).
-  const state = !wd ? '' : !wd.enabled ? 'Disabled' : wd.running ? 'Running' : 'Expired';
-  const stateCls = !wd
-    ? ''
-    : !wd.enabled
-      ? 'text-grey-500'
-      : wd.running
-        ? 'text-status-good'
-        : 'text-status-bad font-bold';
+  // The status register does not tell an expired watchdog from one that no output has started yet.
+  // The expiration counter beside the state does.
+  const state = !wd ? '' : !wd.enabled ? 'Disabled' : wd.running ? 'Running' : 'Not running';
+  const stateCls = !wd ? '' : wd.running ? 'text-status-good' : 'text-grey-500';
   // The divider sets the tick length: 40 ns × (divider + 2). Shown so the timeout derivation
   // (ticks × this base) is transparent.
   const tickBaseUs = wd ? Number(((40 * (wd.divider + 2)) / 1000).toFixed(3)) : 0;
@@ -236,7 +231,7 @@ function WatchdogControl({
     <div className="space-y-2">
       <p className="eyebrow">Process-data watchdog</p>
       {query.isError ? (
-        <p className="text-xs text-grey-500">Not available on this transport.</p>
+        <p className="text-xs text-status-bad font-mono">{apiErrorMessage(query.error)}</p>
       ) : query.isPending || !wd ? (
         <p className="text-xs text-grey-600">Loading…</p>
       ) : (
@@ -246,7 +241,7 @@ function WatchdogControl({
               label="State"
               value={state}
               cls={stateCls}
-              hint="Status register 0x0440 bit 0: running = counting, expired = timed out (or not yet fed), disabled = timeout 0"
+              hint="Running = outputs arrive within the timeout. Not running = it expired, or no output has arrived yet. Disabled = timeout 0."
             />
             <Stat
               label="Timeout"

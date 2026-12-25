@@ -97,7 +97,7 @@ inline constexpr auto kEscRegisters = std::to_array<EscRegister>({
     {0x0420, 2, "watchdog_time_process_data",
      "Process data (SM) watchdog timeout in watchdog clock ticks"},
     {0x0440, 2, "watchdog_status_process_data",
-     "Process data watchdog status (bit 0: 0=expired, 1=running)"},
+     "Process data watchdog status (bit 0: 0=expired, 1=active or disabled)"},
     {0x0442, 1, "watchdog_counter_process_data", "Number of process data watchdog expirations"},
     {0x0443, 1, "watchdog_counter_pdi", "Number of PDI watchdog expirations"},
 

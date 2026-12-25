@@ -47,7 +47,8 @@ namespace mm::node {
 ///
 /// The expected working counter is in every row, because it changes when a device leaves or joins
 /// the exchange, and that does not start a new recording. In a row with @c wkc below
-/// @c expectedWkc, the inputs of a device can be those of an earlier cycle.
+/// @c expectedWkc, the inputs of a device can be those of an earlier cycle. Over SPoE they can be
+/// that in any row, because a late frame does not lower the working counter there.
 ///
 /// A row's input/output regions are padded with zeros (or truncated) to the header sizes, so the
 /// stride is fixed and a reader can index any cycle directly. The timestamp keeps full epoch-ns

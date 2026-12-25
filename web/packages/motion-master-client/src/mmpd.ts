@@ -192,6 +192,9 @@ export class MmpdFile {
   /**
    * Counts the rows whose working counter is below the expected one: the cycles that the bus did
    * not fully answer. `null` in a file of version 1 or 2, which has no working counters.
+   *
+   * Over SPoE, a cycle whose new inputs arrive late repeats the old ones and still has the expected
+   * working counter, so 0 does not prove that every input is new.
    */
   shortWkcCycles(): number | null {
     if (this.header.formatVersion < 3) {

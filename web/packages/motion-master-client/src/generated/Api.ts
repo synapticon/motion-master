@@ -896,11 +896,11 @@ export class Api<
   /**
    * @description Reads the value of every readable entry in the parameter list of the device at `slavePosition`, and returns the list ordered by `(index, subindex)`. The list itself stays as it is. To build it again, use `POST /api/devices/{slavePosition}/parameters/init`. Each value comes from one of two places: - A PDO-mapped entry comes from the process image while the device exchanges process data. - Every other entry is read by SDO. A record or an array is read with one Complete Access upload when the device supports it and `parameters.useCompleteAccess` is on. Write-only entries are skipped. An entry that fails to read keeps its value, and a `synced` entry becomes `stale`. The call still answers 200, so check `syncState` to find the entries that were not read.
    *
-   * @name ReadDeviceParameterValues
+   * @name ReadAllDeviceParameterValues
    * @summary Read the value of every parameter of a device, and keep the list
    * @request POST:/api/devices/{slavePosition}/parameters/read
    */
-  readDeviceParameterValues = (
+  readAllDeviceParameterValues = (
     slavePosition: number,
     params: RequestParams = {},
   ) =>

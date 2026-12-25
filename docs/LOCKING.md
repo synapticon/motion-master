@@ -337,7 +337,7 @@ move-constructible for `std::vector<Device>`.
 **The rule that matters: no caller holds it across bus input or output.** Every method that
 transfers takes the mutex, decides what to transfer, **releases it**, transfers, then takes it
 again to commit. The methods are `readParameter`, `writeParameter`, `readObjectComplete`,
-`readParameterValues`, and `initializeParameters`.
+`readAllParameterValues`, and `initializeParameters`.
 
 That is not a micro-optimisation. A mailbox transfer queues behind the drive's lock and behind a
 scan that holds the bus lock. An FoE file transfer holds the drive's lock for its whole duration of

@@ -1403,7 +1403,7 @@ paths:
   /api/devices/{slavePosition}/parameters/read:
     post:
       summary: Read the value of every parameter of a device, and keep the list
-      operationId: readDeviceParameterValues
+      operationId: readAllDeviceParameterValues
       description: >
         Reads the value of every readable entry in the parameter list of the
         device at `slavePosition`, and returns the list ordered by

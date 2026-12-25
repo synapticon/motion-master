@@ -468,7 +468,7 @@ TEST(DeviceReadParameterValues, RefreshesEveryReadableValueInPlace) {
   driver.programRead(0x6065, 0x00, u32le(16));
   driver.programRead(0x6066, 0x00, u32le(32));
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   const auto b = device.parameter(0x6066, 0x00);
@@ -486,10 +486,10 @@ TEST(DeviceReadParameterValues, SkipsWriteOnlyObjects) {
   Device device(1, driver);
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
-  // An SDO upload would be answered, but the object is write-only — readParameterValues must not
+  // An SDO upload would be answered, but the object is write-only — readAllParameterValues must not
   // attempt it. (No programRead, so any upload would also error; the skip keeps the call clean.)
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto p = device.parameter(0x6040, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -507,7 +507,7 @@ TEST(DeviceReadParameterValues, SucceedsDespiteAPerEntryReadFailure) {
   // 0x6066 has no programmed response → its upload errors. Best-effort: the sweep still succeeds
   // and the readable sibling is refreshed.
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(a.has_value());
@@ -560,10 +560,10 @@ TEST(DeviceReadParameterValues, FailedReadMarksAnEarlierValueStale) {
   Device device = deviceWithU32Param(driver);
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   driver.reads.clear();
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -650,7 +650,7 @@ TEST(DeviceReadParameterValues, ADeviceWithoutParametersReadsNothing) {
   SdoFakeDriver driver;
   driver.state = kPreOp;
   Device device(1, driver);
-  EXPECT_TRUE(device.readParameterValues().has_value());
+  EXPECT_TRUE(device.readAllParameterValues().has_value());
   EXPECT_EQ(driver.perSubReads.load(), 0);
 }
 
@@ -664,7 +664,7 @@ TEST(DeviceReadParameterValues, ACoeDeviceWithoutAMailboxIsRefused) {
 
   for (const AlState state : {AlState::Init, AlState::Boot}) {
     driver.state = static_cast<uint16_t>(state);
-    const auto r = device.readParameterValues();
+    const auto r = device.readAllParameterValues();
     ASSERT_FALSE(r.has_value());
     EXPECT_EQ(r.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
     EXPECT_NE(r.error().message.find("PREOP"), std::string::npos);
@@ -761,7 +761,7 @@ TEST(DeviceInitParameters, AsksOnceThenStopsAskingForEntriesTheDeviceDoesNotHold
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
                   .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 5);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->syncState, SyncState::Unknown);
@@ -787,7 +787,7 @@ TEST(DeviceInitParameters, KeepsReadingDeclaredEntriesOnADeviceThatServesThem) {
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
                   .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 6);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->currentValue(),
@@ -884,7 +884,7 @@ TEST(DeviceReadParameterValues, UsesCompleteAccessForMultiSubObjects) {
   driver.programRead(0x6060, 0x00, u32le(7));
   driver.perSubReads = 0;
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/true).has_value());
 
   // The record was read with one CA upload; only the VAR used a per-subindex read.
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));
@@ -907,7 +907,7 @@ TEST(DeviceReadParameterValues, FallsBackToPerSubindexWhenCompleteAccessUnsuppor
   driver.programRead(0x1600, 0x00, {2});
   driver.programRead(0x1600, 0x01, u32le(0x1234));
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/true).has_value());
 
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));  // probed once
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x1234}});
@@ -925,7 +925,7 @@ TEST(DeviceReadParameterValues, DisabledFlagForcesPerSubindexReads) {
   driver.programRead(0x1600, 0x00, {1});
   driver.programRead(0x1600, 0x01, u32le(0x4444));
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_TRUE(driver.completeReadIndices.empty());  // CA never attempted
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x4444}});

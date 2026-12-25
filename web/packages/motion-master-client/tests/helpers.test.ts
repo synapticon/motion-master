@@ -223,14 +223,14 @@ describe('initializeParameters', () => {
   }
 });
 
-describe('readParameterValues', () => {
+describe('readAllParameterValues', () => {
   const parameter = { index: 0x1000, subindex: 0, name: 'Device type', syncState: 'synced' };
 
   it('reads the values and returns the list', async () => {
     const { client: reader, server } = client({
       'POST /api/devices/2/parameters/read': () => [200, [parameter]],
     });
-    await expect(reader.readParameterValues(2)).resolves.toEqual([parameter]);
+    await expect(reader.readAllParameterValues(2)).resolves.toEqual([parameter]);
     expect(server.calls()).toEqual(['POST /api/devices/2/parameters/read']);
   });
 
@@ -241,6 +241,6 @@ describe('readParameterValues', () => {
         { error: 'device 2 has no parameter list' },
       ],
     });
-    await expect(refusing.client.readParameterValues(2)).rejects.toMatchObject({ status: 409 });
+    await expect(refusing.client.readAllParameterValues(2)).rejects.toMatchObject({ status: 409 });
   });
 });

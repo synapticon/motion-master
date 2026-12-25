@@ -5,13 +5,14 @@ POST /api/devices/{slavePosition}/parameters/read reads the value of every entry
 list and keeps the list. A PDO-mapped entry comes from the process image while the device exchanges
 process data, and every other entry is read by SDO. An entry that fails to read keeps its value,
 and its syncState turns from synced to stale. An entry that was never read is unknown.
+read-all-parameters.py builds the list again and prints every value.
 
 Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
 mailbox is live from PREOP up. A device in SAFEOP or OP stays there. A device with no parameter
 list gets one first, without values.
 
-    python read-parameter-values.py
-    python read-parameter-values.py --slave 2
+    python read-all-parameter-values.py
+    python read-all-parameter-values.py --slave 2
 """
 
 import logging
@@ -43,7 +44,7 @@ def main():
 
     print(f"reading the parameter values of slave {args.slave}...")
     start = time.monotonic()
-    params = client.read_parameter_values(args.slave)
+    params = client.read_all_parameter_values(args.slave)
     seconds = time.monotonic() - start
 
     for p in params:

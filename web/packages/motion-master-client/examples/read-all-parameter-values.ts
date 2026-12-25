@@ -4,13 +4,14 @@
 // list and keeps the list. A PDO-mapped entry comes from the process image while the device
 // exchanges process data, and every other entry is read by SDO. An entry that fails to read keeps
 // its value, and its syncState turns from synced to stale. An entry that was never read is unknown.
+// read-all-parameters.ts builds the list again and prints every value.
 //
 // Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
 // mailbox is live from PREOP up. A device in SAFEOP or OP stays there. A device with no parameter
 // list gets one first, without values.
 //
-//     pnpm example examples/read-parameter-values.ts
-//     pnpm example examples/read-parameter-values.ts --slave 2
+//     pnpm example examples/read-all-parameter-values.ts
+//     pnpm example examples/read-all-parameter-values.ts --slave 2
 
 import {
   AlState,
@@ -40,7 +41,7 @@ async function main(): Promise<void> {
 
   console.log(`reading the parameter values of slave ${slave}...`);
   const start = performance.now();
-  const params = await client.readParameterValues(slave);
+  const params = await client.readAllParameterValues(slave);
   const seconds = (performance.now() - start) / 1000;
 
   for (const p of params) {

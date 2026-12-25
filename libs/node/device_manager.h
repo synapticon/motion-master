@@ -380,7 +380,7 @@ void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result);
 /// - *the bus:* @c transitionToState, @c busConfig, @c deviceStates, @c deviceDiagnostics,
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
-///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
+///   and @c readAllDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
 ///   @c readDeviceParameters and @c writeDeviceParameters (they work through a list on one device
 ///   set), @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call
 ///   so a re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
@@ -901,8 +901,8 @@ class DeviceManager {
   ///
   /// Unlike @c initializeDeviceParameters this does not re-enumerate the object dictionary — it
   /// re-reads the values of the parameters already loaded (PDO-aware per entry). See
-  /// @c Device::readParameterValues for the per-entry semantics. Best-effort: a single object that
-  /// fails to read is logged and the call still succeeds.
+  /// @c Device::readAllParameterValues for the per-entry semantics. Best-effort: a single object
+  /// that fails to read is logged and the call still succeeds.
   ///
   /// A device with CoE in INIT or BOOT has no mailbox and answers no read, so the call refuses it
   /// with @c kNoMailbox before any bus traffic. Otherwise every held value would come back as if
@@ -911,7 +911,7 @@ class DeviceManager {
   /// @param slavePosition  1-based bus position of the target device.
   /// @return Void on success, or a @c ParameterError: @c kUnknownDevice, @c kNoMailbox, or
   ///         @c kNoParameters when the device has no parameter list yet.
-  std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
+  std::expected<void, ParameterError> readAllDeviceParameterValues(uint16_t slavePosition);
 
   /// @brief Reads the raw bytes of one object with an SDO upload.
   ///

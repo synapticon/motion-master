@@ -2216,7 +2216,7 @@ void HttpServer::run() {
                 }
                 return mm::api::timed(
                     [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
-                      if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
+                      if (auto r = deviceManager_.readAllDeviceParameterValues(*position); !r) {
                         return std::unexpected(std::move(r.error()));
                       }
                       // The read above returns no list. After a rescan during the read, this is

@@ -393,13 +393,15 @@ export class MotionMasterClient {
 
   /**
    * Reads the value of every parameter of a device and returns the list
-   * (`readDeviceParameterValues`). The list stays as it is. A PDO-mapped entry comes from the process
+   * (`readAllDeviceParameterValues`). The list stays as it is. A PDO-mapped entry comes from the process
    * image while the device exchanges process data, and every other entry is read by SDO. An entry
    * that fails to read keeps its value, and its `syncState` says so. The device must be in PREOP,
    * SAFEOP or OP and must have a parameter list.
    */
-  async readParameterValues(slavePosition: number): Promise<Data<'readDeviceParameterValues'>> {
-    return (await this.api.readDeviceParameterValues(slavePosition)).data;
+  async readAllParameterValues(
+    slavePosition: number,
+  ): Promise<Data<'readAllDeviceParameterValues'>> {
+    return (await this.api.readAllDeviceParameterValues(slavePosition)).data;
   }
 
   /** Returns the .hardware_description of a device, parsed (`getDeviceHardwareDescription`). */

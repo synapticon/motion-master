@@ -686,7 +686,7 @@ void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useC
     while (end < defs.size() && defs[end].index == defs[start].index) {
       ++end;
     }
-    // Write-only entries are left out, as readParameterValues leaves them out. An upload of one
+    // Write-only entries are left out, as readAllParameterValues leaves them out. An upload of one
     // aborts, and the failure would mark the published cell stale although the master wrote its
     // value. A gap that one leaves in a record makes the object ineligible for Complete Access.
     std::vector<DeviceParameter*> subs;
@@ -1366,7 +1366,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   return std::move(*decoded);
 }
 
-std::expected<void, MailboxError> Device::readParameterValues(bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::readAllParameterValues(bool useCompleteAccess) {
   // Without a mailbox, readParameter serves each held value as a success, so the sweep would end
   // with values that look read.
   if (supportsCoe() && !mailboxActive()) {
@@ -1547,7 +1547,7 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
   }
   std::ranges::sort(subindices);  // completeAccessEligible needs subindex order
 
-  // One Complete Access upload when possible (shared with readParameterValues' bulk path, which
+  // One Complete Access upload when possible (shared with readAllParameterValues' bulk path, which
   // applies the identical preconditions), then collect the decoded values out of the map. The
   // collect is a second short lock rather than part of the upload: readObjectComplete releases
   // parametersMutex_ across the transfer, so there are no entry pointers to reuse afterwards.

@@ -127,7 +127,7 @@ The programs are the same as the Python examples, with the same names, options a
 | --- | --- | --- |
 | `read-parameter.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
 | `read-parameters.ts` | Reads many parameters of one or more devices in one request, and prints the value of each. | PREOP |
-| `read-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
+| `read-all-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
 | `write-parameters.ts` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
 | `read-all-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |

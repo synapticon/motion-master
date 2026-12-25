@@ -573,7 +573,7 @@ export default function DeviceParametersPage() {
   });
 
   const readValuesMutation = useMutation({
-    mutationFn: () => bulkTiming.measure(() => api.readDeviceParameterValues(slavePosition)),
+    mutationFn: () => bulkTiming.measure(() => api.readAllDeviceParameterValues(slavePosition)),
     onMutate: () => {
       bulkTiming.reset();
       setReloadElapsedMs(null);

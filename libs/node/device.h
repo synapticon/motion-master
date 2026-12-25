@@ -112,7 +112,7 @@ struct ObjectValues {
 /// - *the parameter index:* @c initializeParameters, @c hasParameters, @c findParameter,
 ///   @c parameter, @c parametersOrdered, @c parameterValue
 /// - *one parameter over the bus:* @c readParameter, @c writeParameter, @c readObjectComplete,
-///   @c readParameterValues
+///   @c readAllParameterValues
 /// - *inside a cycle, no lock:* @c value<T>, @c setValue<T>, @c exchangesProcessData
 /// - *process data:* @c readFlatPdoMapping, @c flatPdoMapping, @c readPdoMapping, @c
 /// writePdoMapping
@@ -555,7 +555,7 @@ class Device {
   /// @return Void on success, also when the device has no parameters and nothing is read.
   ///         @c kNoMailbox when the device supports CoE and is in INIT or BOOT, and then nothing
   ///         is read.
-  std::expected<void, MailboxError> readParameterValues(bool useCompleteAccess = true);
+  std::expected<void, MailboxError> readAllParameterValues(bool useCompleteAccess = true);
 
   /// @brief Reads every readable sub-entry of one object and returns the decoded values.
   ///
@@ -566,9 +566,9 @@ class Device {
   /// first grouped read and remembered for the device's lifetime (the EEPROM capability hint is
   /// not consulted; see @c CompleteAccessSupport). Any CA fallthrough — unsupported slave,
   /// ineligible layout, single-subindex object, @p useCompleteAccess off — reads
-  /// subindex-by-subindex via @c readParameter. Like @c readParameterValues, a CA upload is skipped
-  /// while any sub-entry is served by the live process image, so the per-subindex path can read
-  /// it from the image instead of the mailbox.
+  /// subindex-by-subindex via @c readParameter. Like @c readAllParameterValues, a CA upload is
+  /// skipped while any sub-entry is served by the live process image, so the per-subindex path can
+  /// read it from the image instead of the mailbox.
   ///
   /// Unlike the best-effort bulk sweep, this is all-or-nothing: the first sub-entry that cannot
   /// be read fails the whole call.
@@ -878,11 +878,11 @@ class Device {
   /// @brief Reads one multi-subindex object into the parameter map with a single Complete Access
   ///        upload, taking @c parametersMutex_ itself and releasing it across the transfer.
   ///
-  /// Shared by @c readParameterValues (bulk refresh) and @c readObject (grouped point read), which
-  /// previously held the lock across the upload each in their own copy of this logic. Three phases:
-  /// decide under the lock (CA enabled, entries present and eligible, no subindex better served by
-  /// the live process image), upload with the lock released, then re-find the entries and decode
-  /// under the lock again. The re-find is what makes releasing safe — a concurrent
+  /// Shared by @c readAllParameterValues (bulk refresh) and @c readObject (grouped point read),
+  /// which previously held the lock across the upload each in their own copy of this logic. Three
+  /// phases: decide under the lock (CA enabled, entries present and eligible, no subindex better
+  /// served by the live process image), upload with the lock released, then re-find the entries and
+  /// decode under the lock again. The re-find is what makes releasing safe — a concurrent
   /// @c initializeParameters replaces the whole map, so a @c DeviceParameter* must never be carried
   /// across the bus call.
   ///
@@ -961,7 +961,7 @@ class Device {
   // refreshes cached values, the sampler reads them) racing the control-plane thread.
   //
   // **Never held across bus I/O.** Every method that reads or writes the bus — readParameter,
-  // writeParameter, readObjectComplete, readParameterValues, initializeParameters — takes it,
+  // writeParameter, readObjectComplete, readAllParameterValues, initializeParameters — takes it,
   // decides what to transfer, releases it for the transfer, and re-takes it to commit. That is not
   // a micro-optimisation: a mailbox transfer queues behind the driver's control-plane mutex, which
   // an FoE file transfer holds for its whole multi-second duration, so a lock held across "one

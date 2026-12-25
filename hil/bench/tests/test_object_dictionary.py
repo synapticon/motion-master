@@ -199,7 +199,7 @@ def test_get_parameters_refuses_a_bad_request(bench: Bench, record_property):
     record_property("message", f"{len(requests)} requests got 400 or 404")
 
 
-def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_property):
+def test_read_all_parameter_values_reads_every_readable_entry(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
@@ -214,7 +214,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
         assert before, f"the automatic read at PREOP gave device {position} no parameter list"
 
         start = time.monotonic()
-        response = bench.client.call("readDeviceParameterValues", path=path)
+        response = bench.client.call("readAllDeviceParameterValues", path=path)
         seconds = time.monotonic() - start
         assert response.status_code == 200, response.text
         assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
@@ -232,7 +232,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
         assert bench.client.call("getDeviceParameters", path=path).json() == listed, device
 
         # The helper of the client calls the same route.
-        helper = bench.client.read_parameter_values(position)
+        helper = bench.client.read_all_parameter_values(position)
         assert [(p["index"], p["subindex"]) for p in helper] == addresses, device
 
         skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
@@ -244,7 +244,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
     record_property("message", "; ".join(lines))
 
 
-def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_property):
+def test_read_all_parameter_values_refuses_a_bad_request(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
@@ -254,14 +254,14 @@ def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_proper
         "a position with no device": ({"slavePosition": count + 1}, 404),
     }
     answers = {
-        name: bench.client.call("readDeviceParameterValues", path=p, check=False)
+        name: bench.client.call("readAllDeviceParameterValues", path=p, check=False)
         for name, (p, _) in requests.items()
     }
     before = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
     # In INIT the device has no mailbox, so the route refuses before it reads anything.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call(
-        "readDeviceParameterValues", path={"slavePosition": 2}, check=False
+        "readAllDeviceParameterValues", path={"slavePosition": 2}, check=False
     )
     after = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
 

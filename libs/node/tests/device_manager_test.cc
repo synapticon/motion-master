@@ -696,7 +696,7 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAMailbox) {
     raw->reportState = static_cast<uint16_t>(state);
     ASSERT_TRUE(dm.deviceStates({}).has_value());
     const int readsBefore = raw->sdoReads;
-    const auto refused = dm.readDeviceParameterValues(1);
+    const auto refused = dm.readAllDeviceParameterValues(1);
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
     EXPECT_NE(refused.error().message.find(mm::comm::toString(state)), std::string::npos);
@@ -704,14 +704,14 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAMailbox) {
 
     raw->reportState = static_cast<uint16_t>(AlState::PreOp);
     ASSERT_TRUE(dm.deviceStates({}).has_value());
-    EXPECT_TRUE(dm.readDeviceParameterValues(1).has_value());
+    EXPECT_TRUE(dm.readAllDeviceParameterValues(1).has_value());
     EXPECT_GT(raw->sdoReads, readsBefore);
   }
 
   DeviceManager dm;
   ASSERT_TRUE(dm.init(std::make_unique<FakeDriver>(true, 1)).has_value());
   ASSERT_TRUE(dm.scan().has_value());
-  const auto unknown = dm.readDeviceParameterValues(99);
+  const auto unknown = dm.readAllDeviceParameterValues(99);
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().kind, mm::node::ParameterError::Kind::kUnknownDevice);
 }
@@ -726,7 +726,7 @@ TEST(DeviceManagerDelegates, ParameterValuesAreNotReadWithoutAList) {
   ASSERT_TRUE(dm.deviceStates({}).has_value());
   ASSERT_FALSE(dm.deviceAt(1)->hasParameters());
 
-  const auto refused = dm.readDeviceParameterValues(1);
+  const auto refused = dm.readAllDeviceParameterValues(1);
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoParameters);
   EXPECT_NE(refused.error().message.find("parameters/init"), std::string::npos);

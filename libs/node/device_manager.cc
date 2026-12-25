@@ -1673,7 +1673,7 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
   return {};
 }
 
-std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
+std::expected<void, ParameterError> DeviceManager::readAllDeviceParameterValues(
     uint16_t slavePosition) {
   // The snapshot keeps the device and the driver constructed for the whole read, which releases
   // every lock between transfers. A concurrent scan publishes a new set, and this read finishes
@@ -1686,9 +1686,10 @@ std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
         ParameterError{ParameterError::Kind::kUnknownDevice,
                        "device " + std::to_string(slavePosition) + " not found"});
   }
-  // Device::readParameterValues refuses a CoE device without a mailbox, and the kind says so. The
-  // refusal comes first, because a device in INIT needs PREOP before it can get a parameter list.
-  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
+  // Device::readAllParameterValues refuses a CoE device without a mailbox, and the kind says so.
+  // The refusal comes first, because a device in INIT needs PREOP before it can get a parameter
+  // list.
+  if (auto r = device->readAllParameterValues(config_.useCompleteAccess); !r) {
     return std::unexpected(fromMailboxError(std::move(r.error())));
   }
   // Checked after the read, which reads nothing when the list is empty. For this route an empty

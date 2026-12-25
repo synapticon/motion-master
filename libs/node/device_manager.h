@@ -321,32 +321,32 @@ struct ParameterError {
 /// @brief Streams the message, so `ASSERT_TRUE(r) << r.error()` and spdlog `{}` work unchanged.
 std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 
-/// @brief One parameter that @c DeviceManager::readDeviceParameters reads.
-struct DeviceParameterRead {
+/// @brief One parameter that @c DeviceManager::readDeviceParameterValues reads.
+struct DeviceParameterValueRead {
   uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
   uint16_t index = 0;          ///< CoE object index.
   uint8_t subindex = 0;        ///< CoE object subindex.
 };
 
-/// @brief What became of one @c DeviceParameterRead.
-struct DeviceParameterReadResult {
-  DeviceParameterRead request;                                  ///< Echoes the request.
+/// @brief What became of one @c DeviceParameterValueRead.
+struct DeviceParameterValueReadResult {
+  DeviceParameterValueRead request;                             ///< Echoes the request.
   std::expected<DeviceParameterValue, ParameterError> outcome;  ///< The value, or why not.
 };
 
 /// @brief Serialises the result to JSON. @c error is null when the value was read.
-void to_json(nlohmann::json& j, const DeviceParameterReadResult& result);
+void to_json(nlohmann::json& j, const DeviceParameterValueReadResult& result);
 
-/// @brief One value of @c DeviceManager::writeDeviceParameters.
-struct DeviceParameterWrite {
+/// @brief One value of @c DeviceManager::writeDeviceParameterValues.
+struct DeviceParameterValueWrite {
   uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
   uint16_t index = 0;          ///< CoE object index.
   uint8_t subindex = 0;        ///< CoE object subindex.
   DeviceParameterValue value;  ///< Value to write; converted to the object's declared type.
 };
 
-/// @brief What became of one @c DeviceParameterWrite.
-struct DeviceParameterWriteResult {
+/// @brief What became of one @c DeviceParameterValueWrite.
+struct DeviceParameterValueWriteResult {
   /// How the value reaches the device.
   enum class Via : uint8_t {
     kPdo,  ///< In the process data, on the next cycle and on every cycle after it.
@@ -359,7 +359,7 @@ struct DeviceParameterWriteResult {
 };
 
 /// @brief Serialises the result to JSON. Exactly one of @c via and @c error is not null.
-void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result);
+void to_json(nlohmann::json& j, const DeviceParameterValueWriteResult& result);
 
 /// @brief Owns the fieldbus driver and node collection, and drives PDO exchange.
 ///
@@ -381,9 +381,10 @@ void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result);
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
 ///   and @c readAllDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
-///   @c readDeviceParameters and @c writeDeviceParameters (they work through a list on one device
-///   set), @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call
-///   so a re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
+///   @c readDeviceParameterValues and @c writeDeviceParameterValues (they work through a list on
+///   one device set), @c writeDeviceParameterValue and @c readDeviceParameterValue (they compose
+///   two steps into one call so a re-enumeration cannot land between them), @c
+///   writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
 /// - *the cycle:* @c CycleGuard (taken by @c GameLoop, never by a task)
 ///
@@ -948,10 +949,10 @@ class DeviceManager {
   /// @return The parameter, or why not: the device or the parameter is unknown, or (when
   ///         refreshing) the parameter is write-only, the device has no mailbox, or the read
   ///         failed.
-  std::expected<DeviceParameter, ParameterError> deviceParameterView(uint16_t slavePosition,
-                                                                     uint16_t index,
-                                                                     uint8_t subindex,
-                                                                     bool refreshFromBus);
+  std::expected<DeviceParameter, ParameterError> readDeviceParameterValue(uint16_t slavePosition,
+                                                                          uint16_t index,
+                                                                          uint8_t subindex,
+                                                                          bool refreshFromBus);
 
   /// @brief Convenience: finds a device by position, writes one of its parameters, returns it.
   ///
@@ -977,7 +978,7 @@ class DeviceManager {
   ///         read-only, the value does not fit the data type, the device has no mailbox, the
   ///         driver sends no outputs (@c FieldbusDriver::outputRefusal), or the download failed.
   ///         A refused write changes nothing.
-  std::expected<DeviceParameter, ParameterError> writeDeviceParameter(
+  std::expected<DeviceParameter, ParameterError> writeDeviceParameterValue(
       uint16_t slavePosition, uint16_t index, uint8_t subindex,
       const DeviceParameterValue& newValue);
 
@@ -997,18 +998,18 @@ class DeviceManager {
 
   /// @brief Reads many parameters, of one or more devices, one after another.
   ///
-  /// Each one follows the rules of @c deviceParameterView with a refresh, so a mapped object of a
-  /// device that exchanges process data comes from the process data, and any other is read over
-  /// SDO. A read that is refused or fails does not stop the ones after it. Every read goes to the
-  /// device set of the moment of the call, also when a scan replaces the set in between.
+  /// Each one follows the rules of @c readDeviceParameterValue with a refresh, so a mapped object
+  /// of a device that exchanges process data comes from the process data, and any other is read
+  /// over SDO. A read that is refused or fails does not stop the ones after it. Every read goes to
+  /// the device set of the moment of the call, also when a scan replaces the set in between.
   ///
   /// @return One result per read, in the same order.
-  std::vector<DeviceParameterReadResult> readDeviceParameters(
-      std::span<const DeviceParameterRead> reads);
+  std::vector<DeviceParameterValueReadResult> readDeviceParameterValues(
+      std::span<const DeviceParameterValueRead> reads);
 
   /// @brief Writes many parameters, of one or more devices, one after another.
   ///
-  /// Each value follows the rules of @c writeDeviceParameter, so an output-mapped object of a
+  /// Each value follows the rules of @c writeDeviceParameterValue, so an output-mapped object of a
   /// device that exchanges process data goes into the process data, and any other goes out over
   /// SDO. A value that is refused or fails does not stop the ones after it. Every value goes to the
   /// device set of the moment of the call, also when a scan replaces the set in between.
@@ -1018,8 +1019,8 @@ class DeviceManager {
   /// lock-free output path.
   ///
   /// @return One result per write, in the same order.
-  std::vector<DeviceParameterWriteResult> writeDeviceParameters(
-      std::span<const DeviceParameterWrite> writes);
+  std::vector<DeviceParameterValueWriteResult> writeDeviceParameterValues(
+      std::span<const DeviceParameterValueWrite> writes);
 
   // --- Off-thread sampling read surface (for monitoring) ---
   //

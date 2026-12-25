@@ -8,8 +8,8 @@ script prints one line for each parameter, and ends with exit code 1 when one wa
 Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
 SAFEOP or OP stays there.
 
-    python read-parameters.py 1:0x6041:0 2:0x6041:0
-    python read-parameters.py 1:0x6064:0 1:0x606C:0
+    python read-parameter-values.py 1:0x6041:0 2:0x6041:0
+    python read-parameter-values.py 1:0x6064:0 1:0x606C:0
 """
 
 import json
@@ -39,7 +39,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=sorted({position for position, _ in args.objects}))
 
     failed = False
-    for result in client.read_values(args.objects):
+    for result in client.read_parameter_values(args.objects):
         address = object_address_text(result["index"], result["subindex"])
         failed = failed or result["error"] is not None
         value = json.dumps(result["value"], ensure_ascii=False, separators=(",", ":"))

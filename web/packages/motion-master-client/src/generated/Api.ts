@@ -25,8 +25,8 @@ import {
   DeviceDiagnostics,
   DeviceFile,
   DeviceParameter,
-  DeviceParameterReadResult,
-  DeviceParameterWriteResult,
+  DeviceParameterValueReadResult,
+  DeviceParameterValueWriteResult,
   Encoders,
   ErrorBody,
   EscRegister,
@@ -947,11 +947,11 @@ export class Api<
   /**
    * @description Reads one parameter of the device at `slavePosition`, and returns the whole `DeviceParameter`: the value with its definition and `syncState`. `source` says where the value comes from: - `auto`, the default, reads the device. A PDO-mapped entry comes from the process image while the device exchanges process data. Every other entry is read by SDO. A device in INIT or BOOT has no mailbox, so `auto` answers 409 there. A write-only entry answers 400. - `cache` returns the value that the server holds, with no bus access. The answer carries no `fieldbus` metric in `Server-Timing`. `GET /api/devices/{slavePosition}/sdo/{index}/{subindex}` reads by SDO only, and returns the raw bytes.
    *
-   * @name ReadDeviceParameter
+   * @name ReadDeviceParameterValue
    * @summary Read a single parameter value (PDO-aware, with optional cache-only mode)
    * @request GET:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  readDeviceParameter = (
+  readDeviceParameterValue = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -985,11 +985,11 @@ export class Api<
   /**
    * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download. A device in INIT or BOOT has no mailbox, so it answers 409 there, and nothing is written. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `writeSdo`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
    *
-   * @name WriteDeviceParameter
+   * @name WriteDeviceParameterValue
    * @summary Write a single parameter value (PDO-aware)
    * @request PUT:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  writeDeviceParameter = (
+  writeDeviceParameterValue = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -2544,17 +2544,17 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reads the parameters one after another, in the order of the list. Each one follows the rules of `readDeviceParameter` with `source=auto`: a mapped object, on a device in SAFEOP or OP, comes from the process data. Any other object is read with an SDO upload. A read that is refused or fails does not stop the ones after it. The answer is 200 with one result for each entry, so check the `error` of every result. The values are not from one moment, because each SDO upload takes time. To record values of the same cycle, create a monitoring.
+   * @description Reads the parameters one after another, in the order of the list. Each one follows the rules of `readDeviceParameterValue` with `source=auto`: a mapped object, on a device in SAFEOP or OP, comes from the process data. Any other object is read with an SDO upload. A read that is refused or fails does not stop the ones after it. The answer is 200 with one result for each entry, so check the `error` of every result. The values are not from one moment, because each SDO upload takes time. To record values of the same cycle, create a monitoring.
    *
-   * @name ReadDeviceParameters
+   * @name ReadDeviceParameterValues
    * @summary Read many parameters, of one or more devices
    * @request POST:/api/devices/parameters/read
    */
-  readDeviceParameters = (
+  readDeviceParameterValues = (
     data: IcMuCalibrationCurve,
     params: RequestParams = {},
   ) =>
-    this.request<DeviceParameterReadResult[], ErrorBody>({
+    this.request<DeviceParameterValueReadResult[], ErrorBody>({
       path: `/api/devices/parameters/read`,
       method: "POST",
       body: data,
@@ -2563,14 +2563,14 @@ export class Api<
       ...params,
     });
   /**
-   * @description Writes the values one after another, in the order of the list. Each one follows the rules of `writeDeviceParameter`: an object that is output-mapped, on a device in SAFEOP or OP, goes into the process data and is sent on every cycle from the next one on. Any other object is written with an SDO download. A value that is refused or fails does not stop the ones after it. The answer is 200 with one result for each value, so check the `error` of every result. The server keeps the order of the list and waits for each SDO download. Put the outputs that belong together next to each other, because an SDO download between them delays the ones after it. Outputs next to each other normally go out in the same cycle. When a cycle starts while the server stores them, the rest go out one cycle later.
+   * @description Writes the values one after another, in the order of the list. Each one follows the rules of `writeDeviceParameterValue`: an object that is output-mapped, on a device in SAFEOP or OP, goes into the process data and is sent on every cycle from the next one on. Any other object is written with an SDO download. A value that is refused or fails does not stop the ones after it. The answer is 200 with one result for each value, so check the `error` of every result. The server keeps the order of the list and waits for each SDO download. Put the outputs that belong together next to each other, because an SDO download between them delays the ones after it. Outputs next to each other normally go out in the same cycle. When a cycle starts while the server stores them, the rest go out one cycle later.
    *
-   * @name WriteDeviceParameters
+   * @name WriteDeviceParameterValues
    * @summary Write many parameters, of one or more devices
    * @request POST:/api/devices/parameters/write
    */
-  writeDeviceParameters = (data: any[][], params: RequestParams = {}) =>
-    this.request<DeviceParameterWriteResult[], ErrorBody>({
+  writeDeviceParameterValues = (data: any[][], params: RequestParams = {}) =>
+    this.request<DeviceParameterValueWriteResult[], ErrorBody>({
       path: `/api/devices/parameters/write`,
       method: "POST",
       body: data,

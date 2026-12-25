@@ -96,7 +96,9 @@ def install_firmware(
     bench.client.ensure_state(AlState.PREOP, exact=True)
     expected = f"v{version.removeprefix('v')}"
     for device in devices:
-        actual = bench.client.read_value(device.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        actual = bench.client.read_parameter_value(
+            device.position, Profile.MANUFACTURER_SOFTWARE_VERSION
+        )
         if actual != expected:
             raise RuntimeError(
                 f"device {device.position} reports firmware {actual}, expected {expected}"

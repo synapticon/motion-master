@@ -411,10 +411,10 @@ export class MotionMasterClient {
 
   /**
    * Reads one object of a device and returns its value, decoded by the server. The address gives
-   * the type of the value: `readValue(1, Cia402.STATUSWORD)` is a `Promise<number>`.
+   * the type of the value: `readParameterValue(1, Cia402.STATUSWORD)` is a `Promise<number>`.
    */
-  async readValue<T>(slavePosition: number, address: ObjectAddress<T>): Promise<T> {
-    const response = await this.api.readDeviceParameter(
+  async readParameterValue<T>(slavePosition: number, address: ObjectAddress<T>): Promise<T> {
+    const response = await this.api.readDeviceParameterValue(
       slavePosition,
       address.index,
       address.subindex,
@@ -423,15 +423,19 @@ export class MotionMasterClient {
   }
 
   /**
-   * Writes one object, converted by the server to its data type (`writeDeviceParameter`), and returns the
+   * Writes one object, converted by the server to its data type (`writeDeviceParameterValue`), and returns the
    * value that the server reads back. The server writes a PDO-mapped object of an exchanging device
    * into the process data, and any other object with an SDO download.
    *
-   *     await client.writeValue(1, Cia402.TARGET_VELOCITY, 0);
+   *     await client.writeParameterValue(1, Cia402.TARGET_VELOCITY, 0);
    */
-  async writeValue<T>(slavePosition: number, address: ObjectAddress<T>, value: T): Promise<T> {
-    const body = { value: value as Data<'writeDeviceParameter'>['value'] };
-    const response = await this.api.writeDeviceParameter(
+  async writeParameterValue<T>(
+    slavePosition: number,
+    address: ObjectAddress<T>,
+    value: T,
+  ): Promise<T> {
+    const body = { value: value as Data<'writeDeviceParameterValue'>['value'] };
+    const response = await this.api.writeDeviceParameterValue(
       slavePosition,
       address.index,
       address.subindex,
@@ -441,51 +445,51 @@ export class MotionMasterClient {
   }
 
   /**
-   * Reads many objects, of one or more devices, in one request (`readDeviceParameters`). Returns one
+   * Reads many objects, of one or more devices, in one request (`readDeviceParameterValues`). Returns one
    * result for each, in the same order. A read that fails does not throw and does not stop the ones
    * after it. Its value is `null`, and its `error` says why, so check `error` of every result.
    *
-   *     await client.readValues([
+   *     await client.readParameterValues([
    *       [1, Cia402.STATUSWORD],
    *       [2, Cia402.STATUSWORD],
    *     ]);
    */
-  async readValues(
+  async readParameterValues(
     objects: [slavePosition: number, address: ObjectAddress<unknown>][],
-  ): Promise<Data<'readDeviceParameters'>> {
+  ): Promise<Data<'readDeviceParameterValues'>> {
     const body = objects.map(([slavePosition, address]) => [
       slavePosition,
       address.index,
       address.subindex,
     ]);
-    return (await this.api.readDeviceParameters(body)).data;
+    return (await this.api.readDeviceParameterValues(body)).data;
   }
 
   /**
-   * Writes many objects, of one or more devices, in one request (`writeDeviceParameters`). Returns
+   * Writes many objects, of one or more devices, in one request (`writeDeviceParameterValues`). Returns
    * one result for each, in the same order. `via` is `'pdo'` for a value in the process data,
    * `'sdo'` for one written by SDO, and `null` for one that was not written. A value that fails does
    * not throw and does not stop the ones after it, so check `error` of every result.
    *
-   *     await client.writeValues([
+   *     await client.writeParameterValues([
    *       [1, Cia402.TARGET_VELOCITY, 0],
    *       [2, Cia402.TARGET_VELOCITY, 0],
    *     ]);
    */
-  async writeValues(
+  async writeParameterValues(
     values: [slavePosition: number, address: ObjectAddress<unknown>, value: unknown][],
-  ): Promise<Data<'writeDeviceParameters'>> {
+  ): Promise<Data<'writeDeviceParameterValues'>> {
     const body = values.map(([slavePosition, address, value]) => [
       slavePosition,
       address.index,
       address.subindex,
       value,
     ]);
-    return (await this.api.writeDeviceParameters(body)).data;
+    return (await this.api.writeDeviceParameterValues(body)).data;
   }
 
   /**
-   * Returns the raw bytes of one object, read with an SDO upload (`readSdo`). `readValue()`
+   * Returns the raw bytes of one object, read with an SDO upload (`readSdo`). `readParameterValue()`
    * decodes the value by its data type instead, and `integerFromBytes()` turns bytes into an integer.
    */
   async readSdo(slavePosition: number, index: number, subindex: number): Promise<Uint8Array> {
@@ -656,15 +660,15 @@ export class MotionMasterClient {
   /**
    * Reads an object until `predicate(value)` is true, and returns that value.
    *
-   * Each read is `readValue()`, so a PDO-mapped object of an exchanging device costs no bus
+   * Each read is `readParameterValue()`, so a PDO-mapped object of an exchanging device costs no bus
    * transfer. `timeoutMs` is 1000 and `intervalMs` 50 when not given.
    *
-   *     await client.waitForValue(1, Cia402.STATUSWORD, (sw) => (sw & 0x0400) !== 0); // target reached
+   *     await client.waitForParameterValue(1, Cia402.STATUSWORD, (sw) => (sw & 0x0400) !== 0); // target reached
    *
    * Throws a `DOMException` named `TimeoutError` with the last value when the predicate is still
    * false after `timeoutMs`, and the reason of `signal` when it aborts.
    */
-  async waitForValue<T>(
+  async waitForParameterValue<T>(
     slavePosition: number,
     address: ObjectAddress<T>,
     predicate: (value: T) => unknown,
@@ -674,7 +678,7 @@ export class MotionMasterClient {
     const deadline = performance.now() + timeoutMs;
     for (;;) {
       signal?.throwIfAborted();
-      const value = await this.readValue(slavePosition, address);
+      const value = await this.readParameterValue(slavePosition, address);
       if (predicate(value)) {
         return value;
       }

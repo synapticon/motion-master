@@ -14,8 +14,8 @@ store-parameters.py to keep a value across a power cycle.
 Opens the fieldbus driver, scans and moves the device to PREOP first when needed. A device in
 SAFEOP or OP stays there.
 
-    python write-parameter.py --index 0x6060 --subindex 0 --value 8
-    python write-parameter.py --index 0x6060 --subindex 0 --value 10 --slave 2
+    python write-parameter-value.py --index 0x6060 --subindex 0 --value 8
+    python write-parameter-value.py --index 0x6060 --subindex 0 --value 10 --slave 2
 """
 
 import json
@@ -57,13 +57,13 @@ def main():
     client.ensure_state(AlState.PREOP, positions=[args.slave])
 
     path = {"slavePosition": args.slave, "index": args.index, "subindex": args.subindex}
-    before = client.call("readDeviceParameter", path=path).json()
+    before = client.call("readDeviceParameterValue", path=path).json()
     try:
         value = convert(before["value"], args.value)
     except ValueError as e:
         sys.exit(f"--value {args.value!r} does not fit {before['dataTypeName']}: {e}")
 
-    after = client.write_value(args.slave, (args.index, args.subindex), value)
+    after = client.write_parameter_value(args.slave, (args.index, args.subindex), value)
     print(
         f"slave {args.slave} {object_address_text(args.index, args.subindex)} {before['name']} "
         f"({before['dataTypeName']}): {_json(before['value'])} -> {_json(after)}",

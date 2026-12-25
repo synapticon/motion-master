@@ -108,7 +108,7 @@ python examples/scan.py
 python examples/transition-state.py --state op
 python examples/read-sdo.py --index 0x6064 --subindex 0
 python examples/read-file.py --filename .hardware_description
-python examples/read-all-parameters.py --slave 2
+python examples/initialize-parameters.py --slave 2
 python examples/stream-monitoring.py --count 10
 python examples/reset.py
 ```
@@ -147,12 +147,12 @@ Three values in that column are not states:
 
 | Script | What it does | AL state |
 | --- | --- | --- |
-| `read-parameter.py` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
-| `read-parameters.py` | Reads many parameters of one or more devices in one request, and prints the value of each. | PREOP |
+| `read-parameter-value.py` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.py` | Reads many parameters of one or more devices in one request, and prints the value of each. | PREOP |
 | `read-all-parameter-values.py` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
-| `write-parameter.py` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
-| `write-parameters.py` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
-| `read-all-parameters.py` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
+| `write-parameter-value.py` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
+| `write-parameter-values.py` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
+| `initialize-parameters.py` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.py` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
 | `write-sdo.py` | Writes raw bytes to one object with an SDO download. | PREOP |
 | `store-parameters.py` | Stores the current parameter values in the flash of the device. | PREOP |
@@ -257,15 +257,15 @@ client.ensure_state(AlState.PREOP, positions=[1])  # scans when needed, then mov
 - `devices()` returns the scanned devices, in bus order.
 - `parameters(position)` returns every parameter of a device, with its value and metadata.
 - `hardware_description(position)` returns the parsed `.hardware_description` of a device.
-- `read_value(position, obj)` reads one object and returns the value that the server decoded.
-  `write_value(position, obj, value)` writes one, converted by the server to its data type, and
-  returns the value read back.
-- `read_values(objects)` reads many objects, of one or more devices, in one request. `objects` is a
-  list of `(position, obj)`. It returns one result for each and does not raise for a read that
-  failed, so check `error` of every result.
-- `write_values(values)` writes many objects, of one or more devices, in one request. `values` is a
-  list of `(position, obj, value)`. It returns one result for each and does not raise for a value
-  that failed, so check `error` of every result.
+- `read_parameter_value(position, obj)` reads one object and returns the value that the server
+  decoded. `write_parameter_value(position, obj, value)` writes one, converted by the server to its
+  data type, and returns the value read back.
+- `read_parameter_values(objects)` reads many objects, of one or more devices, in one request.
+  `objects` is a list of `(position, obj)`. It returns one result for each and does not raise for a
+  read that failed, so check `error` of every result.
+- `write_parameter_values(values)` writes many objects, of one or more devices, in one request.
+  `values` is a list of `(position, obj, value)`. It returns one result for each and does not raise
+  for a value that failed, so check `error` of every result.
 - `read_sdo(position, index, subindex)` returns the raw bytes of one object, read with an SDO
   upload, and `write_sdo(position, index, subindex, data)` writes raw bytes with an SDO download.
   `int.from_bytes(data, "little")` turns bytes into an integer.
@@ -309,7 +309,7 @@ client.ensure_state(AlState.PREOP, positions=[1])  # scans when needed, then mov
   and `format_bytes(count)` a byte count, such as `87.0 KiB`. `format_times(round_trip_ms, server_ms, fieldbus_ms)` writes
   the times of one request, such as `round-trip 3.557 ms, server 1.416 ms, fieldbus 1.356 ms`. They
   write the same digits as the TypeScript client and the Console.
-- `wait_for_value(position, obj, predicate, timeout_ms=1000, interval_ms=50)` reads one object until
+- `wait_for_parameter_value(position, obj, predicate, timeout_ms=1000, interval_ms=50)` reads one object until
   the predicate is true. It raises `TimeoutError` with the last value when the time runs out.
 - `ensure_scanned()` scans when the last scan is missing or wrong, and moves no device.
 - `ensure_state(state, positions=None, exact=False)` scans when needed and brings the devices to an
@@ -412,7 +412,7 @@ The module names objects and states with classes:
 - `Profile`, `Cia402` and `Somanet` name every object of a SOMANET device as an address, for example
   `Cia402.STATUSWORD`. `Profile` holds the CiA 301 communication area (0x1xxx) and the standard MDP
   objects, `Cia402` the CiA402 drive profile (0x6xxx), and `Somanet` the SOMANET vendor area
-  (0x2xxx) and FSoE. An address unpacks to `(index, subindex)`, so `read_value(1, Cia402.STATUSWORD)`
+  (0x2xxx) and FSoE. An address unpacks to `(index, subindex)`, so `read_parameter_value(1, Cia402.STATUSWORD)`
   and the monitoring parameter `(1, *Cia402.STATUSWORD)` name the object the same way. An address
   also carries the type of the value, for a type checker. The names are the same as in the
   TypeScript client, and the C++ names of the server without their `k`, in capitals. The list holds

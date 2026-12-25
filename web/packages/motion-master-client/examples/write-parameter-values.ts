@@ -12,8 +12,8 @@
 // Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
 // SAFEOP or OP stays there.
 //
-//     pnpm example examples/write-parameters.ts 1:0x6060:0=8 2:0x6060:0=8
-//     pnpm example examples/write-parameters.ts 1:0x607D:1=-100000 1:0x607D:2=100000
+//     pnpm example examples/write-parameter-values.ts 1:0x6060:0=8 2:0x6060:0=8
+//     pnpm example examples/write-parameter-values.ts 1:0x607D:1=-100000 1:0x607D:2=100000
 
 import {
   AlState,
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
   await client.ensureState(AlState.PREOP, { positions });
 
   let failed = false;
-  for (const result of await client.writeValues(assignments)) {
+  for (const result of await client.writeParameterValues(assignments)) {
     const address = objectAddressText(result.index, result.subindex);
     const outcome = result.error ?? `written by ${result.via?.toUpperCase()}`;
     failed ||= result.error !== null;

@@ -27,8 +27,8 @@ step_changes() picks out the steps whose status changed, and format_step() turns
 one into a line.
 stream_monitoring() and notifications() stream from the WebSocket. monitoring() creates a
 monitoring, records its rows while a with block runs, and deletes it at the
-end, so a script can check the rows afterwards. read_value() reads one object,
-decoded by the server, and wait_for_value() reads it until a condition holds.
+end, so a script can check the rows afterwards. read_parameter_value() reads one object,
+decoded by the server, and wait_for_parameter_value() reads it until a condition holds.
 Profile, Cia402 and Somanet name every object of a SOMANET device as an address,
 such as Cia402.STATUSWORD, generated in motion_master_objects.py. AlState names the
 AL states, Cia402State the CiA402 states, and Cia402.state() names the state a
@@ -559,8 +559,8 @@ def run(main):
 
     Those errors are: no connection to the server, an HTTP error status, a WebSocket that closes, a
     StateError, a ProcedureError, a CaptureError, a MonitoringError, a ProcessDataDumpError, a
-    TimeoutError of wait_for_value() and a missing file. Any other error is a bug, so it keeps its
-    traceback. Set MM_TRACEBACK=1 to get the traceback for every error.
+    TimeoutError of wait_for_parameter_value() and a missing file. Any other error is a bug, so it
+    keeps its traceback. Set MM_TRACEBACK=1 to get the traceback for every error.
     """
     try:
         main()
@@ -957,7 +957,7 @@ class MotionMasterClient:
         """Return the .hardware_description of a device, parsed (getDeviceHardwareDescription)."""
         return self.call("getDeviceHardwareDescription", path=_path(position)).json()
 
-    def read_value(self, position: int, obj: ObjectAddress[_T]) -> _T:
+    def read_parameter_value(self, position: int, obj: ObjectAddress[_T]) -> _T:
         """Read one object of a device and return its value, decoded by the server.
 
         `obj` is an address, for example Cia402.STATUSWORD, or (index, subindex). The server takes
@@ -967,50 +967,53 @@ class MotionMasterClient:
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("readDeviceParameter", path=path).json()["value"]
+        return self.call("readDeviceParameterValue", path=path).json()["value"]
 
-    def write_value(self, position: int, obj: ObjectAddress[_T], value: _T) -> _T:
+    def write_parameter_value(self, position: int, obj: ObjectAddress[_T], value: _T) -> _T:
         """Write one object, converted by the server to its data type, and return the value read back.
 
-        The twin of read_value(). The server writes a PDO-mapped object of an exchanging device into
-        the process data, and any other object with an SDO download.
+        The twin of read_parameter_value(). The server writes a PDO-mapped object of an exchanging
+        device into the process data, and any other object with an SDO download.
         """
         index, subindex = obj
         path = _path(position, index=index, subindex=subindex)
-        return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
+        response = self.call("writeDeviceParameterValue", path=path, body={"value": value})
+        return response.json()["value"]
 
-    def read_values(self, objects):
-        """Read many objects, of one or more devices, in one request (readDeviceParameters).
+    def read_parameter_values(self, objects):
+        """Read many objects, of one or more devices, in one request (readDeviceParameterValues).
 
-        `objects` is a list of (position, obj), with `obj` as for read_value(). Returns one result
-        for each, in the same order: {"slavePosition", "index", "subindex", "value", "error"}. A
-        read that fails does not raise and does not stop the ones after it. Its value is None, and
-        its `error` says why, so check `error` of every result.
+        `objects` is a list of (position, obj), with `obj` as for read_parameter_value(). Returns
+        one result for each, in the same order: {"slavePosition", "index", "subindex", "value",
+        "error"}. A read that fails does not raise and does not stop the ones after it. Its value is
+        None, and its `error` says why, so check `error` of every result.
 
-            client.read_values([(1, Cia402.STATUSWORD), (2, Cia402.STATUSWORD)])
+            client.read_parameter_values([(1, Cia402.STATUSWORD), (2, Cia402.STATUSWORD)])
         """
         body = [[position, *obj] for position, obj in objects]
-        return self.call("readDeviceParameters", body=body).json()
+        return self.call("readDeviceParameterValues", body=body).json()
 
-    def write_values(self, values):
-        """Write many objects, of one or more devices, in one request (writeDeviceParameters).
+    def write_parameter_values(self, values):
+        """Write many objects, of one or more devices, in one request (writeDeviceParameterValues).
 
-        `values` is a list of (position, obj, value), with `obj` as for write_value(). Returns one
-        result for each, in the same order: {"slavePosition", "index", "subindex", "via", "error"}.
-        `via` is "pdo" for a value in the process data, "sdo" for one written by SDO, and None for
-        one that was not written. A value that fails does not raise and does not stop the ones after
-        it, so check `error` of every result.
+        `values` is a list of (position, obj, value), with `obj` as for write_parameter_value().
+        Returns one result for each, in the same order: {"slavePosition", "index", "subindex",
+        "via", "error"}. `via` is "pdo" for a value in the process data, "sdo" for one written by
+        SDO, and None for one that was not written. A value that fails does not raise and does not
+        stop the ones after it, so check `error` of every result.
 
-            client.write_values([(1, Cia402.TARGET_VELOCITY, 0), (2, Cia402.TARGET_VELOCITY, 0)])
+            client.write_parameter_values(
+                [(1, Cia402.TARGET_VELOCITY, 0), (2, Cia402.TARGET_VELOCITY, 0)]
+            )
         """
         body = [[position, *obj, value] for position, obj, value in values]
-        return self.call("writeDeviceParameters", body=body).json()
+        return self.call("writeDeviceParameterValues", body=body).json()
 
     def read_sdo(self, position, index, subindex):
         """Return the raw bytes of one object, read with an SDO upload (readSdo).
 
-        read_value() decodes the value by its data type instead, and int.from_bytes(data, "little")
-        turns bytes into an integer.
+        read_parameter_value() decodes the value by its data type instead, and int.from_bytes(data,
+        "little") turns bytes into an integer.
         """
         path = _path(position, index=index, subindex=subindex)
         return bytes(self.call("readSdo", path=path).json()["data"])
@@ -1106,7 +1109,7 @@ class MotionMasterClient:
         r = self.call("readHrdRecording", path=_path(position), query=query, headers=headers)
         return r.content.decode("utf-8")
 
-    def wait_for_value(
+    def wait_for_parameter_value(
         self,
         position: int,
         obj: ObjectAddress[_T],
@@ -1117,16 +1120,18 @@ class MotionMasterClient:
         """Read an object until `predicate(value)` is true, and return that value.
 
         `obj` is an address, for example Cia402.STATUSWORD, or (index, subindex). Each read is
-        read_value(), so a PDO-mapped object of an exchanging device costs no bus transfer.
+        read_parameter_value(), so a PDO-mapped object of an exchanging device costs no bus
+        transfer.
 
-            client.wait_for_value(1, Cia402.STATUSWORD, lambda sw: sw & 0x0400)  # target reached
+            # target reached
+            client.wait_for_parameter_value(1, Cia402.STATUSWORD, lambda sw: sw & 0x0400)
 
         Raises TimeoutError with the last value when the predicate is still false after
         `timeout_ms`.
         """
         deadline = time.monotonic() + timeout_ms / 1000
         while True:
-            value = self.read_value(position, obj)
+            value = self.read_parameter_value(position, obj)
             if predicate(value):
                 return value
             if time.monotonic() >= deadline:

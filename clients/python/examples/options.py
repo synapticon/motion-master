@@ -70,7 +70,7 @@ def byte_list(text):
 
 
 def parameter_address(text):
-    """Parse SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for read_values()."""
+    """Parse SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for read_parameter_values()."""
     parts = text.split(":")
     if len(parts) != 3:
         raise ValueError("Not SLAVE:INDEX:SUBINDEX.")
@@ -79,7 +79,7 @@ def parameter_address(text):
 
 
 def assignment(text):
-    """Parse SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for write_values()."""
+    """Parse SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for write_parameter_values()."""
     address, equals, value = text.partition("=")
     if not equals:
         raise ValueError("Not SLAVE:INDEX:SUBINDEX=VALUE.")

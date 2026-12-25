@@ -71,7 +71,7 @@ def test_initialize_parameters_reads_with_and_without_the_cache(bench: Bench, re
     for device in devices:
         position = device["slavePosition"]
         path = {"slavePosition": position}
-        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
         lists = {}
         seconds = {}
 
@@ -285,7 +285,7 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         position = device["slavePosition"]
         vendor = {"slavePosition": position, "index": 0x1018, "subindex": 1}
 
-        live = bench.client.call("readDeviceParameter", path=vendor)
+        live = bench.client.call("readDeviceParameterValue", path=vendor)
         assert live.status_code == 200, live.text
         assert "fieldbus" in server_timing_metrics(live.headers["Server-Timing"])
         assert live.json()["value"] == device["vendorId"], device
@@ -293,15 +293,17 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
 
         # The same object, with the index and the subindex in hex.
         hex_path = {"slavePosition": position, "index": "0x1018", "subindex": "0x01"}
-        in_hex = bench.client.call("readDeviceParameter", path=hex_path).json()
+        in_hex = bench.client.call("readDeviceParameterValue", path=hex_path).json()
         assert in_hex["value"] == device["vendorId"], device
 
-        cached = bench.client.call("readDeviceParameter", path=vendor, query={"source": "cache"})
+        cached = bench.client.call(
+            "readDeviceParameterValue", path=vendor, query={"source": "cache"}
+        )
         assert cached.status_code == 200, cached.text
         assert server_timing_metrics(cached.headers["Server-Timing"]) == ["server"], device
         assert cached.json()["value"] == device["vendorId"], device
 
-        helper = bench.client.read_value(position, Profile.IDENTITY_OBJECT_VENDOR_ID)
+        helper = bench.client.read_parameter_value(position, Profile.IDENTITY_OBJECT_VENDOR_ID)
         assert helper == device["vendorId"], device
 
         # A write-only entry is refused before the bus with source=auto, and served from the cache.
@@ -309,10 +311,12 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         write_only = [p for p in listed if not p["readable"]]
         for p in write_only:
             path = {"slavePosition": position, "index": p["index"], "subindex": p["subindex"]}
-            refused = bench.client.call("readDeviceParameter", path=path, check=False)
+            refused = bench.client.call("readDeviceParameterValue", path=path, check=False)
             assert refused.status_code == 400, refused.text
             assert "write-only" in refused.json()["error"], refused.text
-            served = bench.client.call("readDeviceParameter", path=path, query={"source": "cache"})
+            served = bench.client.call(
+                "readDeviceParameterValue", path=path, query={"source": "cache"}
+            )
             assert served.status_code == 200, served.text
 
         skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
@@ -336,14 +340,14 @@ def test_read_parameter_refuses_a_bad_request(bench: Bench, record_property):
         "an address the device does not have": ({**vendor, "index": 0x5FFF}, None, 404),
     }
     answers = {
-        name: bench.client.call("readDeviceParameter", path=p, query=q, check=False)
+        name: bench.client.call("readDeviceParameterValue", path=p, query=q, check=False)
         for name, (p, q, _) in requests.items()
     }
     # In INIT the device has no mailbox, so source=auto is refused and source=cache still answers.
     bench.client.restart(AlState.INIT, positions=[2])
-    no_mailbox = bench.client.call("readDeviceParameter", path=vendor, check=False)
+    no_mailbox = bench.client.call("readDeviceParameterValue", path=vendor, check=False)
     cached = bench.client.call(
-        "readDeviceParameter", path=vendor, query={"source": "cache"}, check=False
+        "readDeviceParameterValue", path=vendor, query={"source": "cache"}, check=False
     )
 
     for name, (_, _, status) in requests.items():
@@ -376,17 +380,17 @@ def test_write_parameter_writes_the_value_it_read(bench: Bench, record_property)
             lines.append(f"{device['productName']}: no writable 0x6065:00")
             continue
         path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
-        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+        value = bench.client.call("readDeviceParameterValue", path=path).json()["value"]
 
-        written = bench.client.call("writeDeviceParameter", path=path, body={"value": value})
+        written = bench.client.call("writeDeviceParameterValue", path=path, body={"value": value})
         assert written.status_code == 200, written.text
         assert "fieldbus" in server_timing_metrics(written.headers["Server-Timing"])
         assert written.json()["value"] == value, device
         assert written.json()["syncState"] == "synced", device
 
-        helper = bench.client.write_value(position, Cia402.FOLLOWING_ERROR_WINDOW, value)
+        helper = bench.client.write_parameter_value(position, Cia402.FOLLOWING_ERROR_WINDOW, value)
         assert helper == value, device
-        assert bench.client.read_value(position, Cia402.FOLLOWING_ERROR_WINDOW) == value
+        assert bench.client.read_parameter_value(position, Cia402.FOLLOWING_ERROR_WINDOW) == value
         lines.append(f"{device['productName']}: 0x6065:00 = {value} written back")
 
     record_property("message", "; ".join(lines))
@@ -403,7 +407,9 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
     assert entry is not None and entry["readable"] and not entry["writable"], entry
     # -1 is refused below because 0x6065:00 is unsigned.
     assert _entry(bench, 2, 0x6065, 0)["dataTypeName"] == "UNSIGNED32"
-    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    before = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}).json(
+    )
 
     requests = {
         "a position that is not a number": ({**window, "slavePosition": "x"}, {"value": 1}, 400),
@@ -418,18 +424,20 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
         "an address the device does not have": ({**window, "index": 0x5FFF}, {"value": 1}, 404),
     }
     answers = {
-        name: bench.client.call("writeDeviceParameter", path=p, body=b, check=False)
+        name: bench.client.call("writeDeviceParameterValue", path=p, body=b, check=False)
         for name, (p, b, _) in requests.items()
     }
     # In INIT the device has no mailbox, so a write is refused. A read-only entry is still 400.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call(
-        "writeDeviceParameter", path=window, body={"value": before["value"]}, check=False
+        "writeDeviceParameterValue", path=window, body={"value": before["value"]}, check=False
     )
     read_only = bench.client.call(
-        "writeDeviceParameter", path=device_type, body={"value": 1}, check=False
+        "writeDeviceParameterValue", path=device_type, body={"value": 1}, check=False
     )
-    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    after = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}).json(
+    )
 
     for name, (_, _, status) in requests.items():
         assert answers[name].status_code == status, (name, answers[name].text)
@@ -508,7 +516,7 @@ def test_write_sdo_writes_the_bytes_it_read(bench: Bench, record_property):
             lines.append(f"{device['productName']}: no writable 0x6065:00")
             continue
         path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
-        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+        value = bench.client.call("readDeviceParameterValue", path=path).json()["value"]
         data = list(bench.client.read_sdo(position, 0x6065, 0))
 
         written = bench.client.call("writeSdo", path=path, body={"data": data})
@@ -521,7 +529,7 @@ def test_write_sdo_writes_the_bytes_it_read(bench: Bench, record_property):
 
         bench.client.write_sdo(position, 0x6065, 0, bytes(data))
         assert list(bench.client.read_sdo(position, 0x6065, 0)) == data, device
-        read = bench.client.call("readDeviceParameter", path=path).json()
+        read = bench.client.call("readDeviceParameterValue", path=path).json()
         assert (read["value"], read["syncState"]) == (value, "synced"), read
         lines.append(f"{device['productName']}: 0x6065:00 = {data} written back")
 
@@ -547,12 +555,16 @@ def test_write_sdo_refuses_a_bad_request(bench: Bench, record_property):
         name: bench.client.call("writeSdo", path=p, body=b, check=False)
         for name, (p, b, _) in requests.items()
     }
-    bench.client.call("readDeviceParameter", path=window)
-    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    bench.client.call("readDeviceParameterValue", path=window)
+    before = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}).json(
+    )
     # In INIT the device has no mailbox, so nothing is written and the cache stays as it was.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call("writeSdo", path=window, body={"data": data}, check=False)
-    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    after = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}).json(
+    )
 
     for name, (_, _, status) in requests.items():
         assert answers[name].status_code == status, (name, answers[name].text)
@@ -583,7 +595,7 @@ def test_list_parameter_cache_files_lists_a_file_per_device(bench: Bench, record
     for device in devices:
         position = device["slavePosition"]
         listed, _ = _initialize(bench, {"slavePosition": position}, read_values=False)
-        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
         counts[position] = (version, len(listed))
 
     response = bench.client.call("listParameterCacheFiles")
@@ -666,7 +678,7 @@ def test_delete_parameter_cache_file_deletes_the_file(bench: Bench, record_prope
     position = device["slavePosition"]
     path = {"slavePosition": position}
     listed, _ = _initialize(bench, path, read_values=False)
-    version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+    version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
     entry = _cache_entry(bench, device, version)
     assert entry, f"device {position} has no cache file"
     id = {"id": entry["id"]}

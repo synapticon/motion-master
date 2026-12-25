@@ -1997,7 +1997,7 @@ export interface ProcedureRequest {
 }
 
 /** What became of one read. `error` is null when the value was read. */
-export interface DeviceParameterReadResult {
+export interface DeviceParameterValueReadResult {
   /**
    * 1-based bus position of the device, from the request
    * @example 1
@@ -2026,7 +2026,7 @@ export interface DeviceParameterReadResult {
 }
 
 /** What became of one value. Exactly one of `via` and `error` is not null. */
-export interface DeviceParameterWriteResult {
+export interface DeviceParameterValueWriteResult {
   /**
    * 1-based bus position of the device, from the request
    * @example 1

@@ -16,7 +16,7 @@ import {
  *
  * Those errors are: a server that the client cannot reach, a refused request, a WebSocket that
  * closes, a `StateError`, a `ProcedureError`, a `CaptureError`, a `MonitoringError`, a
- * `ProcessDataDumpError`, a `TimeoutError` of `waitForValue()`, and a file that is not there.
+ * `ProcessDataDumpError`, a `TimeoutError` of `waitForParameterValue()`, and a file that is not there.
  */
 export function errorLine(error: unknown): string | null {
   if (error instanceof ConnectionError && error.request !== null) {
@@ -33,7 +33,7 @@ export function errorLine(error: unknown): string | null {
   ) {
     return error.message;
   }
-  // waitForValue() throws a TimeoutError when the value does not come in time.
+  // waitForParameterValue() throws a TimeoutError when the value does not come in time.
   if (error instanceof DOMException && error.name === 'TimeoutError') {
     return error.message;
   }

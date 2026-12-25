@@ -7,8 +7,8 @@
 // Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
 // SAFEOP or OP stays there.
 //
-//     pnpm example examples/read-parameters.ts 1:0x6041:0 2:0x6041:0
-//     pnpm example examples/read-parameters.ts 1:0x6064:0 1:0x606C:0
+//     pnpm example examples/read-parameter-values.ts 1:0x6041:0 2:0x6041:0
+//     pnpm example examples/read-parameter-values.ts 1:0x6064:0 1:0x606C:0
 
 import {
   AlState,
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   await client.ensureState(AlState.PREOP, { positions });
 
   let failed = false;
-  for (const result of await client.readValues(objects)) {
+  for (const result of await client.readParameterValues(objects)) {
     const address = objectAddressText(result.index, result.subindex);
     failed ||= result.error !== null;
     const outcome = result.error ? `: ${result.error}` : ` = ${JSON.stringify(result.value)}`;

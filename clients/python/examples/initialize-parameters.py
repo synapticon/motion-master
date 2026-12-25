@@ -8,8 +8,8 @@ every entry in the same call. On a drive with a full dictionary this takes sever
 Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
 mailbox is live from PREOP up. A device in SAFEOP or OP stays there.
 
-    python read-all-parameters.py
-    python read-all-parameters.py --slave 2
+    python initialize-parameters.py
+    python initialize-parameters.py --slave 2
 """
 
 import json

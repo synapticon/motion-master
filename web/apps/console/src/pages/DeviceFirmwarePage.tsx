@@ -69,7 +69,9 @@ export default function DeviceFirmwarePage() {
   const versionQuery = useQuery({
     queryKey: ['firmware-version', slavePosition],
     queryFn: () =>
-      client.readValue(slavePosition, Profile.MANUFACTURER_SOFTWARE_VERSION).then((v) => String(v)),
+      client
+        .readParameterValue(slavePosition, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        .then((v) => String(v)),
     retry: false,
   });
   const hardwareQuery = useQuery({

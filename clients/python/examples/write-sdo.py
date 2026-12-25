@@ -2,7 +2,7 @@
 """Write raw bytes to one object with an SDO download (PUT .../sdo/{index}/{subindex}).
 
 --data gives the bytes in wire order, little-endian, separated by commas. The byte count must
-match the length of the object. write-parameter.py converts a value to the data type instead,
+match the length of the object. write-parameter-value.py converts a value to the data type instead,
 which is the easier way for most objects.
 
 Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the

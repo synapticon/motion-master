@@ -1514,7 +1514,7 @@ paths:
   /api/devices/{slavePosition}/parameters/{index}/{subindex}:
     get:
       summary: Read a single parameter value (PDO-aware, with optional cache-only mode)
-      operationId: readDeviceParameter
+      operationId: readDeviceParameterValue
       description: >
         Reads one parameter of the device at `slavePosition`, and returns the whole
         `DeviceParameter`: the value with its definition and `syncState`.
@@ -1604,7 +1604,7 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Write a single parameter value (PDO-aware)
-      operationId: writeDeviceParameter
+      operationId: writeDeviceParameterValue
       description: >
         Writes one parameter of the device at `slavePosition`. The value is converted
         to the parameter's declared data type, then routed: staged into the process
@@ -4421,10 +4421,10 @@ paths:
   /api/devices/parameters/read:
     post:
       summary: Read many parameters, of one or more devices
-      operationId: readDeviceParameters
+      operationId: readDeviceParameterValues
       description: >
         Reads the parameters one after another, in the order of the list. Each one follows the
-        rules of `readDeviceParameter` with `source=auto`: a mapped object, on a device in SAFEOP or
+        rules of `readDeviceParameterValue` with `source=auto`: a mapped object, on a device in SAFEOP or
         OP, comes from the process data. Any other object is read with an SDO upload.
 
 
@@ -4460,7 +4460,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/DeviceParameterReadResult"
+                  $ref: "#/components/schemas/DeviceParameterValueReadResult"
         "400":
           description: >-
             The body is not an array of `[slavePosition, index, subindex]` entries, or a number is
@@ -4478,10 +4478,10 @@ paths:
   /api/devices/parameters/write:
     post:
       summary: Write many parameters, of one or more devices
-      operationId: writeDeviceParameters
+      operationId: writeDeviceParameterValues
       description: >
         Writes the values one after another, in the order of the list. Each one follows the rules
-        of `writeDeviceParameter`: an object that is output-mapped, on a device in SAFEOP or OP,
+        of `writeDeviceParameterValue`: an object that is output-mapped, on a device in SAFEOP or OP,
         goes into the process data and is sent on every cycle from the next one on. Any other
         object is written with an SDO download.
 
@@ -4522,7 +4522,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/DeviceParameterWriteResult"
+                  $ref: "#/components/schemas/DeviceParameterValueWriteResult"
         "400":
           description: >-
             The body is not an array of `[slavePosition, index, subindex, value]` entries, or a
@@ -8430,7 +8430,7 @@ components:
             `none` configures the drive and excites nothing. `plant-identification` arms the chirp
             itself.
           example: none
-    DeviceParameterReadResult:
+    DeviceParameterValueReadResult:
       type: object
       description: What became of one read. `error` is null when the value was read.
       required: [slavePosition, index, subindex, value, error]
@@ -8458,7 +8458,7 @@ components:
           nullable: true
           description: Why the value was not read, or null
           example: null
-    DeviceParameterWriteResult:
+    DeviceParameterValueWriteResult:
       type: object
       description: What became of one value. Exactly one of `via` and `error` is not null.
       required: [slavePosition, index, subindex, via, error]

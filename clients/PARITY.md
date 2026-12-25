@@ -7,7 +7,7 @@ Motion Master has two client libraries:
 
 The two clients offer the same helpers. A helper has the same name in both clients, word by word.
 Python writes the name in `snake_case`, and TypeScript writes it in `camelCase`, so
-`wait_for_value` is `waitForValue`. A class or a constant has the same name in both clients, for
+`wait_for_parameter_value` is `waitForParameterValue`. A class or a constant has the same name in both clients, for
 example `AlState` and `MMPD_FLAG_INCOMPLETE_START`. A helper takes the same arguments in the same
 order, and it returns the same shape.
 
@@ -112,7 +112,7 @@ A row with a name in one column only belongs to that language. Its reason says w
 | — | `parseInteger` | The number inputs of the Console and the options of the examples. Python parses the same integers with `int(text, 0)`. |
 | — | `parseBigInt` | As `parseInteger`, for a 64-bit value as a `bigint`. Python's `int` holds any integer. |
 | — | `integerFromBytes` | Python has `int.from_bytes(data, "little", signed=...)` built in. |
-| — | `SDO_TYPES` | The SDO page of the Console encodes and decodes raw SDO bytes. A Python script reads and writes a value with `read_value` and the server decodes it. |
+| — | `SDO_TYPES` | The SDO page of the Console encodes and decodes raw SDO bytes. A Python script reads and writes a value with `read_parameter_value` and the server decodes it. |
 | — | `SDO_TYPE_HINT` | As `SDO_TYPES`. |
 | — | `encodeSdoValue` | As `SDO_TYPES`. |
 | — | `interpretSdoBytes` | As `SDO_TYPES`. |
@@ -134,10 +134,10 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `initialize_parameters` | `initializeParameters` | |
 | `read_all_parameter_values` | `readAllParameterValues` | |
 | `hardware_description` | `hardwareDescription` | |
-| `read_value` | `readValue` | |
-| `read_values` | `readValues` | |
-| `write_value` | `writeValue` | |
-| `write_values` | `writeValues` | |
+| `read_parameter_value` | `readParameterValue` | |
+| `read_parameter_values` | `readParameterValues` | |
+| `write_parameter_value` | `writeParameterValue` | |
+| `write_parameter_values` | `writeParameterValues` | |
 | `read_sdo` | `readSdo` | |
 | `write_sdo` | `writeSdo` | |
 | `list_files` | `listFiles` | |
@@ -157,7 +157,7 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `remove_parameter_cache_file` | `removeParameterCacheFile` | |
 | `run_auto_tuning` | `runAutoTuning` | |
 | `server_log` | `serverLog` | |
-| `wait_for_value` | `waitForValue` | |
+| `wait_for_parameter_value` | `waitForParameterValue` | |
 | `ensure_scanned` | `ensureScanned` | |
 | `ensure_state` | `ensureState` | |
 | `restart` | `restart` | |
@@ -223,11 +223,11 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `offset-detection.py` | `offset-detection.ts` | |
 | `parse-esi.py` | `parse-esi.ts` | |
 | `plant-identification.py` | `plant-identification.ts` | |
-| `read-all-parameters.py` | `read-all-parameters.ts` | |
+| `initialize-parameters.py` | `initialize-parameters.ts` | |
 | `read-file.py` | `read-file.ts` | |
 | `read-hardware-description.py` | `read-hardware-description.ts` | |
-| `read-parameter.py` | `read-parameter.ts` | |
-| `read-parameters.py` | `read-parameters.ts` | |
+| `read-parameter-value.py` | `read-parameter-value.ts` | |
+| `read-parameter-values.py` | `read-parameter-values.ts` | |
 | `read-all-parameter-values.py` | `read-all-parameter-values.ts` | |
 | `read-pdo-mapping.py` | `read-pdo-mapping.ts` | |
 | `read-register.py` | `read-register.ts` | |
@@ -247,8 +247,8 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `system-identification.py` | `system-identification.ts` | |
 | `transition-state.py` | `transition-state.ts` | |
 | `write-file.py` | `write-file.ts` | |
-| `write-parameter.py` | `write-parameter.ts` | |
-| `write-parameters.py` | `write-parameters.ts` | |
+| `write-parameter-value.py` | `write-parameter-value.ts` | |
+| `write-parameter-values.py` | `write-parameter-values.ts` | |
 | `write-pdo-mapping.py` | `write-pdo-mapping.ts` | |
 | `write-register.py` | `write-register.ts` | |
 | `write-sdo.py` | `write-sdo.ts` | |

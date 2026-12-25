@@ -379,8 +379,8 @@ constexpr std::string_view pdoMappingErrorStatus(const mm::node::PdoMappingError
 // routes share this rather than duplicating it. A template because the uWS response/request types
 // are the loop's, deduced at the route.
 // Parses the "value" field of a smart parameter-write body into a DeviceParameterValue. The exact
-// numeric width does not matter here — DeviceManager::writeDeviceParameter converts the value to
-// the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
+// numeric width does not matter here — DeviceManager::writeDeviceParameterValue converts the value
+// to the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
 // becomes int64/uint64, a real becomes double, a string stays a string, and an array of whole
 // numbers from 0 to 255 becomes a byte vector.
 std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
@@ -419,7 +419,7 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
 
 // Parses the first three elements of a row of a parameter list, [slavePosition, index, subindex].
 // The caller has checked the length of the row.
-std::expected<mm::node::DeviceParameterRead, std::string> parseParameterAddress(
+std::expected<mm::node::DeviceParameterValueRead, std::string> parseParameterAddress(
     const nlohmann::json& row) {
   const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
   const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
@@ -429,20 +429,20 @@ std::expected<mm::node::DeviceParameterRead, std::string> parseParameterAddress(
         "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
         "255");
   }
-  return mm::node::DeviceParameterRead{.slavePosition = static_cast<uint16_t>(*position),
-                                       .index = static_cast<uint16_t>(*index),
-                                       .subindex = static_cast<uint8_t>(*subindex)};
+  return mm::node::DeviceParameterValueRead{.slavePosition = static_cast<uint16_t>(*position),
+                                            .index = static_cast<uint16_t>(*index),
+                                            .subindex = static_cast<uint8_t>(*subindex)};
 }
 
 // Parses a POST /api/devices/parameters/read body, an array of [slavePosition, index, subindex]
 // rows. Returns the first shape problem as an error.
-std::expected<std::vector<mm::node::DeviceParameterRead>, std::string> parseParameterReads(
+std::expected<std::vector<mm::node::DeviceParameterValueRead>, std::string> parseParameterReads(
     const nlohmann::json& body) {
   if (!body.is_array()) {
     return std::unexpected<std::string>(
         "expected an array of [slavePosition, index, subindex] entries");
   }
-  std::vector<mm::node::DeviceParameterRead> reads;
+  std::vector<mm::node::DeviceParameterValueRead> reads;
   reads.reserve(body.size());
   for (const auto& row : body) {
     if (!row.is_array() || row.size() != 3) {
@@ -460,13 +460,13 @@ std::expected<std::vector<mm::node::DeviceParameterRead>, std::string> parsePara
 // Parses a POST /api/devices/parameters/write body, an array of [slavePosition, index, subindex,
 // value] rows. The value is anything parseParameterValue accepts, and the node layer converts it to
 // the declared type of the object. Returns the first shape problem as an error.
-std::expected<std::vector<mm::node::DeviceParameterWrite>, std::string> parseParameterWrites(
+std::expected<std::vector<mm::node::DeviceParameterValueWrite>, std::string> parseParameterWrites(
     const nlohmann::json& body) {
   if (!body.is_array()) {
     return std::unexpected<std::string>(
         "expected an array of [slavePosition, index, subindex, value] entries");
   }
-  std::vector<mm::node::DeviceParameterWrite> writes;
+  std::vector<mm::node::DeviceParameterValueWrite> writes;
   writes.reserve(body.size());
   for (const auto& row : body) {
     if (!row.is_array() || row.size() != 4) {
@@ -481,10 +481,10 @@ std::expected<std::vector<mm::node::DeviceParameterWrite>, std::string> parsePar
     if (!value) {
       return std::unexpected(value.error());
     }
-    writes.push_back(mm::node::DeviceParameterWrite{.slavePosition = address->slavePosition,
-                                                    .index = address->index,
-                                                    .subindex = address->subindex,
-                                                    .value = std::move(*value)});
+    writes.push_back(mm::node::DeviceParameterValueWrite{.slavePosition = address->slavePosition,
+                                                         .index = address->index,
+                                                         .subindex = address->subindex,
+                                                         .value = std::move(*value)});
   }
   return writes;
 }
@@ -2243,35 +2243,37 @@ void HttpServer::run() {
                });
              });
 
-  router.get(
-      "/api/devices/:slavePosition/parameters/:index/:subindex",
-      [this](const mm::api::Request& req) -> mm::api::Response {
-        auto position = req.parameterAs<uint16_t>("slavePosition");
-        auto index = req.parameterAs<uint16_t>("index");
-        auto subindex = req.parameterAs<uint8_t>("subindex");
-        if (!position || !index || !subindex) {
-          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-        }
-        // Any other value is refused, because a misspelt "cache" read as "auto" would read
-        // the bus without a word. An absent or empty source is "auto".
-        const std::string source = req.query("source").value_or("auto");
-        if (source != "auto" && source != "cache") {
-          return mm::api::badRequest("'source' must be auto or cache");
-        }
-        // The cache path touches no bus, so it carries no fieldbus time.
-        if (source == "cache") {
-          const auto cached =
-              deviceManager_.deviceParameterView(*position, *index, *subindex, false);
-          if (!cached) {
-            return mm::api::error(std::string(parameterErrorStatus(cached.error())),
-                                  cached.error().message);
-          }
-          return mm::api::json(nlohmann::json(*cached));
-        }
-        return mm::api::timed(
-            [&] { return deviceManager_.deviceParameterView(*position, *index, *subindex, true); },
-            parameterErrorStatus);
-      });
+  router.get("/api/devices/:slavePosition/parameters/:index/:subindex",
+             [this](const mm::api::Request& req) -> mm::api::Response {
+               auto position = req.parameterAs<uint16_t>("slavePosition");
+               auto index = req.parameterAs<uint16_t>("index");
+               auto subindex = req.parameterAs<uint8_t>("subindex");
+               if (!position || !index || !subindex) {
+                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+               }
+               // Any other value is refused, because a misspelt "cache" read as "auto" would read
+               // the bus without a word. An absent or empty source is "auto".
+               const std::string source = req.query("source").value_or("auto");
+               if (source != "auto" && source != "cache") {
+                 return mm::api::badRequest("'source' must be auto or cache");
+               }
+               // The cache path touches no bus, so it carries no fieldbus time.
+               if (source == "cache") {
+                 const auto cached =
+                     deviceManager_.readDeviceParameterValue(*position, *index, *subindex, false);
+                 if (!cached) {
+                   return mm::api::error(std::string(parameterErrorStatus(cached.error())),
+                                         cached.error().message);
+                 }
+                 return mm::api::json(nlohmann::json(*cached));
+               }
+               return mm::api::timed(
+                   [&] {
+                     return deviceManager_.readDeviceParameterValue(*position, *index, *subindex,
+                                                                    true);
+                   },
+                   parameterErrorStatus);
+             });
 
   router.put("/api/devices/:slavePosition/parameters/:index/:subindex",
              [this](const mm::api::Request& req) -> mm::api::Response {
@@ -2297,8 +2299,8 @@ void HttpServer::run() {
                // the whole lambda still reports the fieldbus time of the write.
                return mm::api::timed(
                    [&] {
-                     return deviceManager_.writeDeviceParameter(*position, *index, *subindex,
-                                                                *value);
+                     return deviceManager_.writeDeviceParameterValue(*position, *index, *subindex,
+                                                                     *value);
                    },
                    parameterErrorStatus);
              });
@@ -2315,7 +2317,7 @@ void HttpServer::run() {
           return mm::api::badRequest(reads.error());
         }
         return mm::api::timedResponse([&]() -> mm::api::Response {
-          return mm::api::json(nlohmann::json(deviceManager_.readDeviceParameters(*reads)));
+          return mm::api::json(nlohmann::json(deviceManager_.readDeviceParameterValues(*reads)));
         });
       });
 
@@ -2331,7 +2333,7 @@ void HttpServer::run() {
           return mm::api::badRequest(writes.error());
         }
         return mm::api::timedResponse([&]() -> mm::api::Response {
-          return mm::api::json(nlohmann::json(deviceManager_.writeDeviceParameters(*writes)));
+          return mm::api::json(nlohmann::json(deviceManager_.writeDeviceParameterValues(*writes)));
         });
       });
 

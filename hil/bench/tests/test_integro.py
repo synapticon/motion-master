@@ -134,7 +134,7 @@ def test_integro_ends_without_fault_after_a_drop_while_turning(
         client.enable(integro.position)
         client.set_target(integro.position, "velocity", DROP_RPM)
         time.sleep(RUN_SECONDS)
-        velocity = client.read_value(integro.position, Cia402.VELOCITY_ACTUAL_VALUE)
+        velocity = client.read_parameter_value(integro.position, Cia402.VELOCITY_ACTUAL_VALUE)
         assert velocity >= TURNING_RPM, f"the motor turns at {velocity} rpm before the drop"
 
         _change_state(bench, drop_to, integro.position)
@@ -142,8 +142,8 @@ def test_integro_ends_without_fault_after_a_drop_while_turning(
         if drop_to == AlState.INIT:
             # INIT has no mailbox, so the drive goes to PREOP for the reads.
             _change_state(bench, AlState.PREOP, integro.position)
-        statusword = client.read_value(integro.position, Cia402.STATUSWORD)
-        error_code = client.read_value(integro.position, Cia402.ERROR_CODE)
+        statusword = client.read_parameter_value(integro.position, Cia402.STATUSWORD)
+        error_code = client.read_parameter_value(integro.position, Cia402.ERROR_CODE)
     finally:
         # A failed step here must not hide the error of the test.
         with contextlib.suppress(Exception):
@@ -286,7 +286,7 @@ def test_integro_object_dictionary_matches_the_stack(bench: Bench, record_proper
     assert not timestamp, f"the dictionary holds 0x10F8: {timestamp}"
 
     device = client.devices()[integro.position - 1]
-    version = client.read_value(integro.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+    version = client.read_parameter_value(integro.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
     cached = [
         e
         for e in client.call("listParameterCacheFiles").json()

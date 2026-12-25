@@ -838,7 +838,7 @@ Each item below is known and deliberate. None is a defect.
   old epoch**, around a call to `setPeriod`. These are diagnostics only, and the value corrects
   itself within one cycle.
 - **A list of parameter writes can straddle two real-time cycles**, with a skew of up to 1 ms.
-  `writeDeviceParameters` stores the cells one after another, on a non-real-time thread. A fix
+  `writeDeviceParameterValues` stores the cells one after another, on a non-real-time thread. A fix
   needs a generation gate on the real-time side, which breaks the lock-free output path.
 
 ## Checklist when you add a lock

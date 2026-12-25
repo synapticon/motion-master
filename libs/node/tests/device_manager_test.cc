@@ -601,10 +601,10 @@ TEST(DeviceManagerDelegates, UnknownDeviceErrors) {
 
   // Position 99 does not exist — the find-and-delegate path must report it, not crash.
   EXPECT_FALSE(static_cast<bool>(dm.deviceAt(99)));
-  EXPECT_FALSE(
-      dm.writeDeviceParameter(99, 0x6064, 0x00, DeviceParameterValue{uint32_t{1}}).has_value());
-  EXPECT_FALSE(dm.deviceParameterView(99, 0x6064, 0x00, /*refreshFromBus=*/true).has_value());
-  EXPECT_FALSE(dm.deviceParameterView(99, 0x6064, 0x00, /*refreshFromBus=*/false).has_value());
+  EXPECT_FALSE(dm.writeDeviceParameterValue(99, 0x6064, 0x00, DeviceParameterValue{uint32_t{1}})
+                   .has_value());
+  EXPECT_FALSE(dm.readDeviceParameterValue(99, 0x6064, 0x00, /*refreshFromBus=*/true).has_value());
+  EXPECT_FALSE(dm.readDeviceParameterValue(99, 0x6064, 0x00, /*refreshFromBus=*/false).has_value());
 }
 
 TEST(DeviceManagerDelegates, AFreshReadWithoutAMailboxIsRefused) {
@@ -626,7 +626,7 @@ TEST(DeviceManagerDelegates, AFreshReadWithoutAMailboxIsRefused) {
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   // In PREOP the fresh read goes to the bus. The fake answers an SDO read with no bytes, so it
   // fails as a transfer, which is not the refusal below.
-  const auto preOp = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/true);
+  const auto preOp = dm.readDeviceParameterValue(1, 0x2001, 0, /*refreshFromBus=*/true);
   ASSERT_FALSE(preOp.has_value());
   EXPECT_EQ(preOp.error().kind, mm::node::ParameterError::Kind::kTransferFailed);
 
@@ -634,11 +634,11 @@ TEST(DeviceManagerDelegates, AFreshReadWithoutAMailboxIsRefused) {
   // fresh read is refused rather than served as if it were live.
   raw->reportState = static_cast<uint16_t>(AlState::Init);
   ASSERT_TRUE(dm.deviceStates({}).has_value());
-  const auto fresh = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/true);
+  const auto fresh = dm.readDeviceParameterValue(1, 0x2001, 0, /*refreshFromBus=*/true);
   ASSERT_FALSE(fresh.has_value());
   EXPECT_EQ(fresh.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
   EXPECT_NE(fresh.error().message.find("source=cache"), std::string::npos);
-  EXPECT_TRUE(dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false).has_value());
+  EXPECT_TRUE(dm.readDeviceParameterValue(1, 0x2001, 0, /*refreshFromBus=*/false).has_value());
 }
 
 TEST(DeviceManagerDelegates, ParametersAreNotInitialisedWithoutAMailbox) {
@@ -750,25 +750,26 @@ TEST(DeviceManagerDelegates, AWriteWithoutAMailboxIsRefused) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.deviceStates({}).has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
-  const auto before = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false);
+  const auto before = dm.readDeviceParameterValue(1, 0x2001, 0, /*refreshFromBus=*/false);
   ASSERT_TRUE(before.has_value());
 
   for (const AlState state : {AlState::Init, AlState::Boot}) {
     raw->reportState = static_cast<uint16_t>(state);
     ASSERT_TRUE(dm.deviceStates({}).has_value());
-    const auto refused = dm.writeDeviceParameter(1, 0x2001, 0, DeviceParameterValue{uint32_t{7}});
+    const auto refused =
+        dm.writeDeviceParameterValue(1, 0x2001, 0, DeviceParameterValue{uint32_t{7}});
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
     EXPECT_NE(refused.error().message.find("PREOP"), std::string::npos);
 
     // Nothing reached the cache.
-    const auto after = dm.deviceParameterView(1, 0x2001, 0, /*refreshFromBus=*/false);
+    const auto after = dm.readDeviceParameterValue(1, 0x2001, 0, /*refreshFromBus=*/false);
     ASSERT_TRUE(after.has_value());
     EXPECT_EQ(after->currentValue(), before->currentValue());
     EXPECT_EQ(after->syncState, before->syncState);
   }
   // A value the type cannot hold is still a bad request, also without a mailbox.
-  const auto invalid = dm.writeDeviceParameter(1, 0x2001, 0, DeviceParameterValue{-1.5});
+  const auto invalid = dm.writeDeviceParameterValue(1, 0x2001, 0, DeviceParameterValue{-1.5});
   ASSERT_FALSE(invalid.has_value());
   EXPECT_EQ(invalid.error().kind, mm::node::ParameterError::Kind::kInvalidValue);
 }
@@ -790,19 +791,20 @@ TEST(DeviceManagerDelegates, AReadOnlyParameterIsNotWritten) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.deviceStates({}).has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
-  const auto before = dm.deviceParameterView(1, 0x1000, 0, /*refreshFromBus=*/false);
+  const auto before = dm.readDeviceParameterValue(1, 0x1000, 0, /*refreshFromBus=*/false);
   ASSERT_TRUE(before.has_value());
 
   // Refused in PREOP, and in INIT too, before the missing mailbox: it is never writable.
   for (const AlState state : {AlState::PreOp, AlState::Init}) {
     raw->reportState = static_cast<uint16_t>(state);
     ASSERT_TRUE(dm.deviceStates({}).has_value());
-    const auto refused = dm.writeDeviceParameter(1, 0x1000, 0, DeviceParameterValue{uint32_t{7}});
+    const auto refused =
+        dm.writeDeviceParameterValue(1, 0x1000, 0, DeviceParameterValue{uint32_t{7}});
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNotWritable);
     EXPECT_NE(refused.error().message.find("read-only"), std::string::npos);
   }
-  const auto after = dm.deviceParameterView(1, 0x1000, 0, /*refreshFromBus=*/false);
+  const auto after = dm.readDeviceParameterValue(1, 0x1000, 0, /*refreshFromBus=*/false);
   ASSERT_TRUE(after.has_value());
   EXPECT_EQ(after->currentValue(), before->currentValue());
   EXPECT_EQ(after->syncState, before->syncState);
@@ -884,12 +886,12 @@ TEST(DeviceManagerDelegates, AWriteOnlyParameterIsNotReadFromTheBus) {
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   const int readsBefore = raw->sdoReads;
 
-  const auto refused = dm.deviceParameterView(1, 0x1024, 0, /*refreshFromBus=*/true);
+  const auto refused = dm.readDeviceParameterValue(1, 0x1024, 0, /*refreshFromBus=*/true);
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().kind, mm::node::ParameterError::Kind::kNotReadable);
   EXPECT_NE(refused.error().message.find("source=cache"), std::string::npos);
   EXPECT_EQ(raw->sdoReads, readsBefore);
-  EXPECT_TRUE(dm.deviceParameterView(1, 0x1024, 0, /*refreshFromBus=*/false).has_value());
+  EXPECT_TRUE(dm.readDeviceParameterValue(1, 0x1024, 0, /*refreshFromBus=*/false).has_value());
 }
 
 // A scanned device with one writable object, the controlword, in the AL state @p state.
@@ -919,9 +921,9 @@ TEST(DeviceManagerReadParameters, InInitTheReadIsRefusedAndNothingIsSent) {
   ASSERT_TRUE(dm.deviceStates({}).has_value());
 
   const int before = raw->sdoReads;
-  const std::vector<mm::node::DeviceParameterRead> reads = {
+  const std::vector<mm::node::DeviceParameterValueRead> reads = {
       {.slavePosition = 1, .index = 0x6040, .subindex = 0}};
-  const auto results = dm.readDeviceParameters(reads);
+  const auto results = dm.readDeviceParameterValues(reads);
   ASSERT_FALSE(results[0].outcome.has_value());
   EXPECT_EQ(results[0].outcome.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
   // The list has no source=cache, so the refusal does not send the caller there.
@@ -937,19 +939,19 @@ TEST(DeviceManagerWriteParameters, AFailedValueDoesNotStopTheOnesAfterIt) {
   ASSERT_TRUE(dm.deviceStates({}).has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
 
-  const std::vector<mm::node::DeviceParameterWrite> writes = {
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
       {.slavePosition = 99, .index = 0x6040, .subindex = 0, .value = uint64_t{15}},
       {.slavePosition = 1, .index = 0x5FFF, .subindex = 0, .value = uint64_t{15}},
       {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{70000}},
       {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{6}}};
-  const auto results = dm.writeDeviceParameters(writes);
+  const auto results = dm.writeDeviceParameterValues(writes);
   ASSERT_EQ(results.size(), writes.size());
   EXPECT_EQ(results[0].slavePosition, 99);
   EXPECT_EQ(results[0].outcome.error().kind, Kind::kUnknownDevice);
   EXPECT_EQ(results[1].outcome.error().kind, Kind::kUnknownParameter);
   EXPECT_EQ(results[2].outcome.error().kind, Kind::kInvalidValue);
   ASSERT_TRUE(results[3].outcome.has_value()) << results[3].outcome.error();
-  EXPECT_EQ(*results[3].outcome, mm::node::DeviceParameterWriteResult::Via::kSdo);
+  EXPECT_EQ(*results[3].outcome, mm::node::DeviceParameterValueWriteResult::Via::kSdo);
 
   const nlohmann::json json = results;
   EXPECT_TRUE(json[0]["via"].is_null());
@@ -969,13 +971,13 @@ TEST(DeviceManagerWriteParameters, InInitTheValueIsRefusedAndNotKept) {
   raw->reportState = static_cast<uint16_t>(mm::comm::AlState::Init);
   ASSERT_TRUE(dm.deviceStates({}).has_value());
 
-  const std::vector<mm::node::DeviceParameterWrite> writes = {
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
       {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{15}}};
-  const auto results = dm.writeDeviceParameters(writes);
+  const auto results = dm.writeDeviceParameterValues(writes);
   ASSERT_FALSE(results[0].outcome.has_value());
   EXPECT_EQ(results[0].outcome.error().kind, mm::node::ParameterError::Kind::kNoMailbox);
   // The cell is what a later cycle would send, so the refused value must not be in it.
-  const auto parameter = dm.deviceParameterView(1, 0x6040, 0, /*refreshFromBus=*/false);
+  const auto parameter = dm.readDeviceParameterValue(1, 0x6040, 0, /*refreshFromBus=*/false);
   ASSERT_TRUE(parameter.has_value()) << parameter.error();
   EXPECT_NE(parameter->scalar<uint16_t>(), 15);
 }

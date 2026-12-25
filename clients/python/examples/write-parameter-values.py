@@ -13,8 +13,8 @@ store-parameters.py to keep the values across a power cycle.
 Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
 SAFEOP or OP stays there.
 
-    python write-parameters.py 1:0x6060:0=8 2:0x6060:0=8
-    python write-parameters.py 1:0x607D:1=-100000 1:0x607D:2=100000
+    python write-parameter-values.py 1:0x6060:0=8 2:0x6060:0=8
+    python write-parameter-values.py 1:0x607D:1=-100000 1:0x607D:2=100000
 """
 
 import logging
@@ -44,7 +44,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=positions)
 
     failed = False
-    for result in client.write_values(args.assignments):
+    for result in client.write_parameter_values(args.assignments):
         address = object_address_text(result["index"], result["subindex"])
         outcome = result["error"] or f"written by {result['via'].upper()}"
         failed = failed or result["error"] is not None

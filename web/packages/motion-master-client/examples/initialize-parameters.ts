@@ -7,8 +7,8 @@
 // Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
 // mailbox is live from PREOP up. A device in SAFEOP or OP stays there.
 //
-//     pnpm example examples/read-all-parameters.ts
-//     pnpm example examples/read-all-parameters.ts --slave 2
+//     pnpm example examples/initialize-parameters.ts
+//     pnpm example examples/initialize-parameters.ts --slave 2
 
 import {
   AlState,

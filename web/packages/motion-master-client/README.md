@@ -125,12 +125,12 @@ The programs are the same as the Python examples, with the same names, options a
 
 | Program | What it does | AL state |
 | --- | --- | --- |
-| `read-parameter.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
-| `read-parameters.ts` | Reads many parameters of one or more devices in one request, and prints the value of each. | PREOP |
+| `read-parameter-value.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
+| `read-parameter-values.ts` | Reads many parameters of one or more devices in one request, and prints the value of each. | PREOP |
 | `read-all-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
-| `write-parameter.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
-| `write-parameters.ts` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
-| `read-all-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
+| `write-parameter-value.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
+| `write-parameter-values.ts` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
+| `initialize-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.ts` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
 | `write-sdo.ts` | Writes raw bytes to one object with an SDO download. | PREOP |
 | `store-parameters.ts` | Stores the current parameter values in the flash of the device. | PREOP |
@@ -205,9 +205,9 @@ The client has helpers for the steps that most programs take. They have the same
 - `devices()` returns the scanned devices, in bus order.
 - `parameters(slavePosition)` returns every parameter of a device, with its value and metadata.
 - `hardwareDescription(slavePosition)` returns the parsed `.hardware_description` of a device.
-- `readValue(slavePosition, address)` reads one object and returns the value that the server decoded. `writeValue(slavePosition, address, value)` writes one, converted by the server to its data type, and returns the value read back.
-- `readValues([[slavePosition, address], …])` reads many objects, of one or more devices, in one request. It returns one result for each and does not throw for a read that failed, so check `error` of every result.
-- `writeValues([[slavePosition, address, value], …])` writes many objects, of one or more devices, in one request. It returns one result for each and does not throw for a value that failed, so check `error` of every result.
+- `readParameterValue(slavePosition, address)` reads one object and returns the value that the server decoded. `writeParameterValue(slavePosition, address, value)` writes one, converted by the server to its data type, and returns the value read back.
+- `readParameterValues([[slavePosition, address], …])` reads many objects, of one or more devices, in one request. It returns one result for each and does not throw for a read that failed, so check `error` of every result.
+- `writeParameterValues([[slavePosition, address, value], …])` writes many objects, of one or more devices, in one request. It returns one result for each and does not throw for a value that failed, so check `error` of every result.
 - `readSdo(slavePosition, index, subindex)` returns the raw bytes of one object, read with an SDO upload, and `writeSdo(slavePosition, index, subindex, bytes)` writes raw bytes with an SDO download. `integerFromBytes(bytes, { byteOrder, signed })` turns bytes into an integer of any length, little-endian by default.
 - `listFiles(slavePosition)` returns the files on a device, each as `{ name, byteCount }`. `readFile(slavePosition, name, { format })` reads one over FoE as `'bytes'` (the default), `'text'` or `'json'`. `writeFile(slavePosition, name, content)` writes bytes, or a string as UTF-8. `removeFile(slavePosition, name)` removes a file.
 - `readSii(slavePosition, { format })` returns the parsed SII of a device (`'json'`, the default) or its raw EEPROM image (`'bytes'`). `writeSii(slavePosition, image)` writes a raw image.
@@ -217,7 +217,7 @@ The client has helpers for the steps that most programs take. They have the same
 - `runAutoTuning(request)` runs one function of the auto-tuning program of the server, such as `{ run: 'auto_tune_velocity_controller', data }`, and returns its result. The program answers an input that it refuses with an `error` property in the result.
 - `parseSii(image)`, `parseIntegroVariant(bytes)` and `parseIcMuRestoreFile(bytes)` decode a file on the server, with no device involved. `parseEsi(xml, { modules })` reads an ESI document and returns every device it describes.
 - `serverTimeMs(response)` returns the time that the server spent on the request, in milliseconds, from the metric `server` of the `Server-Timing` header. `fieldbusTimeMs(response)` returns the time of the fieldbus operation of the request, from the metric `fieldbus`. Both also read a `PerformanceResourceTiming` entry of the browser. They return `null` when the response has no such time.
-- `waitForValue(slavePosition, address, predicate, { timeoutMs, intervalMs, signal })` reads one object until the predicate is true. It throws a `DOMException` named `TimeoutError` with the last value when the time runs out, 1000 ms by default.
+- `waitForParameterValue(slavePosition, address, predicate, { timeoutMs, intervalMs, signal })` reads one object until the predicate is true. It throws a `DOMException` named `TimeoutError` with the last value when the time runs out, 1000 ms by default.
 - `ensureScanned()` scans when the last scan is missing or wrong, and moves no device.
 - `ensureState(state, { positions, exact })` scans when needed and brings the devices to an AL state. A device above that state stays where it is, unless `exact` is true.
 - `restart(target, { positions })` restarts devices through INIT and walks them up to an AL state.
@@ -274,7 +274,7 @@ Each operation of the API is a method of `client.api`. The method name is the `o
 ```ts
 const { data: devices } = await client.api.getDevices();
 
-const { data: value } = await client.api.readDeviceParameter(1, 0x6064, 0);
+const { data: value } = await client.api.readDeviceParameterValue(1, 0x6064, 0);
 ```
 
 Every request of the client, `client.api` included, throws an `Error` when it fails:
@@ -301,14 +301,14 @@ The server serves its OpenAPI specification at `GET /api/swagger.yml`. The Motio
 
 ## Objects and states
 
-`Profile`, `Cia402` and `Somanet` name every object of a SOMANET device as an address: an index, a subindex and the type of the value. `Profile` holds the CiA 301 communication area (0x1xxx) and the standard MDP objects, `Cia402` the CiA402 drive profile (0x6xxx), and `Somanet` the SOMANET vendor area (0x2xxx) and FSoE. The names are the same as in the Python client, and the C++ names of the server without their `k`, in capitals. `readValue` takes an address and returns a value of its type:
+`Profile`, `Cia402` and `Somanet` name every object of a SOMANET device as an address: an index, a subindex and the type of the value. `Profile` holds the CiA 301 communication area (0x1xxx) and the standard MDP objects, `Cia402` the CiA402 drive profile (0x6xxx), and `Somanet` the SOMANET vendor area (0x2xxx) and FSoE. The names are the same as in the Python client, and the C++ names of the server without their `k`, in capitals. `readParameterValue` takes an address and returns a value of its type:
 
 ```ts
 import { AlState, Cia402, Somanet } from '@synapticon/motion-master-client';
 
-const statusword = await client.readValue(1, Cia402.STATUSWORD); // number
+const statusword = await client.readParameterValue(1, Cia402.STATUSWORD); // number
 const state = Cia402.state(statusword); // 'OperationEnabled', ...
-const temperature = await client.readValue(1, Somanet.CORE_TEMPERATURE_MEASURED_TEMPERATURE);
+const temperature = await client.readParameterValue(1, Somanet.CORE_TEMPERATURE_MEASURED_TEMPERATURE);
 
 await client.api.transitionToState({ state: AlState.PREOP });
 ```

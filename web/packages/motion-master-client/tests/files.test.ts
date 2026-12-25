@@ -25,7 +25,7 @@ describe('object values', () => {
         { value: (body as { value: number }).value },
       ],
     });
-    expect(await client.writeValue(1, Cia402.TARGET_VELOCITY, 250)).toBe(250);
+    expect(await client.writeParameterValue(1, Cia402.TARGET_VELOCITY, 250)).toBe(250);
     expect(requests[0].body).toEqual({ value: 250 });
   });
 
@@ -37,7 +37,7 @@ describe('object values', () => {
     const { client, requests } = fakeServer({
       'POST /api/devices/parameters/read': () => [200, results],
     });
-    const answer = await client.readValues([
+    const answer = await client.readParameterValues([
       [1, Cia402.STATUSWORD],
       [9, Cia402.STATUSWORD],
     ]);
@@ -56,7 +56,7 @@ describe('object values', () => {
     const { client, requests } = fakeServer({
       'POST /api/devices/parameters/write': () => [200, results],
     });
-    const answer = await client.writeValues([
+    const answer = await client.writeParameterValues([
       [1, Cia402.TARGET_VELOCITY, 250],
       [9, Cia402.CONTROLWORD, 6],
     ]);

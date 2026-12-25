@@ -723,8 +723,8 @@ TEST(DeviceManagerProcessData, WriteStagesOutputAndReadPullsInput) {
   ASSERT_TRUE(dm.configureProcessData().has_value());
 
   // Writing a PDO output object stages it (no SDO download recorded).
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}})
+                  .has_value());
   dm.exchangeProcessData();
   ASSERT_GE(busPtr->lastOutputs.size(), 2u);
   EXPECT_EQ(busPtr->lastOutputs[0], 0x0F);  // controlword low byte
@@ -1050,18 +1050,20 @@ TEST(DeviceManagerProcessData, AWriteSaysWhichPartOfTheRequestFailed) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   ASSERT_TRUE(dm.configureProcessData().has_value());
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}));
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}));
 
   using Kind = mm::node::ParameterError::Kind;
-  auto unknownDevice = dm.writeDeviceParameter(99, 0x6040, 0x00, DeviceParameterValue{1});
+  auto unknownDevice = dm.writeDeviceParameterValue(99, 0x6040, 0x00, DeviceParameterValue{1});
   ASSERT_FALSE(unknownDevice.has_value());
   EXPECT_EQ(unknownDevice.error().kind, Kind::kUnknownDevice);
-  auto unknownParameter = dm.writeDeviceParameter(1, 0x1234, 0x00, DeviceParameterValue{1});
+  auto unknownParameter = dm.writeDeviceParameterValue(1, 0x1234, 0x00, DeviceParameterValue{1});
   ASSERT_FALSE(unknownParameter.has_value());
   EXPECT_EQ(unknownParameter.error().kind, Kind::kUnknownParameter);
 
   // 0x6040 is an UNSIGNED16, so 70000 does not fit. Nothing reaches the cell or the wire.
-  auto invalid = dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint64_t{70000}});
+  auto invalid =
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint64_t{70000}});
   ASSERT_FALSE(invalid.has_value());
   EXPECT_EQ(invalid.error().kind, Kind::kInvalidValue);
   dm.exchangeProcessData();
@@ -1069,11 +1071,11 @@ TEST(DeviceManagerProcessData, AWriteSaysWhichPartOfTheRequestFailed) {
   EXPECT_EQ(busPtr->lastOutputs[0], 0x0F);
   EXPECT_EQ(busPtr->lastOutputs[1], 0x00);
 
-  auto viewDevice = dm.deviceParameterView(99, 0x6040, 0x00, /*refreshFromBus=*/false);
+  auto viewDevice = dm.readDeviceParameterValue(99, 0x6040, 0x00, /*refreshFromBus=*/false);
   ASSERT_FALSE(viewDevice.has_value());
   EXPECT_EQ(viewDevice.error().kind, Kind::kUnknownDevice);
   for (const bool refresh : {false, true}) {
-    auto viewParameter = dm.deviceParameterView(1, 0x1234, 0x00, refresh);
+    auto viewParameter = dm.readDeviceParameterValue(1, 0x1234, 0x00, refresh);
     ASSERT_FALSE(viewParameter.has_value());
     EXPECT_EQ(viewParameter.error().kind, Kind::kUnknownParameter);
   }
@@ -1095,13 +1097,15 @@ TEST(DeviceManagerProcessData, IndependentOutputSlotsComposeIntoOneImage) {
   //
   // The write answers with the parameter as it now stands, so a caller needs no second read to see
   // the coerced value — which is what lets the HTTP layer echo it without dropping the lock.
-  auto written = dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0xABCD}});
+  auto written =
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0xABCD}});
   ASSERT_TRUE(written) << written.error();
   EXPECT_EQ(written->index, 0x6040);
   EXPECT_EQ(written->subindex, 0x00);
   EXPECT_EQ(std::get<uint16_t>(written->currentValue()), 0xABCD);
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x11223344}})
-                  .has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x11223344}})
+          .has_value());
   dm.exchangeProcessData();
 
   ASSERT_EQ(busPtr->lastOutputs.size(), 6u);
@@ -1114,7 +1118,7 @@ TEST(DeviceManagerProcessData, IndependentOutputSlotsComposeIntoOneImage) {
 }
 
 TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchangingDevice) {
-  using Via = mm::node::DeviceParameterWriteResult::Via;
+  using Via = mm::node::DeviceParameterValueWriteResult::Via;
   auto bus = makeCia402Bus();
   bus->wkc = 3;
   FakeBus* busPtr = bus.get();
@@ -1124,10 +1128,10 @@ TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchanging
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   ASSERT_TRUE(dm.configureProcessData().has_value());
 
-  const std::vector<mm::node::DeviceParameterWrite> writes = {
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
       {.slavePosition = 1, .index = 0x607A, .subindex = 0, .value = int64_t{-2}},
       {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{0x000F}}};
-  const auto results = dm.writeDeviceParameters(writes);
+  const auto results = dm.writeDeviceParameterValues(writes);
   ASSERT_EQ(results.size(), 2u);
   for (const auto& result : results) {
     ASSERT_TRUE(result.outcome.has_value()) << result.outcome.error();
@@ -1150,12 +1154,12 @@ TEST(DeviceManagerProcessData, AListOfReadsReturnsAValueOrAnErrorForEach) {
   ASSERT_TRUE(dm.configureProcessData().has_value());
   dm.exchangeProcessData();
 
-  const std::vector<mm::node::DeviceParameterRead> reads = {
+  const std::vector<mm::node::DeviceParameterValueRead> reads = {
       {.slavePosition = 1, .index = 0x6064, .subindex = 0},
       {.slavePosition = 99, .index = 0x6041, .subindex = 0},
       {.slavePosition = 1, .index = 0x5FFF, .subindex = 0},
       {.slavePosition = 1, .index = 0x6041, .subindex = 0}};
-  const auto results = dm.readDeviceParameters(reads);
+  const auto results = dm.readDeviceParameterValues(reads);
   ASSERT_EQ(results.size(), reads.size());
   EXPECT_EQ(results[1].outcome.error().kind, Kind::kUnknownDevice);
   EXPECT_EQ(results[2].outcome.error().kind, Kind::kUnknownParameter);
@@ -1180,20 +1184,22 @@ TEST(DeviceManagerProcessData, AWriteOfAnOutputThatTheDriverDoesNotSendIsRefused
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   ASSERT_TRUE(dm.configureProcessData().has_value());
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x6040, 0, DeviceParameterValue{uint16_t{6}}).has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x6040, 0, DeviceParameterValue{uint16_t{6}}).has_value());
   busPtr->refusedOutputs = "the PLC sends the outputs";
 
-  const auto single = dm.writeDeviceParameter(1, 0x6040, 0, DeviceParameterValue{uint16_t{15}});
+  const auto single =
+      dm.writeDeviceParameterValue(1, 0x6040, 0, DeviceParameterValue{uint16_t{15}});
   ASSERT_FALSE(single.has_value());
   EXPECT_EQ(single.error().kind, Kind::kOutputRefused);
   EXPECT_NE(single.error().message.find("the PLC sends the outputs"), std::string::npos);
 
-  const std::vector<mm::node::DeviceParameterWrite> writes = {
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
       {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{15}}};
-  const auto results = dm.writeDeviceParameters(writes);
+  const auto results = dm.writeDeviceParameterValues(writes);
   ASSERT_FALSE(results[0].outcome.has_value());
   EXPECT_EQ(results[0].outcome.error().kind, Kind::kOutputRefused);
-  EXPECT_EQ(dm.deviceParameterView(1, 0x6040, 0, false)->scalar<uint16_t>(), 6);
+  EXPECT_EQ(dm.readDeviceParameterValue(1, 0x6040, 0, false)->scalar<uint16_t>(), 6);
 }
 
 TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) {
@@ -1207,10 +1213,10 @@ TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) 
   ASSERT_TRUE(dm.configureProcessData().has_value());
 
   // Two objects share byte 0; each is written independently into its own slot.
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x2001, 0x00, DeviceParameterValue{uint8_t{0x0A}}).has_value());
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x2002, 0x00, DeviceParameterValue{uint8_t{0x05}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x2001, 0x00, DeviceParameterValue{uint8_t{0x0A}})
+                  .has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x2002, 0x00, DeviceParameterValue{uint8_t{0x05}})
+                  .has_value());
   dm.exchangeProcessData();
 
   // The single RT composer packed both nibbles into byte 0: (0x05 << 4) | 0x0A = 0x5A. Neither
@@ -1232,8 +1238,8 @@ TEST(DeviceManagerProcessData, OutputReadBackServesStagedSlotNotSdoAndIgnoresHea
   ASSERT_FALSE(dm.processDataHealthy());
 
   // Stage a controlword distinct from the SDO value.
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}})
+                  .has_value());
 
   // An output read returns the cell (0x000F) — our own setpoint, always valid and lock-free
   // — never the SDO value (0x1111). Unlike an input, it is NOT gated on bus health: a momentarily
@@ -1254,8 +1260,9 @@ TEST(DeviceManagerProcessData, OutputsInitialisedBeforeOpAreSentOnFirstCycle) {
 
   // Set the target position BEFORE configuring process data (i.e. before OP). The image is
   // not yet published, so this lands in the parameter's cell without going out on the wire.
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x00405060}})
-                  .has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x00405060}})
+          .has_value());
 
   // The cell is what the composer reads, so the setpoint written before OP goes out on the very
   // first cycle with nothing to seed.
@@ -1423,8 +1430,8 @@ TEST(DeviceManagerProcessData, DeviceWithoutCoeFollowsItsAlState) {
   const std::size_t generations = dm.processImageInfo().generations;
   step(2, AlState::Op);
   EXPECT_EQ(dm.processImageInfo().generations, generations);
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(2, 0x7020, 0x01, DeviceParameterValue{uint8_t{0xA5}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(2, 0x7020, 0x01, DeviceParameterValue{uint8_t{0xA5}})
+                  .has_value());
   dm.exchangeProcessData();
   ASSERT_EQ(busPtr->lastOutputs.size(), 8u);
   EXPECT_EQ(busPtr->lastOutputs[6], 0x00);

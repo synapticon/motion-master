@@ -347,7 +347,7 @@ function EncoderStatusBits({
   const read = useMutation({
     mutationFn: () =>
       api
-        .readDeviceParameter(slavePosition, statusObject.index, statusObject.subindex)
+        .readDeviceParameterValue(slavePosition, statusObject.index, statusObject.subindex)
         .then((r) => r.data),
     onSuccess: (parameter) => {
       setText(formatHex(Number(parameter.value), 6));

@@ -319,7 +319,7 @@ function ProcessDataPanels({
   }
 
   const sendMutation = useMutation({
-    mutationFn: (rows: (number | string)[][]) => api.writeDeviceParameters(rows),
+    mutationFn: (rows: (number | string)[][]) => api.writeDeviceParameterValues(rows),
   });
 
   function sendAll() {

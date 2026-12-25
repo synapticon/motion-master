@@ -598,7 +598,7 @@ export default function DeviceParametersPage() {
     try {
       // Smart read: PDO-aware (live process image when exchanging, SDO otherwise) and returns the
       // full parameter (decoded value + sync state), so no client-side byte decode is needed.
-      const res = await api.readDeviceParameter(slavePosition, p.index, p.subindex);
+      const res = await api.readDeviceParameterValue(slavePosition, p.index, p.subindex);
       queryClient.setQueryData(paramsQueryKey, (prev: typeof paramsQuery.data) => {
         if (!prev) {
           return prev;
@@ -645,12 +645,12 @@ export default function DeviceParametersPage() {
       // Smart write: PDO-staged when the object is output-mapped + exchanging, SDO otherwise. The
       // device may still clamp, coerce, or ignore the value — so for readable objects read it back
       // (PDO-aware) rather than trusting what we sent. Write-only objects keep the sent value.
-      const written = await api.writeDeviceParameter(slavePosition, p.index, p.subindex, {
+      const written = await api.writeDeviceParameterValue(slavePosition, p.index, p.subindex, {
         value: sent,
       });
       const readBack = p.readable;
       const value = readBack
-        ? (await api.readDeviceParameter(slavePosition, p.index, p.subindex)).data.value
+        ? (await api.readDeviceParameterValue(slavePosition, p.index, p.subindex)).data.value
         : written.data.value;
       queryClient.setQueryData(paramsQueryKey, (prev: typeof paramsQuery.data) => {
         if (!prev) {
@@ -757,8 +757,9 @@ export default function DeviceParametersPage() {
           <div className="border border-grey-200 p-5 space-y-4">
             <p className="text-xs text-grey-500">
               Reading (<span className="font-mono">↻</span>) and setting a value here is
-              <strong> PDO-aware</strong> (<span className="font-mono">readDeviceParameter</span> /{' '}
-              <span className="font-mono">writeDeviceParameter</span>): while the device is
+              <strong> PDO-aware</strong> (
+              <span className="font-mono">readDeviceParameterValue</span> /{' '}
+              <span className="font-mono">writeDeviceParameterValue</span>): while the device is
               exchanging it uses the live process image — or stages an output, for an RxPDO like a
               target — and falls back to SDO over the mailbox otherwise. Use the Read/Write SDO
               tools above for raw byte-level access by index.

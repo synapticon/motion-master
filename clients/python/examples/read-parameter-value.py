@@ -10,9 +10,9 @@ learns the parameters of a device when it reaches PREOP. A device in SAFEOP or O
 
 The defaults read the Statusword, 0x6041:00.
 
-    python read-parameter.py
-    python read-parameter.py --index 0x6064 --subindex 0 --slave 2
-    python read-parameter.py --index 0x2031 --subindex 1 --cache
+    python read-parameter-value.py
+    python read-parameter-value.py --index 0x6064 --subindex 0 --slave 2
+    python read-parameter-value.py --index 0x2031 --subindex 1 --cache
 """
 
 import json
@@ -41,7 +41,7 @@ def main():
     client.ensure_state(AlState.PREOP, positions=[args.slave])
 
     p = client.call(
-        "readDeviceParameter",
+        "readDeviceParameterValue",
         path={"slavePosition": args.slave, "index": args.index, "subindex": args.subindex},
         query={"source": "cache"} if args.cache else None,
     ).json()

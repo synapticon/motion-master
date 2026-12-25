@@ -56,13 +56,13 @@ export function byteList(text: string): number[] {
   });
 }
 
-/** One object for `readValues()`: the position and the address. */
+/** One object for `readParameterValues()`: the position and the address. */
 export type ParameterAddress = [
   slavePosition: number,
   address: { index: number; subindex: number },
 ];
 
-/** Parses SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for `readValues()`. */
+/** Parses SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for `readParameterValues()`. */
 export function parameterAddress(text: string): ParameterAddress {
   const parts = text.split(':');
   if (parts.length !== 3) {
@@ -72,14 +72,14 @@ export function parameterAddress(text: string): ParameterAddress {
   return [slavePosition, { index, subindex }];
 }
 
-/** One value for `writeValues()`: the position, the address and the value. */
+/** One value for `writeParameterValues()`: the position, the address and the value. */
 export type Assignment = [
   slavePosition: number,
   address: { index: number; subindex: number },
   value: number | string,
 ];
 
-/** Parses SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for `writeValues()`. */
+/** Parses SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for `writeParameterValues()`. */
 export function assignment(text: string): Assignment {
   const equals = text.indexOf('=');
   if (equals < 0) {

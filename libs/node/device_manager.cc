@@ -1861,7 +1861,7 @@ std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slave
 
 namespace {
 
-// The body of deviceParameterView, for a device that the caller found and keeps constructed.
+// The body of readDeviceParameterValue, for a device that the caller found and keeps constructed.
 // cacheHint says that the caller can ask for the held value instead, so a refusal names that way.
 std::expected<DeviceParameter, ParameterError> readParameterChecked(Device& device, uint16_t index,
                                                                     uint8_t subindex,
@@ -1910,7 +1910,7 @@ std::expected<DeviceParameter, ParameterError> readParameterChecked(Device& devi
 
 }  // namespace
 
-std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
+std::expected<DeviceParameter, ParameterError> DeviceManager::readDeviceParameterValue(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
   // The snapshot keeps the device and the driver constructed for the read and the copy below. A
   // concurrent scan publishes a new set, and this call finishes against the retired one.
@@ -1923,14 +1923,14 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
   return readParameterChecked(*device, index, subindex, refreshFromBus, /*cacheHint=*/true);
 }
 
-std::vector<DeviceParameterReadResult> DeviceManager::readDeviceParameters(
-    std::span<const DeviceParameterRead> reads) {
+std::vector<DeviceParameterValueReadResult> DeviceManager::readDeviceParameterValues(
+    std::span<const DeviceParameterValueRead> reads) {
   // One snapshot for the whole list, so a scan in between cannot read the second half from other
   // devices.
   const std::shared_ptr<DeviceSet> set = deviceSet();
-  std::vector<DeviceParameterReadResult> results;
+  std::vector<DeviceParameterValueReadResult> results;
   results.reserve(reads.size());
-  for (const DeviceParameterRead& read : reads) {
+  for (const DeviceParameterValueRead& read : reads) {
     std::expected<DeviceParameterValue, ParameterError> outcome;
     if (Device* device = set->find(read.slavePosition); device == nullptr) {
       outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
@@ -1940,14 +1940,15 @@ std::vector<DeviceParameterReadResult> DeviceManager::readDeviceParameters(
                                      /*cacheHint=*/false)
                     .transform([](const DeviceParameter& p) { return p.currentValue(); });
     }
-    results.push_back(DeviceParameterReadResult{.request = read, .outcome = std::move(outcome)});
+    results.push_back(
+        DeviceParameterValueReadResult{.request = read, .outcome = std::move(outcome)});
   }
   return results;
 }
 
 namespace {
 
-// The body of writeDeviceParameter, for a device that the caller found and keeps constructed.
+// The body of writeDeviceParameterValue, for a device that the caller found and keeps constructed.
 // outputRefusal is the driver's answer to FieldbusDriver::outputRefusal.
 std::expected<DeviceParameter, ParameterError> writeParameterChecked(
     Device& device, uint16_t index, uint8_t subindex, const DeviceParameterValue& newValue,
@@ -2008,7 +2009,7 @@ std::expected<DeviceParameter, ParameterError> writeParameterChecked(
 
 }  // namespace
 
-std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameter(
+std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameterValue(
     uint16_t slavePosition, uint16_t index, uint8_t subindex,
     const DeviceParameterValue& newValue) {
   // The snapshot keeps the device and the driver constructed for the write and the read-back. A
@@ -2022,16 +2023,16 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
   return writeParameterChecked(*device, index, subindex, newValue, set->driver->outputRefusal());
 }
 
-std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
-    std::span<const DeviceParameterWrite> writes) {
+std::vector<DeviceParameterValueWriteResult> DeviceManager::writeDeviceParameterValues(
+    std::span<const DeviceParameterValueWrite> writes) {
   // One snapshot for the whole list, so a scan in between cannot send the second half to other
   // devices.
   const std::shared_ptr<DeviceSet> set = deviceSet();
   const auto outputRefusal = set->driver ? set->driver->outputRefusal() : std::nullopt;
-  std::vector<DeviceParameterWriteResult> results;
+  std::vector<DeviceParameterValueWriteResult> results;
   results.reserve(writes.size());
-  for (const DeviceParameterWrite& write : writes) {
-    using Via = DeviceParameterWriteResult::Via;
+  for (const DeviceParameterValueWrite& write : writes) {
+    using Via = DeviceParameterValueWriteResult::Via;
     std::expected<Via, ParameterError> outcome;
     if (Device* device = set->find(write.slavePosition); device == nullptr) {
       outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
@@ -2043,10 +2044,10 @@ std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
           writeParameterChecked(*device, write.index, write.subindex, write.value, outputRefusal)
               .transform([via](const DeviceParameter&) { return via; });
     }
-    results.push_back(DeviceParameterWriteResult{.slavePosition = write.slavePosition,
-                                                 .index = write.index,
-                                                 .subindex = write.subindex,
-                                                 .outcome = std::move(outcome)});
+    results.push_back(DeviceParameterValueWriteResult{.slavePosition = write.slavePosition,
+                                                      .index = write.index,
+                                                      .subindex = write.subindex,
+                                                      .outcome = std::move(outcome)});
   }
   return results;
 }
@@ -2070,7 +2071,7 @@ std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
   return device->writePdoMapping(mapping);
 }
 
-void to_json(nlohmann::json& j, const DeviceParameterReadResult& result) {
+void to_json(nlohmann::json& j, const DeviceParameterValueReadResult& result) {
   j = {{"slavePosition", result.request.slavePosition},
        {"index", result.request.index},
        {"subindex", result.request.subindex},
@@ -2083,14 +2084,14 @@ void to_json(nlohmann::json& j, const DeviceParameterReadResult& result) {
   }
 }
 
-void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result) {
+void to_json(nlohmann::json& j, const DeviceParameterValueWriteResult& result) {
   j = {{"slavePosition", result.slavePosition},
        {"index", result.index},
        {"subindex", result.subindex},
        {"via", nullptr},
        {"error", nullptr}};
   if (result.outcome) {
-    j["via"] = *result.outcome == DeviceParameterWriteResult::Via::kPdo ? "pdo" : "sdo";
+    j["via"] = *result.outcome == DeviceParameterValueWriteResult::Via::kPdo ? "pdo" : "sdo";
   } else {
     j["error"] = result.outcome.error().message;
   }

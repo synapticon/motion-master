@@ -910,7 +910,10 @@ std::expected<DeviceManager::DumpSpan, ProcessDataDumpError> DeviceManager::seri
     return dumpWriteFailed(written.error());
   }
   return DumpSpan{
-      .rows = *written, .startSeq = startSeq, .endSeq = endSeq, .incompleteStart = incompleteStart};
+      .rows = written->count,
+      .startSeq = written->firstSequence,
+      .endSeq = endSeq,
+      .incompleteStart = incompleteStart || (range.fromNs && written->firstSequence != startSeq)};
 }
 
 std::expected<ProcessDataDumpFile, ProcessDataDumpError> DeviceManager::dumpProcessData(

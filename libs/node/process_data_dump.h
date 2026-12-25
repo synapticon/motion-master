@@ -20,12 +20,12 @@ namespace mm::node {
 ///
 /// Layout (all multi-byte integers little-endian):
 ///
-///   File prefix (fixed 52 bytes — @c rowCount sits at a fixed offset so it can be patched after
-///   the rows are streamed):
+///   File prefix (fixed 52 bytes — @c flags, @c startSequence and @c rowCount sit at fixed offsets
+///   so they can be patched after the rows are streamed):
 ///     0   char  magic[4]      = 'M','M','P','D'
 ///     4   u16   formatVersion = kDumpFormatVersion
-///     6   u16   flags         (kDumpFlag* bits; the others are 0)
-///     8   u64   startSequence (sequence of the first row; oldest cycle in the span)
+///     6   u16   flags         (kDumpFlag* bits; the others are 0)     <- patched at the end
+///     8   u64   startSequence (sequence of the first row)              <- patched at the end
 ///     16  u64   rowCount      (number of rows actually written)        <- patched at the end
 ///     24  u32   inputBytes    (per-row input region size)
 ///     28  u32   outputBytes   (per-row output region size)
@@ -62,9 +62,10 @@ inline constexpr uint16_t kDumpFormatVersion = 2;
 ///        The rows are still all in the span, but the first one is later than the span asked for.
 inline constexpr uint16_t kDumpFlagIncompleteStart = 0x0001;
 
-/// @brief Byte offset of the @c rowCount field within the fixed prefix. The writer streams rows
-///        first, then seeks here to patch the final count — so the stream must be seekable.
-inline constexpr std::streamoff kDumpRowCountOffset = 16;
+/// @brief Byte offset of the @c flags field within the fixed prefix, which @c startSequence and
+///        @c rowCount follow. The writer streams rows first, then seeks here to patch the three —
+///        so the stream must be seekable.
+inline constexpr std::streamoff kDumpFlagsOffset = 6;
 
 /// @brief One PDO-mapped object as recorded in the dump header.
 struct DumpPdoEntry {
@@ -108,18 +109,24 @@ struct DumpHeader {
 ///        (lapped or a torn read). Wraps @c ProcessDataRing::readRecord.
 using DumpRecordReader = std::function<bool(uint64_t seq, ProcessDataRing::Record& out)>;
 
+/// @brief The rows @c writeProcessDataDump wrote.
+struct DumpRows {
+  uint64_t count = 0;
+  uint64_t firstSequence = 0;  ///< Sequence of the first row, or the start of the span with no row.
+};
+
 /// @brief Serialises the frozen span @c [startSeq, endSeq) to @p out as a `.mmpd` dump.
 ///
 /// Streams each row directly from @p read (no whole-span buffer), padding/truncating its
 /// input/output regions to the header sizes for a fixed stride. A record @p read cannot return
 /// (lapped while the producer is still running, or a torn read) is skipped — every row carries its
-/// own sequence, so a gap is self-describing and needs no marker; at a seconds-deep ring versus a
-/// sub-second bulk write this never actually happens. @c rowCount is patched at @c
-/// kDumpRowCountOffset once the real count is known, so @p out must be seekable (a file or string
-/// stream).
+/// own sequence, so a gap is self-describing and needs no marker. In a full ring the producer can
+/// overwrite the oldest cycles before they are read, so the rows can start after @p startSeq. The
+/// file then names the first row it holds, and has @c kDumpFlagIncompleteStart when the header asks
+/// for a start. @p out must be seekable (a file or string stream).
 ///
-/// @return The number of rows written, or an error string if a stream write/seek failed.
-std::expected<uint64_t, std::string> writeProcessDataDump(std::ostream& out,
+/// @return The rows written, or an error string if a stream write/seek failed.
+std::expected<DumpRows, std::string> writeProcessDataDump(std::ostream& out,
                                                           const DumpHeader& header,
                                                           uint64_t startSeq, uint64_t endSeq,
                                                           const DumpRecordReader& read);

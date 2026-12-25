@@ -3146,7 +3146,7 @@ export class Api<
       {
         /**
          * Absolute path of the written .mmpd file
-         * @example "/tmp/motion-master/dump-20260610T141530Z-300123.mmpd"
+         * @example "/tmp/motion-master/dump-20260610T141530Z-0.mmpd"
          */
         path: string;
         /**

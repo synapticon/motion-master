@@ -920,12 +920,12 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
                            "': " + ec.message());
   }
 
-  // Stream into a unique temp file, then rename to dump-<UTC>-<endSeq>.mmpd once the span is known
-  // (the trailing sequence is only final after serialisation). Direct-to-file streaming avoids
-  // buffering the whole span in memory.
-  static std::atomic<uint64_t> tmpCounter{0};
-  const fs::path tmp =
-      dir / std::format("dump-{}.partial", tmpCounter.fetch_add(1, std::memory_order_relaxed));
+  // Stream into a temp file, then rename it, so a file with the final name is always complete.
+  // Direct-to-file streaming avoids buffering the whole span in memory. The number is in both
+  // names, so two dumps never share one, also when they are written in the same second.
+  static std::atomic<uint64_t> dumpCounter{0};
+  const uint64_t number = dumpCounter.fetch_add(1, std::memory_order_relaxed);
+  const fs::path tmp = dir / std::format("dump-{}.partial", number);
   std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
   if (!out) {
     return std::unexpected("could not open dump file '" + tmp.string() + "' for writing");
@@ -939,7 +939,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
   }
 
   const auto nowSec = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-  const fs::path path = dir / std::format("dump-{:%Y%m%dT%H%M%SZ}-{}.mmpd", nowSec, span->endSeq);
+  const fs::path path = dir / std::format("dump-{:%Y%m%dT%H%M%SZ}-{}.mmpd", nowSec, number);
   fs::rename(tmp, path, ec);
   if (ec) {
     fs::remove(tmp, ec);

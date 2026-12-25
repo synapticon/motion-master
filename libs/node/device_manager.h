@@ -645,7 +645,8 @@ class DeviceManager {
   ///
   /// The file is written to the configured @c recorderDumpDir (created if absent); an empty
   /// @c recorderDumpDir (the default) resolves to a @c "dumps" subdirectory of the per-user cache
-  /// directory. The filename is @c dump-<UTC-timestamp>-<endSequence>.mmpd. Because the default
+  /// directory. The filename is @c dump-<UTC-timestamp>-<number>.mmpd, where the number
+  /// counts the dumps since the server started. Because the default
   /// location sits under the user-cache root, the written file is reachable through the
   /// @c /api/user-cache endpoints — listed, downloaded and deleted remotely rather than only from a
   /// shell on the host.

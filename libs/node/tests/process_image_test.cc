@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -296,7 +298,7 @@ TEST(DeviceManagerProcessData, ConfigurePublishesAndExchangePublishesInputs) {
 }
 
 // A DeviceManager on one fake device whose image is mapped, with a recorder of @p capacity cycles.
-std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity) {
+std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity, const std::string& dumpDir = {}) {
   auto bus = std::make_unique<FakeBus>();
   programMapping(*bus);
   bus->slaves = 1;
@@ -308,6 +310,7 @@ std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity) {
   auto dm = std::make_unique<DeviceManager>();
   mm::node::DeviceManagerConfig config;
   config.recorderCapacity = capacity;
+  config.recorderDumpDir = dumpDir;
   EXPECT_TRUE(dm->init(std::move(bus), config).has_value());
   EXPECT_TRUE(dm->scan().has_value());
   EXPECT_TRUE(dm->configureProcessData().has_value());
@@ -416,6 +419,27 @@ TEST(DeviceManagerProcessData, ADumpOfASpanWithNoCycleIsRefused) {
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
   ASSERT_FALSE(dump.has_value());
   EXPECT_EQ(dump.error(), "the recorder holds no cycle in the span");
+}
+
+TEST(DeviceManagerProcessData, ADumpFileNeverReplacesAnEarlierOne) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / "mm_dump_names";
+  fs::remove_all(dir);
+  auto dm = mappedManager(64, dir.string());
+  dm->exchangeProcessData();
+
+  // They are written in the same second, and nothing is recorded between them.
+  std::set<std::string> paths;
+  for (int i = 0; i < 5; ++i) {
+    auto file = dm->dumpProcessData();
+    ASSERT_TRUE(file.has_value()) << file.error();
+    paths.insert(file->path);
+  }
+  EXPECT_EQ(paths.size(), 5u);
+  for (const std::string& path : paths) {
+    EXPECT_TRUE(fs::exists(path)) << path;
+  }
+  fs::remove_all(dir);
 }
 
 // --- bit copy helpers --------------------------------------------------------

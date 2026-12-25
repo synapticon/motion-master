@@ -84,6 +84,8 @@ the HTTP/WebSocket API may break between any two alphas.
 - With SPoE in Monitor mode, a write of an output of an exchanging device answers 409 and names the reason. Before, `writeDeviceParameterValue` answered with success, and the value reached no drive, because the PLC sends the outputs in that mode.
 - `GET` and `PUT /api/devices/{slavePosition}/watchdog` could answer `running: true` for a disabled watchdog, because the drive's status register reads the same for an active and a disabled one. `running` is now true only while the watchdog is enabled.
 - The Fieldbus Diagnostics page of the Console showed a red "Expired" for a watchdog that no output had started yet, for example in PREOP after power-on. It now shows "Not running". A failed read shows the error of the server, not "Not available on this transport".
+- `PUT /api/devices/{slavePosition}/watchdog` answers 400, not 500, for a timeout that is too long for the device, and the error names the longest one. The spec and the Console now say what a disabled watchdog means, and when an enabled one takes effect.
+- `GET` and `PUT /api/devices/{slavePosition}/watchdog` failed when one frame came back later than 2 ms. They now wait up to 100 ms for each register.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

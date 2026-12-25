@@ -302,6 +302,23 @@ TEST(EnumerateNetworkAdaptersTest, EntriesAreWellFormed) {
   }
 }
 
+TEST(WatchdogTicks, RoundsToTheNearestTick) {
+  using std::chrono::microseconds;
+  using std::chrono::nanoseconds;
+  // A divider of 2498 makes a tick of 100 us.
+  EXPECT_EQ(watchdogTicks(microseconds(100'000), 2498), 1000);
+  EXPECT_EQ(watchdogTicks(microseconds(100'040), 2498), 1000);
+  EXPECT_EQ(watchdogTicks(microseconds(100'050), 2498), 1001);
+  EXPECT_EQ(watchdogTicks(nanoseconds(0), 2498), 0);
+  EXPECT_EQ(watchdogTicks(nanoseconds(1), 2498), 1) << "a short timeout disables the watchdog";
+}
+
+TEST(WatchdogTicks, RefusesWhatTheRegisterCannotHold) {
+  EXPECT_EQ(watchdogTicks(std::chrono::microseconds(6'553'500), 2498), 65535);
+  EXPECT_EQ(watchdogTicks(std::chrono::microseconds(6'553'600), 2498), std::nullopt);
+  EXPECT_EQ(watchdogTicks(std::chrono::nanoseconds(-1), 2498), std::nullopt);
+}
+
 // Bit 0 of the status register is 1 for a disabled watchdog too.
 TEST(DecodeProcessDataWatchdog, RunsOnlyWhenEnabledAndActive) {
   const auto running = decodeProcessDataWatchdog(2498, 1000, 1);

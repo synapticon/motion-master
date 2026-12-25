@@ -880,11 +880,9 @@ class DeviceManager {
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @param timeout        Desired watchdog timeout; zero disables the watchdog.
-  /// @return The watchdog configuration actually programmed, or an error string if no driver is
-  ///         initialised, the device is unknown, the transport has no ESC, @p timeout is
-  ///         unrepresentable, or a register access fails.
-  std::expected<mm::comm::ProcessDataWatchdogConfig, std::string> setProcessDataWatchdog(
-      uint16_t slavePosition, std::chrono::nanoseconds timeout);
+  /// @return The watchdog configuration actually programmed, or the reason it was not set.
+  std::expected<mm::comm::ProcessDataWatchdogConfig, mm::comm::ProcessDataWatchdogError>
+  setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanoseconds timeout);
 
   /// @brief Enumerates the CoE object dictionary of one device and populates its
   ///        parameter map. See @c Device::initializeParameters for details.

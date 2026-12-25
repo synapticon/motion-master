@@ -1153,7 +1153,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Sets the process-data watchdog timeout of the slave at `slavePosition`, writing the process-data watchdog time register (0x0420). The device's watchdog divider (0x0400) is left untouched (it is shared with the PDI watchdog), so the achieved timeout is rounded to that divider's tick base — the response reports the value actually programmed. A `timeoutMs` of 0 disables the watchdog. The write persists across re-maps and re-scans until the ESC reloads EEPROM (power cycle).
+   * @description Sets the process-data watchdog timeout of the slave at `slavePosition`, writing the process-data watchdog time register (0x0420). The device's watchdog divider (0x0400) is left untouched (it is shared with the PDI watchdog), so the achieved timeout is rounded to that divider's tick base — the response reports the value actually programmed. A `timeoutMs` of 0 disables the watchdog, and the device may then stay in OP when its outputs stop. The write persists across re-maps and re-scans until the ESC reloads EEPROM (power cycle). A new timeout applies at once, but enable a disabled watchdog before the step to OP: a SOMANET Circulo that enters OP with the watchdog disabled ignores it until the next step from SAFEOP to OP.
    *
    * @name SetProcessDataWatchdog
    * @summary Set the process-data (sync-manager) watchdog timeout

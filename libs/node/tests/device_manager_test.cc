@@ -202,8 +202,8 @@ class FakeDriver : public FieldbusDriver {
     return watchdogConfig;
   }
 
-  std::expected<mm::comm::ProcessDataWatchdogConfig, std::string> setProcessDataWatchdog(
-      uint16_t slavePosition, std::chrono::nanoseconds timeout) override {
+  std::expected<mm::comm::ProcessDataWatchdogConfig, mm::comm::ProcessDataWatchdogError>
+  setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanoseconds timeout) override {
     lastWatchdogPosition = slavePosition;
     lastWatchdogTimeout = timeout;
     // Echo the request as the "programmed" config, mimicking a driver that achieved it exactly.

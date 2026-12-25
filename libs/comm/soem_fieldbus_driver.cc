@@ -1814,73 +1814,62 @@ std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::proces
   // ESC registers are little-endian on the wire; reading straight into a uint16_t is correct on
   // the x86 host (matches the readDiagnostics DL-status read above).
   if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogDividerReg, sizeof(divider), &divider,
-               EC_TIMEOUTRET) != 1) {
+               kLateFrameTimeoutUs) != 1) {
     return std::unexpected(
         std::format("FPRD slave {} watchdog divider (0x0400) failed", slavePosition));
   }
-  if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogTimePdReg, sizeof(ticks), &ticks, EC_TIMEOUTRET) !=
-      1) {
+  if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogTimePdReg, sizeof(ticks), &ticks,
+               kLateFrameTimeoutUs) != 1) {
     return std::unexpected(
         std::format("FPRD slave {} PD watchdog time (0x0420) failed", slavePosition));
   }
   uint16_t status = 0;
   if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogStatusPdReg, sizeof(status), &status,
-               EC_TIMEOUTRET) != 1) {
+               kLateFrameTimeoutUs) != 1) {
     return std::unexpected(
         std::format("FPRD slave {} PD watchdog status (0x0440) failed", slavePosition));
   }
   return decodeProcessDataWatchdog(divider, ticks, status);
 }
 
-std::expected<ProcessDataWatchdogConfig, std::string> SoemFieldbusDriver::setProcessDataWatchdog(
-    uint16_t slavePosition, std::chrono::nanoseconds timeout) {
-  if (timeout < std::chrono::nanoseconds::zero()) {
-    return std::unexpected("watchdog timeout must not be negative");
-  }
+std::expected<ProcessDataWatchdogConfig, ProcessDataWatchdogError>
+SoemFieldbusDriver::setProcessDataWatchdog(uint16_t slavePosition,
+                                           std::chrono::nanoseconds timeout) {
+  const auto failed = [](std::string message) {
+    return std::unexpected(ProcessDataWatchdogError{.message = std::move(message)});
+  };
   const auto lock = controlPlane_.lockDrive(slavePosition);
   if (!ctx_) {
-    return std::unexpected("no driver — call init() first");
+    return failed("no driver — call init() first");
   }
   uint16_t configAddr = ctx_->slavelist[slavePosition].configadr;
   // Read the existing divider and leave it untouched — it is shared with the PDI watchdog, so we
   // only scale the process-data time register against whatever time base the device already uses.
   uint16_t divider = 0;
   if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogDividerReg, sizeof(divider), &divider,
-               EC_TIMEOUTRET) != 1) {
-    return std::unexpected(
-        std::format("FPRD slave {} watchdog divider (0x0400) failed", slavePosition));
+               kLateFrameTimeoutUs) != 1) {
+    return failed(std::format("FPRD slave {} watchdog divider (0x0400) failed", slavePosition));
   }
+  auto ticks = watchdogTicks(timeout, divider);
   const int64_t tickNs = watchdogTick(divider).count();
-  // Round to the nearest tick. A zero timeout maps to zero ticks (watchdog disabled).
-  int64_t ticks64 = (timeout.count() + tickNs / 2) / tickNs;
-  if (ticks64 > 0xFFFF) {
-    return std::unexpected(std::format(
-        "watchdog timeout {} ns exceeds the maximum {} ns representable with this device's divider "
-        "({} ns per tick)",
-        timeout.count(), tickNs * 0xFFFF, tickNs));
+  if (!ticks) {
+    return std::unexpected(ProcessDataWatchdogError{
+        .kind = ProcessDataWatchdogError::Kind::kInvalidTimeout,
+        .message = std::format("the watchdog timeout of device {} must be from 0 to {} ms",
+                               slavePosition, static_cast<double>(tickNs * 0xFFFF) / 1e6)});
   }
-  // A non-zero request that rounds to zero would silently disable the watchdog — floor it to one
-  // tick so "set a tiny timeout" never reads as "disable".
-  if (timeout.count() > 0 && ticks64 == 0) {
-    ticks64 = 1;
-  }
-  auto ticks = static_cast<uint16_t>(ticks64);
-  if (ecx_FPWR(&ctx_->port, configAddr, kWatchdogTimePdReg, sizeof(ticks), &ticks, EC_TIMEOUTRET) !=
-      1) {
-    return std::unexpected(
-        std::format("FPWR slave {} PD watchdog time (0x0420) failed", slavePosition));
+  if (ecx_FPWR(&ctx_->port, configAddr, kWatchdogTimePdReg, sizeof(*ticks), &*ticks,
+               kLateFrameTimeoutUs) != 1) {
+    return failed(std::format("FPWR slave {} PD watchdog time (0x0420) failed", slavePosition));
   }
   spdlog::info("Device {}: process-data watchdog set to {} ns ({} ticks @ {} ns/tick)",
-               slavePosition, tickNs * ticks, ticks, tickNs);
-  // Read back the status so the caller sees whether the freshly programmed watchdog is running
-  // (it counts down only once process data is flowing).
+               slavePosition, tickNs * *ticks, *ticks, tickNs);
   uint16_t status = 0;
   if (ecx_FPRD(&ctx_->port, configAddr, kWatchdogStatusPdReg, sizeof(status), &status,
-               EC_TIMEOUTRET) != 1) {
-    return std::unexpected(
-        std::format("FPRD slave {} PD watchdog status (0x0440) failed", slavePosition));
+               kLateFrameTimeoutUs) != 1) {
+    return failed(std::format("FPRD slave {} PD watchdog status (0x0440) failed", slavePosition));
   }
-  return decodeProcessDataWatchdog(divider, ticks, status);
+  return decodeProcessDataWatchdog(divider, *ticks, status);
 }
 
 namespace {

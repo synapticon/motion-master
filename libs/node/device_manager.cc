@@ -1640,14 +1640,16 @@ std::expected<mm::comm::ProcessDataWatchdogConfig, std::string> DeviceManager::p
   return set->driver->processDataWatchdog(slavePosition);
 }
 
-std::expected<mm::comm::ProcessDataWatchdogConfig, std::string>
+std::expected<mm::comm::ProcessDataWatchdogConfig, mm::comm::ProcessDataWatchdogError>
 DeviceManager::setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanoseconds timeout) {
   const std::shared_ptr<DeviceSet> set = deviceSet();
   if (!set->driver) {
-    return std::unexpected("no driver — call init() first");
+    return std::unexpected(
+        mm::comm::ProcessDataWatchdogError{.message = "no driver — call init() first"});
   }
   if (!set->find(slavePosition)) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(mm::comm::ProcessDataWatchdogError{
+        .message = "device " + std::to_string(slavePosition) + " not found"});
   }
   return set->driver->setProcessDataWatchdog(slavePosition, timeout);
 }

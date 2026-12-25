@@ -288,6 +288,13 @@ function WatchdogControl({
             />
           </div>
 
+          <p className="text-[11px] text-grey-500 leading-snug">
+            The timeout stays until the device is switched off. With the watchdog disabled, the
+            device may stay in OP when its outputs stop. Enable it again before the device enters
+            OP: a Circulo that enters OP with it disabled ignores it until the next step from SAFEOP
+            to OP.
+          </p>
+
           {mutation.isError && (
             <p className="text-xs text-status-bad font-mono">{apiErrorMessage(mutation.error)}</p>
           )}

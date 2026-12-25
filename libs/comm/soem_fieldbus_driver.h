@@ -184,7 +184,7 @@ class SoemFieldbusDriver : public FieldbusDriver {
       uint16_t slavePosition) override;
 
   /// @copydoc FieldbusDriver::setProcessDataWatchdog
-  std::expected<ProcessDataWatchdogConfig, std::string> setProcessDataWatchdog(
+  std::expected<ProcessDataWatchdogConfig, ProcessDataWatchdogError> setProcessDataWatchdog(
       uint16_t slavePosition, std::chrono::nanoseconds timeout) override;
 
   /// @brief Returns the number of discovered slaves, or 0 before discovery.

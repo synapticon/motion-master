@@ -1485,13 +1485,20 @@ void HttpServer::run() {
           return noDevice(*position);
         }
         const auto timeout = std::chrono::nanoseconds(std::llround(timeoutMs * 1e6));
-        return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-          auto r = deviceManager_.setProcessDataWatchdog(*position, timeout);
-          if (!r) {
-            return std::unexpected(r.error());
-          }
-          return watchdogJson(*position, *r);
-        });
+        using mm::comm::ProcessDataWatchdogError;
+        return mm::api::timed(
+            [&]() -> std::expected<nlohmann::json, ProcessDataWatchdogError> {
+              auto r = deviceManager_.setProcessDataWatchdog(*position, timeout);
+              if (!r) {
+                return std::unexpected(r.error());
+              }
+              return watchdogJson(*position, *r);
+            },
+            [](const ProcessDataWatchdogError& error) {
+              return error.kind == ProcessDataWatchdogError::Kind::kInvalidTimeout
+                         ? "400 Bad Request"
+                         : "500 Internal Server Error";
+            });
       });
 
   // Both brake verbs are the same operation with a different flag, as the pre-Router

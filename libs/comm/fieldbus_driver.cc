@@ -17,6 +17,18 @@ std::array<uint8_t, kSyncManagerRegisterBytes> encodeSyncManager(const SyncManag
           0x00};
 }
 
+std::optional<uint16_t> watchdogTicks(std::chrono::nanoseconds timeout, uint16_t divider) {
+  const auto tick = watchdogTick(divider);
+  const int64_t ticks = (timeout + tick / 2) / tick;
+  if (timeout < std::chrono::nanoseconds::zero() || ticks > 0xFFFF) {
+    return std::nullopt;
+  }
+  if (ticks == 0 && timeout > std::chrono::nanoseconds::zero()) {
+    return 1;
+  }
+  return static_cast<uint16_t>(ticks);
+}
+
 ProcessDataWatchdogConfig decodeProcessDataWatchdog(uint16_t divider, uint16_t ticks,
                                                     uint16_t status) {
   const bool enabled = ticks != 0;

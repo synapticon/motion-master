@@ -71,7 +71,7 @@ def test_initialize_parameters_reads_with_and_without_the_cache(bench: Bench, re
     for device in devices:
         position = device["slavePosition"]
         path = {"slavePosition": position}
-        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
         lists = {}
         seconds = {}
 
@@ -199,7 +199,7 @@ def test_get_parameters_refuses_a_bad_request(bench: Bench, record_property):
     record_property("message", f"{len(requests)} requests got 400 or 404")
 
 
-def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_property):
+def test_read_all_parameter_values_reads_every_readable_entry(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
@@ -214,7 +214,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
         assert before, f"the automatic read at PREOP gave device {position} no parameter list"
 
         start = time.monotonic()
-        response = bench.client.call("readDeviceParameterValues", path=path)
+        response = bench.client.call("readAllDeviceParameterValues", path=path)
         seconds = time.monotonic() - start
         assert response.status_code == 200, response.text
         assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
@@ -232,7 +232,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
         assert bench.client.call("getDeviceParameters", path=path).json() == listed, device
 
         # The helper of the client calls the same route.
-        helper = bench.client.read_parameter_values(position)
+        helper = bench.client.read_all_parameter_values(position)
         assert [(p["index"], p["subindex"]) for p in helper] == addresses, device
 
         skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
@@ -244,7 +244,7 @@ def test_read_parameter_values_reads_every_readable_entry(bench: Bench, record_p
     record_property("message", "; ".join(lines))
 
 
-def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_property):
+def test_read_all_parameter_values_refuses_a_bad_request(bench: Bench, record_property):
     bench.client.reset()
     bench.client.init()
     bench.client.restart(AlState.PREOP)
@@ -254,14 +254,14 @@ def test_read_parameter_values_refuses_a_bad_request(bench: Bench, record_proper
         "a position with no device": ({"slavePosition": count + 1}, 404),
     }
     answers = {
-        name: bench.client.call("readDeviceParameterValues", path=p, check=False)
+        name: bench.client.call("readAllDeviceParameterValues", path=p, check=False)
         for name, (p, _) in requests.items()
     }
     before = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
     # In INIT the device has no mailbox, so the route refuses before it reads anything.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call(
-        "readDeviceParameterValues", path={"slavePosition": 2}, check=False
+        "readAllDeviceParameterValues", path={"slavePosition": 2}, check=False
     )
     after = bench.client.call("getDeviceParameters", path={"slavePosition": 2}).json()
 
@@ -285,7 +285,7 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         position = device["slavePosition"]
         vendor = {"slavePosition": position, "index": 0x1018, "subindex": 1}
 
-        live = bench.client.call("readDeviceParameter", path=vendor)
+        live = bench.client.call("readDeviceParameterValue", path=vendor)
         assert live.status_code == 200, live.text
         assert "fieldbus" in server_timing_metrics(live.headers["Server-Timing"])
         assert live.json()["value"] == device["vendorId"], device
@@ -293,15 +293,17 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
 
         # The same object, with the index and the subindex in hex.
         hex_path = {"slavePosition": position, "index": "0x1018", "subindex": "0x01"}
-        in_hex = bench.client.call("readDeviceParameter", path=hex_path).json()
+        in_hex = bench.client.call("readDeviceParameterValue", path=hex_path).json()
         assert in_hex["value"] == device["vendorId"], device
 
-        cached = bench.client.call("readDeviceParameter", path=vendor, query={"source": "cache"})
+        cached = bench.client.call(
+            "readDeviceParameterValue", path=vendor, query={"source": "cache"}
+        )
         assert cached.status_code == 200, cached.text
         assert server_timing_metrics(cached.headers["Server-Timing"]) == ["server"], device
         assert cached.json()["value"] == device["vendorId"], device
 
-        helper = bench.client.read_value(position, Profile.IDENTITY_OBJECT_VENDOR_ID)
+        helper = bench.client.read_parameter_value(position, Profile.IDENTITY_OBJECT_VENDOR_ID)
         assert helper == device["vendorId"], device
 
         # A write-only entry is refused before the bus with source=auto, and served from the cache.
@@ -309,10 +311,12 @@ def test_read_parameter_reads_the_device_or_the_cache(bench: Bench, record_prope
         write_only = [p for p in listed if not p["readable"]]
         for p in write_only:
             path = {"slavePosition": position, "index": p["index"], "subindex": p["subindex"]}
-            refused = bench.client.call("readDeviceParameter", path=path, check=False)
+            refused = bench.client.call("readDeviceParameterValue", path=path, check=False)
             assert refused.status_code == 400, refused.text
             assert "write-only" in refused.json()["error"], refused.text
-            served = bench.client.call("readDeviceParameter", path=path, query={"source": "cache"})
+            served = bench.client.call(
+                "readDeviceParameterValue", path=path, query={"source": "cache"}
+            )
             assert served.status_code == 200, served.text
 
         skipped = ", ".join(f"0x{p['index']:04X}:{p['subindex']:02X}" for p in write_only)
@@ -336,14 +340,14 @@ def test_read_parameter_refuses_a_bad_request(bench: Bench, record_property):
         "an address the device does not have": ({**vendor, "index": 0x5FFF}, None, 404),
     }
     answers = {
-        name: bench.client.call("readDeviceParameter", path=p, query=q, check=False)
+        name: bench.client.call("readDeviceParameterValue", path=p, query=q, check=False)
         for name, (p, q, _) in requests.items()
     }
     # In INIT the device has no mailbox, so source=auto is refused and source=cache still answers.
     bench.client.restart(AlState.INIT, positions=[2])
-    no_mailbox = bench.client.call("readDeviceParameter", path=vendor, check=False)
+    no_mailbox = bench.client.call("readDeviceParameterValue", path=vendor, check=False)
     cached = bench.client.call(
-        "readDeviceParameter", path=vendor, query={"source": "cache"}, check=False
+        "readDeviceParameterValue", path=vendor, query={"source": "cache"}, check=False
     )
 
     for name, (_, _, status) in requests.items():
@@ -376,17 +380,17 @@ def test_write_parameter_writes_the_value_it_read(bench: Bench, record_property)
             lines.append(f"{device['productName']}: no writable 0x6065:00")
             continue
         path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
-        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+        value = bench.client.call("readDeviceParameterValue", path=path).json()["value"]
 
-        written = bench.client.call("writeDeviceParameter", path=path, body={"value": value})
+        written = bench.client.call("writeDeviceParameterValue", path=path, body={"value": value})
         assert written.status_code == 200, written.text
         assert "fieldbus" in server_timing_metrics(written.headers["Server-Timing"])
         assert written.json()["value"] == value, device
         assert written.json()["syncState"] == "synced", device
 
-        helper = bench.client.write_value(position, Cia402.FOLLOWING_ERROR_WINDOW, value)
+        helper = bench.client.write_parameter_value(position, Cia402.FOLLOWING_ERROR_WINDOW, value)
         assert helper == value, device
-        assert bench.client.read_value(position, Cia402.FOLLOWING_ERROR_WINDOW) == value
+        assert bench.client.read_parameter_value(position, Cia402.FOLLOWING_ERROR_WINDOW) == value
         lines.append(f"{device['productName']}: 0x6065:00 = {value} written back")
 
     record_property("message", "; ".join(lines))
@@ -403,7 +407,9 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
     assert entry is not None and entry["readable"] and not entry["writable"], entry
     # -1 is refused below because 0x6065:00 is unsigned.
     assert _entry(bench, 2, 0x6065, 0)["dataTypeName"] == "UNSIGNED32"
-    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    before = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}
+    ).json()
 
     requests = {
         "a position that is not a number": ({**window, "slavePosition": "x"}, {"value": 1}, 400),
@@ -418,18 +424,20 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
         "an address the device does not have": ({**window, "index": 0x5FFF}, {"value": 1}, 404),
     }
     answers = {
-        name: bench.client.call("writeDeviceParameter", path=p, body=b, check=False)
+        name: bench.client.call("writeDeviceParameterValue", path=p, body=b, check=False)
         for name, (p, b, _) in requests.items()
     }
     # In INIT the device has no mailbox, so a write is refused. A read-only entry is still 400.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call(
-        "writeDeviceParameter", path=window, body={"value": before["value"]}, check=False
+        "writeDeviceParameterValue", path=window, body={"value": before["value"]}, check=False
     )
     read_only = bench.client.call(
-        "writeDeviceParameter", path=device_type, body={"value": 1}, check=False
+        "writeDeviceParameterValue", path=device_type, body={"value": 1}, check=False
     )
-    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    after = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}
+    ).json()
 
     for name, (_, _, status) in requests.items():
         assert answers[name].status_code == status, (name, answers[name].text)
@@ -441,6 +449,166 @@ def test_write_parameter_refuses_a_bad_request(bench: Bench, record_property):
     assert (after["value"], after["syncState"]) == (before["value"], before["syncState"])
     record_property(
         "message", f"{len(requests)} requests got 400 or 404, INIT got 409 and read-only 400"
+    )
+
+
+def test_read_parameter_values_reads_a_list_from_every_device(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    unknown_device = [len(devices) + 1, *_VENDOR_ID]
+    unknown_object = [1, 0x5FFF, 0]
+    vendors = [[device["slavePosition"], *_VENDOR_ID] for device in devices]
+    # The two bad entries come first, so every good one runs after a failure.
+    body = [unknown_device, unknown_object, *vendors]
+
+    response = bench.client.call("readDeviceParameterValues", body=body)
+    assert response.status_code == 200, response.text
+    assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+    results = response.json()
+    assert [[r["slavePosition"], r["index"], r["subindex"]] for r in results] == body
+    for refused in results[:2]:
+        assert refused["value"] is None and refused["error"], refused
+    for device, result in zip(devices, results[2:], strict=True):
+        assert (result["value"], result["error"]) == (device["vendorId"], None), result
+
+    helper = bench.client.read_parameter_values(
+        [(position, (index, subindex)) for position, index, subindex in body]
+    )
+    assert helper == results
+
+    # One device without a mailbox fails alone.
+    bench.client.restart(AlState.INIT, positions=[2])
+    for result in bench.client.call("readDeviceParameterValues", body=vendors).json():
+        if result["slavePosition"] == 2:
+            assert result["value"] is None and "INIT" in result["error"], result
+        else:
+            assert result["error"] is None, result
+
+    record_property(
+        "message",
+        f"0x1018:01 read from {len(devices)} devices in one request; an unknown device, an unknown "
+        "object and a device in INIT failed alone",
+    )
+
+
+def test_write_parameter_values_writes_a_list_to_every_device(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    devices = bench.client.call("getDevices").json()
+    window = Cia402.FOLLOWING_ERROR_WINDOW
+    saved = []
+    for device in devices:
+        entry = _entry(bench, device["slavePosition"], *window)
+        if entry is not None and entry["readable"] and entry["writable"]:
+            value = bench.client.read_parameter_value(device["slavePosition"], window)
+            saved.append((device["slavePosition"], window, value))
+    assert saved, "no device has a writable 0x6065:00"
+    # One less, so that the value differs and still fits an UNSIGNED32.
+    changed = [(position, obj, value - 1 if value else 1) for position, obj, value in saved]
+    unknown_device = (len(devices) + 1, window, 1)
+    read_only = (1, Profile.DEVICE_TYPE, 1)
+
+    try:
+        body = [[position, *obj, value] for position, obj, value in (unknown_device, read_only)]
+        body += [[position, *obj, value] for position, obj, value in changed]
+        response = bench.client.call("writeDeviceParameterValues", body=body)
+        assert response.status_code == 200, response.text
+        assert "fieldbus" in server_timing_metrics(response.headers["Server-Timing"])
+        results = response.json()
+        assert [[r["slavePosition"], r["index"], r["subindex"]] for r in results] == [
+            row[:3] for row in body
+        ]
+        for refused in results[:2]:
+            assert refused["via"] is None and refused["error"], refused
+        assert "read-only" in results[1]["error"], results[1]
+        for result in results[2:]:
+            assert (result["via"], result["error"]) == ("sdo", None), result
+        # The raw bytes come from the drive, not from a value that the server holds.
+        for position, obj, value in changed:
+            data = bench.client.read_sdo(position, *obj)
+            assert int.from_bytes(data, "little") == value, position
+    finally:
+        restored = bench.client.write_parameter_values(saved)
+    assert all(result["error"] is None for result in restored), restored
+    for position, obj, value in saved:
+        assert bench.client.read_parameter_value(position, obj) == value, position
+
+    record_property(
+        "message", f"0x6065:00 changed and restored on {len(saved)} devices, one request each way"
+    )
+
+
+def test_write_parameter_values_puts_an_output_into_the_process_data(
+    bench: Bench, record_property
+):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.SAFEOP)
+    # A drive acts on its outputs only in OP, and the values written are the ones already held.
+    objects = bench.client.call("getProcessImage").json()["outputs"]
+    addresses = {(o["slavePosition"], o["index"], o["subindex"]) for o in objects}
+    held = []
+    for device in bench.client.call("getDevices").json():
+        position = device["slavePosition"]
+        if (position, *Cia402.CONTROLWORD) in addresses:
+            value = bench.client.read_parameter_value(position, Cia402.CONTROLWORD)
+            held.append((position, Cia402.CONTROLWORD, value))
+    assert held, "no device has the controlword mapped"
+    window = (held[0][0], Cia402.FOLLOWING_ERROR_WINDOW)
+    assert (window[0], *window[1]) not in addresses, "0x6065:00 is mapped"
+    held.append((*window, bench.client.read_parameter_value(*window)))
+
+    results = bench.client.write_parameter_values(held)
+    assert [result["error"] for result in results] == [None] * len(held), results
+    assert [result["via"] for result in results] == ["pdo"] * (len(held) - 1) + ["sdo"], results
+    record_property(
+        "message",
+        f"{len(held) - 1} controlwords went into the process data and 0x6065:00 out over SDO",
+    )
+
+
+def test_parameter_value_lists_refuse_a_bad_request(bench: Bench, record_property):
+    bench.client.reset()
+    bench.client.init()
+    bench.client.restart(AlState.PREOP)
+    before = bench.client.read_parameter_value(2, Cia402.FOLLOWING_ERROR_WINDOW)
+    good = {
+        "readDeviceParameterValues": [2, 0x6065, 0],
+        "writeDeviceParameterValues": [2, 0x6065, 0, before - 1 if before else 1],
+    }
+    answers = []
+    for operation, row in good.items():
+        bodies = {
+            "no body": None,
+            "an object": {"parameters": [row]},
+            "a row that is not an array": [row, 5],
+            "a row that is too short": [row, row[:-1]],
+            "a row that is too long": [row, [*row, 0]],
+            "a negative position": [row, [-1, *row[1:]]],
+            "an index above 65535": [row, [2, 0x10000, *row[2:]]],
+            "a subindex above 255": [row, [2, 0x6065, 256, *row[3:]]],
+            "an index that is a string": [row, [2, "0x6065", *row[2:]]],
+        }
+        for name, body in bodies.items():
+            answers.append((operation, name, bench.client.call(operation, body=body, check=False)))
+    after = int.from_bytes(bench.client.read_sdo(2, 0x6065, 0), "little")
+
+    for operation, name, answer in answers:
+        assert answer.status_code == 400, (operation, name, answer.text)
+        assert answer.json()["error"], (operation, name, answer.text)
+    # The good row of each refused body was not written either.
+    assert after == before
+
+    bench.client.reset()
+    for operation, row in good.items():
+        answer = bench.client.call(operation, body=[row], check=False)
+        assert answer.status_code == 409, (operation, answer.text)
+        assert "no driver is open" in answer.json()["error"], (operation, answer.text)
+    record_property(
+        "message", f"{len(answers)} bodies got 400 and wrote nothing; no open driver got 409"
     )
 
 
@@ -508,7 +676,7 @@ def test_write_sdo_writes_the_bytes_it_read(bench: Bench, record_property):
             lines.append(f"{device['productName']}: no writable 0x6065:00")
             continue
         path = {"slavePosition": position, "index": 0x6065, "subindex": 0}
-        value = bench.client.call("readDeviceParameter", path=path).json()["value"]
+        value = bench.client.call("readDeviceParameterValue", path=path).json()["value"]
         data = list(bench.client.read_sdo(position, 0x6065, 0))
 
         written = bench.client.call("writeSdo", path=path, body={"data": data})
@@ -521,7 +689,7 @@ def test_write_sdo_writes_the_bytes_it_read(bench: Bench, record_property):
 
         bench.client.write_sdo(position, 0x6065, 0, bytes(data))
         assert list(bench.client.read_sdo(position, 0x6065, 0)) == data, device
-        read = bench.client.call("readDeviceParameter", path=path).json()
+        read = bench.client.call("readDeviceParameterValue", path=path).json()
         assert (read["value"], read["syncState"]) == (value, "synced"), read
         lines.append(f"{device['productName']}: 0x6065:00 = {data} written back")
 
@@ -547,12 +715,16 @@ def test_write_sdo_refuses_a_bad_request(bench: Bench, record_property):
         name: bench.client.call("writeSdo", path=p, body=b, check=False)
         for name, (p, b, _) in requests.items()
     }
-    bench.client.call("readDeviceParameter", path=window)
-    before = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    bench.client.call("readDeviceParameterValue", path=window)
+    before = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}
+    ).json()
     # In INIT the device has no mailbox, so nothing is written and the cache stays as it was.
     bench.client.restart(AlState.INIT, positions=[2])
     no_mailbox = bench.client.call("writeSdo", path=window, body={"data": data}, check=False)
-    after = bench.client.call("readDeviceParameter", path=window, query={"source": "cache"}).json()
+    after = bench.client.call(
+        "readDeviceParameterValue", path=window, query={"source": "cache"}
+    ).json()
 
     for name, (_, _, status) in requests.items():
         assert answers[name].status_code == status, (name, answers[name].text)
@@ -583,7 +755,7 @@ def test_list_parameter_cache_files_lists_a_file_per_device(bench: Bench, record
     for device in devices:
         position = device["slavePosition"]
         listed, _ = _initialize(bench, {"slavePosition": position}, read_values=False)
-        version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+        version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
         counts[position] = (version, len(listed))
 
     response = bench.client.call("listParameterCacheFiles")
@@ -666,7 +838,7 @@ def test_delete_parameter_cache_file_deletes_the_file(bench: Bench, record_prope
     position = device["slavePosition"]
     path = {"slavePosition": position}
     listed, _ = _initialize(bench, path, read_values=False)
-    version = bench.client.read_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+    version = bench.client.read_parameter_value(position, Profile.MANUFACTURER_SOFTWARE_VERSION)
     entry = _cache_entry(bench, device, version)
     assert entry, f"device {position} has no cache file"
     id = {"id": entry["id"]}

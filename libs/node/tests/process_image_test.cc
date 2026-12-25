@@ -7,11 +7,14 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -296,7 +299,7 @@ TEST(DeviceManagerProcessData, ConfigurePublishesAndExchangePublishesInputs) {
 }
 
 // A DeviceManager on one fake device whose image is mapped, with a recorder of @p capacity cycles.
-std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity) {
+std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity, const std::string& dumpDir = {}) {
   auto bus = std::make_unique<FakeBus>();
   programMapping(*bus);
   bus->slaves = 1;
@@ -308,6 +311,7 @@ std::unique_ptr<DeviceManager> mappedManager(uint32_t capacity) {
   auto dm = std::make_unique<DeviceManager>();
   mm::node::DeviceManagerConfig config;
   config.recorderCapacity = capacity;
+  config.recorderDumpDir = dumpDir;
   EXPECT_TRUE(dm->init(std::move(bus), config).has_value());
   EXPECT_TRUE(dm->scan().has_value());
   EXPECT_TRUE(dm->configureProcessData().has_value());
@@ -352,7 +356,7 @@ TEST(DeviceManagerProcessData, ADumpFromAMarkHoldsOnlyTheCyclesAfterIt) {
   }
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   const DumpPrefix prefix = readPrefix(*dump);
   EXPECT_EQ(prefix.startSequence, 3u);
   EXPECT_EQ(prefix.rowCount, 4u);
@@ -362,7 +366,7 @@ TEST(DeviceManagerProcessData, ADumpFromAMarkHoldsOnlyTheCyclesAfterIt) {
 
   // With no range, the dump is the whole ring.
   auto whole = dm->dumpProcessDataBuffer();
-  ASSERT_TRUE(whole.has_value()) << whole.error();
+  ASSERT_TRUE(whole.has_value()) << whole.error().message;
   EXPECT_EQ(readPrefix(*whole).rowCount, 7u);
 }
 
@@ -376,7 +380,7 @@ TEST(DeviceManagerProcessData, ADumpUpToAMarkHoldsOnlyTheCyclesBeforeIt) {
   dm->exchangeProcessData();
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = from, .toNs = to});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   EXPECT_EQ(readPrefix(*dump).startSequence, 1u);
   EXPECT_EQ(readPrefix(*dump).rowCount, 2u);
 }
@@ -390,7 +394,7 @@ TEST(DeviceManagerProcessData, ADumpOfASpanTheRingOverwroteSaysItStartsLate) {
   }
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   const DumpPrefix prefix = readPrefix(*dump);
   EXPECT_EQ(prefix.rowCount, 4u);
   EXPECT_EQ(prefix.flags, mm::node::kDumpFlagIncompleteStart);
@@ -404,7 +408,7 @@ TEST(DeviceManagerProcessData, ADumpOfASpanARemapDiscardedSaysItStartsLate) {
   dm->exchangeProcessData();
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   EXPECT_EQ(readPrefix(*dump).rowCount, 1u);
   EXPECT_EQ(readPrefix(*dump).flags, mm::node::kDumpFlagIncompleteStart);
 }
@@ -415,7 +419,42 @@ TEST(DeviceManagerProcessData, ADumpOfASpanWithNoCycleIsRefused) {
   const uint64_t mark = markBetweenCycles();
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
   ASSERT_FALSE(dump.has_value());
-  EXPECT_EQ(dump.error(), "the recorder holds no cycle in the span");
+  EXPECT_EQ(dump.error().message, "the recorder holds no cycle in the span");
+  EXPECT_EQ(dump.error().kind, mm::node::ProcessDataDumpError::Kind::kNothingToDump);
+}
+
+TEST(DeviceManagerProcessData, ADumpFileThatCannotBeWrittenIsAWriteFailure) {
+  namespace fs = std::filesystem;
+  // A regular file where the dump directory should be.
+  const fs::path blocker = fs::path(::testing::TempDir()) / "mm_dump_blocker";
+  std::ofstream(blocker) << "x";
+  auto dm = mappedManager(64, (blocker / "dumps").string());
+  dm->exchangeProcessData();
+  auto file = dm->dumpProcessData();
+  fs::remove(blocker);
+  ASSERT_FALSE(file.has_value());
+  EXPECT_EQ(file.error().kind, mm::node::ProcessDataDumpError::Kind::kWriteFailed);
+}
+
+TEST(DeviceManagerProcessData, ADumpFileNeverReplacesAnEarlierOne) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / "mm_dump_names";
+  fs::remove_all(dir);
+  auto dm = mappedManager(64, dir.string());
+  dm->exchangeProcessData();
+
+  // They are written in the same second, and nothing is recorded between them.
+  std::set<std::string> paths;
+  for (int i = 0; i < 5; ++i) {
+    auto file = dm->dumpProcessData();
+    ASSERT_TRUE(file.has_value()) << file.error().message;
+    paths.insert(file->path);
+  }
+  EXPECT_EQ(paths.size(), 5u);
+  for (const std::string& path : paths) {
+    EXPECT_TRUE(fs::exists(path)) << path;
+  }
+  fs::remove_all(dir);
 }
 
 // --- bit copy helpers --------------------------------------------------------
@@ -657,6 +696,7 @@ std::unique_ptr<FakeBus> makeSubByteBus() {
   bus->program(0x1600, 0x00, u8le(2));
   bus->program(0x1600, 0x01, pdoEntry(0x2001, 0x00, 4));  // low nibble @0
   bus->program(0x1600, 0x02, pdoEntry(0x2002, 0x00, 4));  // high nibble @4
+  bus->program(0x1C13, 0x00, u8le(0));                    // no inputs
   bus->programOd(0x2001, 0x00, kU8);
   bus->programOd(0x2002, 0x00, kU8);
   bus->slaves = 1;
@@ -683,8 +723,8 @@ TEST(DeviceManagerProcessData, WriteStagesOutputAndReadPullsInput) {
   ASSERT_TRUE(dm.configureProcessData().has_value());
 
   // Writing a PDO output object stages it (no SDO download recorded).
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}})
+                  .has_value());
   dm.exchangeProcessData();
   ASSERT_GE(busPtr->lastOutputs.size(), 2u);
   EXPECT_EQ(busPtr->lastOutputs[0], 0x0F);  // controlword low byte
@@ -1010,18 +1050,20 @@ TEST(DeviceManagerProcessData, AWriteSaysWhichPartOfTheRequestFailed) {
   ASSERT_TRUE(dm.scan().has_value());
   ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
   ASSERT_TRUE(dm.configureProcessData().has_value());
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}));
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}));
 
   using Kind = mm::node::ParameterError::Kind;
-  auto unknownDevice = dm.writeDeviceParameter(99, 0x6040, 0x00, DeviceParameterValue{1});
+  auto unknownDevice = dm.writeDeviceParameterValue(99, 0x6040, 0x00, DeviceParameterValue{1});
   ASSERT_FALSE(unknownDevice.has_value());
   EXPECT_EQ(unknownDevice.error().kind, Kind::kUnknownDevice);
-  auto unknownParameter = dm.writeDeviceParameter(1, 0x1234, 0x00, DeviceParameterValue{1});
+  auto unknownParameter = dm.writeDeviceParameterValue(1, 0x1234, 0x00, DeviceParameterValue{1});
   ASSERT_FALSE(unknownParameter.has_value());
   EXPECT_EQ(unknownParameter.error().kind, Kind::kUnknownParameter);
 
   // 0x6040 is an UNSIGNED16, so 70000 does not fit. Nothing reaches the cell or the wire.
-  auto invalid = dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint64_t{70000}});
+  auto invalid =
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint64_t{70000}});
   ASSERT_FALSE(invalid.has_value());
   EXPECT_EQ(invalid.error().kind, Kind::kInvalidValue);
   dm.exchangeProcessData();
@@ -1029,11 +1071,11 @@ TEST(DeviceManagerProcessData, AWriteSaysWhichPartOfTheRequestFailed) {
   EXPECT_EQ(busPtr->lastOutputs[0], 0x0F);
   EXPECT_EQ(busPtr->lastOutputs[1], 0x00);
 
-  auto viewDevice = dm.deviceParameterView(99, 0x6040, 0x00, /*refreshFromBus=*/false);
+  auto viewDevice = dm.readDeviceParameterValue(99, 0x6040, 0x00, /*refreshFromBus=*/false);
   ASSERT_FALSE(viewDevice.has_value());
   EXPECT_EQ(viewDevice.error().kind, Kind::kUnknownDevice);
   for (const bool refresh : {false, true}) {
-    auto viewParameter = dm.deviceParameterView(1, 0x1234, 0x00, refresh);
+    auto viewParameter = dm.readDeviceParameterValue(1, 0x1234, 0x00, refresh);
     ASSERT_FALSE(viewParameter.has_value());
     EXPECT_EQ(viewParameter.error().kind, Kind::kUnknownParameter);
   }
@@ -1055,13 +1097,15 @@ TEST(DeviceManagerProcessData, IndependentOutputSlotsComposeIntoOneImage) {
   //
   // The write answers with the parameter as it now stands, so a caller needs no second read to see
   // the coerced value — which is what lets the HTTP layer echo it without dropping the lock.
-  auto written = dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0xABCD}});
+  auto written =
+      dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0xABCD}});
   ASSERT_TRUE(written) << written.error();
   EXPECT_EQ(written->index, 0x6040);
   EXPECT_EQ(written->subindex, 0x00);
   EXPECT_EQ(std::get<uint16_t>(written->currentValue()), 0xABCD);
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x11223344}})
-                  .has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x11223344}})
+          .has_value());
   dm.exchangeProcessData();
 
   ASSERT_EQ(busPtr->lastOutputs.size(), 6u);
@@ -1071,6 +1115,91 @@ TEST(DeviceManagerProcessData, IndependentOutputSlotsComposeIntoOneImage) {
   EXPECT_EQ(busPtr->lastOutputs[3], 0x33);
   EXPECT_EQ(busPtr->lastOutputs[4], 0x22);
   EXPECT_EQ(busPtr->lastOutputs[5], 0x11);
+}
+
+TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchangingDevice) {
+  using Via = mm::node::DeviceParameterValueWriteResult::Via;
+  auto bus = makeCia402Bus();
+  bus->wkc = 3;
+  FakeBus* busPtr = bus.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
+      {.slavePosition = 1, .index = 0x607A, .subindex = 0, .value = int64_t{-2}},
+      {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{0x000F}}};
+  const auto results = dm.writeDeviceParameterValues(writes);
+  ASSERT_EQ(results.size(), 2u);
+  for (const auto& result : results) {
+    ASSERT_TRUE(result.outcome.has_value()) << result.outcome.error();
+    EXPECT_EQ(*result.outcome, Via::kPdo);
+  }
+  dm.exchangeProcessData();
+  EXPECT_EQ(busPtr->lastOutputs, (std::vector<uint8_t>{0x0F, 0x00, 0xFE, 0xFF, 0xFF, 0xFF}));
+}
+
+TEST(DeviceManagerProcessData, AListOfReadsReturnsAValueOrAnErrorForEach) {
+  using Kind = mm::node::ParameterError::Kind;
+  auto bus = makeCia402Bus();
+  // Statusword 0x0237, actual position -2.
+  bus->cannedInputs = {0x37, 0x02, 0xFE, 0xFF, 0xFF, 0xFF};
+  bus->wkc = 3;
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  dm.exchangeProcessData();
+
+  const std::vector<mm::node::DeviceParameterValueRead> reads = {
+      {.slavePosition = 1, .index = 0x6064, .subindex = 0},
+      {.slavePosition = 99, .index = 0x6041, .subindex = 0},
+      {.slavePosition = 1, .index = 0x5FFF, .subindex = 0},
+      {.slavePosition = 1, .index = 0x6041, .subindex = 0}};
+  const auto results = dm.readDeviceParameterValues(reads);
+  ASSERT_EQ(results.size(), reads.size());
+  EXPECT_EQ(results[1].outcome.error().kind, Kind::kUnknownDevice);
+  EXPECT_EQ(results[2].outcome.error().kind, Kind::kUnknownParameter);
+
+  const nlohmann::json json = results;
+  EXPECT_EQ(json[0]["value"], -2);
+  EXPECT_TRUE(json[0]["error"].is_null());
+  EXPECT_EQ(json[1]["slavePosition"], 99);
+  EXPECT_TRUE(json[1]["value"].is_null());
+  EXPECT_TRUE(json[1]["error"].is_string());
+  EXPECT_EQ(json[3]["value"], 0x0237);
+}
+
+// SPoE in Monitor mode exchanges process data and drops the outputs.
+TEST(DeviceManagerProcessData, AWriteOfAnOutputThatTheDriverDoesNotSendIsRefused) {
+  using Kind = mm::node::ParameterError::Kind;
+  auto bus = makeCia402Bus();
+  bus->wkc = 3;
+  FakeBus* busPtr = bus.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x6040, 0, DeviceParameterValue{uint16_t{6}}).has_value());
+  busPtr->refusedOutputs = "the PLC sends the outputs";
+
+  const auto single =
+      dm.writeDeviceParameterValue(1, 0x6040, 0, DeviceParameterValue{uint16_t{15}});
+  ASSERT_FALSE(single.has_value());
+  EXPECT_EQ(single.error().kind, Kind::kOutputRefused);
+  EXPECT_NE(single.error().message.find("the PLC sends the outputs"), std::string::npos);
+
+  const std::vector<mm::node::DeviceParameterValueWrite> writes = {
+      {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{15}}};
+  const auto results = dm.writeDeviceParameterValues(writes);
+  ASSERT_FALSE(results[0].outcome.has_value());
+  EXPECT_EQ(results[0].outcome.error().kind, Kind::kOutputRefused);
+  EXPECT_EQ(dm.readDeviceParameterValue(1, 0x6040, 0, false)->scalar<uint16_t>(), 6);
 }
 
 TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) {
@@ -1084,10 +1213,10 @@ TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) 
   ASSERT_TRUE(dm.configureProcessData().has_value());
 
   // Two objects share byte 0; each is written independently into its own slot.
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x2001, 0x00, DeviceParameterValue{uint8_t{0x0A}}).has_value());
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x2002, 0x00, DeviceParameterValue{uint8_t{0x05}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x2001, 0x00, DeviceParameterValue{uint8_t{0x0A}})
+                  .has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x2002, 0x00, DeviceParameterValue{uint8_t{0x05}})
+                  .has_value());
   dm.exchangeProcessData();
 
   // The single RT composer packed both nibbles into byte 0: (0x05 << 4) | 0x0A = 0x5A. Neither
@@ -1109,8 +1238,8 @@ TEST(DeviceManagerProcessData, OutputReadBackServesStagedSlotNotSdoAndIgnoresHea
   ASSERT_FALSE(dm.processDataHealthy());
 
   // Stage a controlword distinct from the SDO value.
-  ASSERT_TRUE(
-      dm.writeDeviceParameter(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}}).has_value());
+  ASSERT_TRUE(dm.writeDeviceParameterValue(1, 0x6040, 0x00, DeviceParameterValue{uint16_t{0x000F}})
+                  .has_value());
 
   // An output read returns the cell (0x000F) — our own setpoint, always valid and lock-free
   // — never the SDO value (0x1111). Unlike an input, it is NOT gated on bus health: a momentarily
@@ -1131,8 +1260,9 @@ TEST(DeviceManagerProcessData, OutputsInitialisedBeforeOpAreSentOnFirstCycle) {
 
   // Set the target position BEFORE configuring process data (i.e. before OP). The image is
   // not yet published, so this lands in the parameter's cell without going out on the wire.
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x00405060}})
-                  .has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x607A, 0x00, DeviceParameterValue{int32_t{0x00405060}})
+          .has_value());
 
   // The cell is what the composer reads, so the setpoint written before OP goes out on the very
   // first cycle with nothing to seed.
@@ -1236,6 +1366,97 @@ TEST(DeviceManagerProcessData, SubsetDownKeepsOthersExchangingAndRejoinRemaps) {
   ASSERT_TRUE(dm.transitionToState({2}, AlState::SafeOp, kTimeout).has_value());
   EXPECT_TRUE(dm.processDataConfigured());
   EXPECT_EQ(dm.processImageInfo().generations, 2u);
+}
+
+// An SII image of a digital output terminal: a zeroed 128-byte header, then the RxPDO category (51)
+// with three single-entry PDOs, then the end marker. The one in the middle has Sync Manager 0xFF,
+// so the terminal supports it and does not exchange it.
+std::vector<uint8_t> terminalSii() {
+  std::vector<uint8_t> sii(128, 0);
+  sii.insert(sii.end(), {51, 0, 24, 0});  // category type, size in words
+  const auto pdo = [&sii](uint8_t number, uint8_t syncManager, uint8_t bits) {
+    sii.insert(sii.end(), {number, 0x16, 1, syncManager, 0, 0, 0, 0});
+    // Index 0x70<number>0, subindex 1, no name, UNSIGNED8.
+    sii.insert(sii.end(), {static_cast<uint8_t>(number << 4), 0x70, 1, 0, 0x05, bits, 0, 0});
+  };
+  pdo(0, 0, 8);
+  pdo(1, 0xFF, 8);
+  pdo(2, 0, 8);
+  sii.insert(sii.end(), {0xFF, 0xFF});
+  return sii;
+}
+
+TEST(DeviceManagerProcessData, DeviceWithoutCoeFollowsItsAlState) {
+  // A drive in SAFEOP and a terminal without CoE, whose PDO mapping comes from the SII. The SII is
+  // readable in every AL state, so the terminal keeps its mapping where a drive would lose it.
+  const auto kTimeout = std::chrono::milliseconds(10);
+  auto bus = makeCia402Bus();
+  bus->slaves = 2;
+  bus->slaveProtocols[2] = 0;
+  bus->siiImage = terminalSii();
+  bus->layout.outputBytes = 8;
+  bus->layout.slaves.push_back(SlaveIo{
+      .slavePosition = 2, .outputOffset = 6, .outputBytes = 2, .inputOffset = 6, .inputBytes = 0});
+  bus->slaveStates[1] = static_cast<uint16_t>(AlState::SafeOp);
+  bus->slaveStates[2] = static_cast<uint16_t>(AlState::PreOp);
+  FakeBus* busPtr = bus.get();
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(2, false).has_value());
+  const auto step = [&](uint16_t position, AlState target) {
+    busPtr->whileTransitioning = [busPtr, position, target] {
+      busPtr->slaveStates[position] = static_cast<uint16_t>(target);
+    };
+    const auto result = dm.changeState({position}, target, kTimeout);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+  };
+  // The terminal's two objects are in the image, right behind each other.
+  const auto expectTerminalMapped = [&dm] {
+    const auto image = dm.processImageInfo();
+    ASSERT_TRUE(image.configured);
+    ASSERT_EQ(image.outputs.size(), 4u);
+    EXPECT_EQ(image.outputs[2].index, 0x7000);
+    EXPECT_EQ(image.outputs[2].bitOffset, 48u);
+    EXPECT_EQ(image.outputs[3].index, 0x7020);
+    EXPECT_EQ(image.outputs[3].bitOffset, 56u);
+  };
+
+  // PREOP to SAFEOP maps the bus with the terminal, and SAFEOP to OP keeps that map.
+  step(2, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 5);
+  const std::size_t generations = dm.processImageInfo().generations;
+  step(2, AlState::Op);
+  EXPECT_EQ(dm.processImageInfo().generations, generations);
+  ASSERT_TRUE(dm.writeDeviceParameterValue(2, 0x7020, 0x01, DeviceParameterValue{uint8_t{0xA5}})
+                  .has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(busPtr->lastOutputs.size(), 8u);
+  EXPECT_EQ(busPtr->lastOutputs[6], 0x00);
+  EXPECT_EQ(busPtr->lastOutputs[7], 0xA5);
+
+  // A drop to INIT keeps the image, because the drive still exchanges. Only the terminal's share of
+  // the working counter goes.
+  step(2, AlState::Init);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().generations, generations);
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 3);
+
+  // The drive leaves and comes back while the terminal is in INIT. The map runs again, reads the
+  // SII of the terminal in INIT, and does not count the terminal.
+  step(1, AlState::PreOp);
+  EXPECT_FALSE(dm.processDataConfigured());
+  step(1, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 3);
+
+  // The terminal comes back too.
+  step(2, AlState::PreOp);
+  step(2, AlState::SafeOp);
+  expectTerminalMapped();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 5);
 }
 
 // Builds two OP devices exchanging a whole-bus image, each contributing 3 to the working counter.
@@ -1484,6 +1705,40 @@ TEST(DeviceManagerProcessData, CountsCyclesTheBusDidNotFullyAnswer) {
   EXPECT_EQ(dm.processImageInfo().shortWkcCycles, 0u);
   EXPECT_EQ(dm.processImageInfo().firstShortWkcUs, 0u);
   EXPECT_EQ(dm.processImageInfo().lastShortWkcUs, 0u);
+}
+
+TEST(DeviceManagerProcessData, AWorkingCounterDoesNotOutliveItsImage) {
+  auto bus = makeTwoAxisOpBus();
+  FakeBus* busPtr = bus.get();
+
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(dm.processImageInfo().lastWkc, 6);
+  ASSERT_TRUE(dm.processImageInfo().healthy);
+
+  // The new image is not healthy until a cycle of its own was answered.
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
+  EXPECT_FALSE(dm.processImageInfo().healthy);
+  dm.exchangeProcessData();
+  EXPECT_TRUE(dm.processImageInfo().healthy);
+
+  // A scan that finds the devices in PREOP maps nothing.
+  busPtr->slaveStates[1] = busPtr->slaveStates[2] = static_cast<uint16_t>(AlState::PreOp);
+  ASSERT_TRUE(dm.scan().has_value());
+  EXPECT_FALSE(dm.processImageInfo().configured);
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 0);
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
+
+  busPtr->slaveStates[1] = busPtr->slaveStates[2] = static_cast<uint16_t>(AlState::Op);
+  ASSERT_TRUE(dm.scan().has_value());
+  dm.exchangeProcessData();
+  ASSERT_EQ(dm.processImageInfo().expectedWkc, 6);
+  dm.reset();
+  EXPECT_EQ(dm.processImageInfo().expectedWkc, 0);
+  EXPECT_EQ(dm.processImageInfo().lastWkc, 0);
 }
 
 TEST(DeviceManagerProcessData, CommandsOnlyLegalAlStateTransitions) {

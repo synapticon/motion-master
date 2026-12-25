@@ -113,7 +113,9 @@ def _row(bench: Bench, device: BenchDevice, live: dict | None) -> dict:
             f" bench.description.toml says {device.product_name!r}"
         )
 
-    firmware, error = _attempt(lambda: bench.client.read_value(device.position, _FIRMWARE_VERSION))
+    firmware, error = _attempt(
+        lambda: bench.client.read_parameter_value(device.position, _FIRMWARE_VERSION)
+    )
     if error:
         row["failedReads"].append(f"firmware version: {error}")
     else:

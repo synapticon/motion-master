@@ -116,8 +116,8 @@ export default function ServerGameLoopPage() {
   function applyPeriod() {
     setPeriodError(null);
     const periodUs = Number(periodInput);
-    if (!Number.isInteger(periodUs) || periodUs <= 0) {
-      setPeriodError('Enter a whole number of microseconds greater than 0.');
+    if (!Number.isInteger(periodUs) || periodUs < 1 || periodUs > 1_000_000) {
+      setPeriodError('Enter a whole number of microseconds from 1 to 1000000.');
       return;
     }
     setPeriodMutation.mutate(periodUs, {

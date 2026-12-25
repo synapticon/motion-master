@@ -69,5 +69,28 @@ def byte_list(text):
     return values
 
 
+def parameter_address(text):
+    """Parse SLAVE:INDEX:SUBINDEX, such as 1:0x6041:0, for read_parameter_values()."""
+    parts = text.split(":")
+    if len(parts) != 3:
+        raise ValueError("Not SLAVE:INDEX:SUBINDEX.")
+    position, index, subindex = (integer(part) for part in parts)
+    return position, (index, subindex)
+
+
+def assignment(text):
+    """Parse SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for write_parameter_values()."""
+    address, equals, value = text.partition("=")
+    if not equals:
+        raise ValueError("Not SLAVE:INDEX:SUBINDEX=VALUE.")
+    position, obj = parameter_address(address)
+    for convert in (integer, float):
+        try:
+            return position, obj, convert(value)
+        except ValueError:
+            continue
+    return position, obj, value
+
+
 # The AL states that a device can be moved to, by their names in lower case: init to op.
 AL_STATES = {s.name.lower(): s for s in AlState if s}

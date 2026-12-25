@@ -40,10 +40,14 @@ export default function ProcessImageExplainer() {
           granularity (a 1-bit flag sharing a byte with its neighbours).
         </li>
         <li>
-          <strong>Bits</strong> — the object&apos;s width. Sum the widths in a direction and you get
-          that section&apos;s size.
+          <strong>Bits</strong> — the object&apos;s width.
         </li>
       </ul>
+      <p>
+        A mapping can contain <strong>padding</strong>, bits that carry no object. The tables leave
+        it out, so the offsets can have gaps, and the widths can add up to less than the size of the
+        image. The line above each table shows how many bits are padding.
+      </p>
       <p>
         The set of objects, and therefore the whole layout, is the device&apos;s{' '}
         <strong>PDO mapping</strong> — the entries it lists in its object dictionary as exchangeable
@@ -65,13 +69,14 @@ export default function ProcessImageExplainer() {
       </p>
 
       <p>
-        <strong>Generations.</strong> The image is rebuilt from scratch each time a device enters or
-        leaves SAFEOP/OP — every rebuild is a new <strong>generation</strong>. The whole-bus image
-        is mapped in one shot, so a rebuild briefly pauses exchange for everyone; that is the
-        accepted cost of bringing a device online. When the last exchanging device leaves SAFEOP/OP
-        the live image is torn down, but the most recent generation is <em>retained</em> so the
-        layout stays inspectable here even while the bus is idle (working-counter health then no
-        longer applies).
+        <strong>Generations.</strong> The image is rebuilt from scratch each time a device enters
+        SAFEOP/OP from a lower state — every rebuild is a new <strong>generation</strong>. The
+        whole-bus image is mapped in one shot, so a rebuild briefly pauses exchange for everyone;
+        that is the accepted cost of bringing a device online. A device that leaves SAFEOP/OP causes
+        no rebuild: its part of the image stays, and nothing is exchanged in it. When the last
+        exchanging device leaves SAFEOP/OP the live image is torn down, but the most recent
+        generation is <em>retained</em> until the next scan or reset, so the layout stays
+        inspectable here even while the bus is idle (working-counter health then no longer applies).
       </p>
 
       <p>

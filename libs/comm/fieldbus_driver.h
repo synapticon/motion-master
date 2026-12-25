@@ -435,12 +435,41 @@ struct DcSyncDiagnostics {
 /// @c setProcessDataWatchdog.
 struct ProcessDataWatchdogConfig {
   bool enabled = false;                 ///< False when the time register (0x0420) is zero.
-  bool running = false;                 ///< Live status (0x0440 bit 0): true = counting, false =
-                                        ///< expired or disabled. Meaningful only while @c enabled.
+  bool running = false;                 ///< True while outputs arrive within the timeout. False
+                                        ///< when expired, not started yet, or disabled.
   std::chrono::nanoseconds timeout{0};  ///< Decoded timeout: ticks × 40 ns × (divider + 2).
   uint16_t divider = 0;                 ///< Raw 0x0400 divider (shared with the PDI watchdog).
   uint16_t ticks = 0;                   ///< Raw 0x0420 process-data watchdog time register.
 };
+
+/// @brief Length of one watchdog tick for a raw divider register (0x0400).
+constexpr std::chrono::nanoseconds watchdogTick(uint16_t divider) {
+  return std::chrono::nanoseconds(40) * (static_cast<int64_t>(divider) + 2);
+}
+
+/// @brief Watchdog ticks for @p timeout, rounded to the nearest one, or @c std::nullopt when the
+/// time register (0x0420) cannot hold them.
+///
+/// Zero is zero ticks, which disables the watchdog. Any other timeout is at least one tick, so a
+/// short one never disables it.
+std::optional<uint16_t> watchdogTicks(std::chrono::nanoseconds timeout, uint16_t divider);
+
+/// @brief Why @c FieldbusDriver::setProcessDataWatchdog did not set the timeout.
+struct ProcessDataWatchdogError {
+  enum class Kind : uint8_t {
+    kInvalidTimeout,  ///< The device can never hold this timeout. → 400
+    kFailed,          ///< No driver, no such device, no ESC, or a register access failed. → 500
+  };
+  Kind kind = Kind::kFailed;
+  std::string message;
+};
+
+/// @brief Decodes the watchdog divider (0x0400), time (0x0420) and status (0x0440) registers.
+///
+/// Bit 0 of the status is 1 for a disabled watchdog too, so @c running also needs a time that is
+/// not zero.
+ProcessDataWatchdogConfig decodeProcessDataWatchdog(uint16_t divider, uint16_t ticks,
+                                                    uint16_t status);
 
 /// @brief Abstract interface for an EtherCAT fieldbus driver.
 ///
@@ -903,11 +932,11 @@ class FieldbusDriver {
   /// @param slavePosition  1-based slave position on the bus.
   /// @param timeout        Desired watchdog timeout; zero disables the watchdog.
   /// @return The watchdog configuration actually programmed (timeout rounded to the tick base),
-  ///         or an error string if the transport has no ESC, @p timeout is unrepresentable, or a
-  ///         register access fails.
-  virtual std::expected<ProcessDataWatchdogConfig, std::string> setProcessDataWatchdog(
+  ///         or the reason it was not set.
+  virtual std::expected<ProcessDataWatchdogConfig, ProcessDataWatchdogError> setProcessDataWatchdog(
       uint16_t /*slavePosition*/, std::chrono::nanoseconds /*timeout*/) {
-    return std::unexpected("process-data watchdog not supported by this transport");
+    return std::unexpected(ProcessDataWatchdogError{
+        .message = "process-data watchdog not supported by this transport"});
   }
 
   /// @brief Commands a set of devices to @p targetState and blocks until all arrive or
@@ -994,6 +1023,13 @@ class FieldbusDriver {
   /// Monitor mode. @c transitionToState then does nothing, and its outcome reads only as "target
   /// not reached". This reason is what a caller shows instead. Answers without bus I/O.
   virtual std::optional<std::string> stateChangeRefusal() const { return std::nullopt; }
+
+  /// @brief Returns why this driver sends no outputs to the devices, or nullopt when it sends them.
+  ///
+  /// SPoE in Monitor mode exchanges process data and drops the outputs, because another master
+  /// sends them. A value for a mapped output then reaches no device, so a write of one is refused
+  /// with this reason. Answers without bus I/O.
+  virtual std::optional<std::string> outputRefusal() const { return std::nullopt; }
 };
 
 }  // namespace mm::comm

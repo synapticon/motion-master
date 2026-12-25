@@ -9,9 +9,9 @@
 //
 // The defaults read the Statusword, 0x6041:00.
 //
-//     pnpm example examples/read-parameter.ts
-//     pnpm example examples/read-parameter.ts --index 0x6064 --subindex 0 --slave 2
-//     pnpm example examples/read-parameter.ts --index 0x2031 --subindex 1 --cache
+//     pnpm example examples/read-parameter-value.ts
+//     pnpm example examples/read-parameter-value.ts --index 0x6064 --subindex 0 --slave 2
+//     pnpm example examples/read-parameter-value.ts --index 0x2031 --subindex 1 --cache
 
 import {
   AlState,
@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   await client.ensureState(AlState.PREOP, { positions: [slave] });
 
   const query = cache ? { source: 'cache' as const } : undefined;
-  const p = (await client.api.readDeviceParameter(slave, index, subindex, query)).data;
+  const p = (await client.api.readDeviceParameterValue(slave, index, subindex, query)).data;
   console.log(
     `slave ${slave} ${objectAddressText(p.index, p.subindex)} ` +
       `${p.name} (${p.dataTypeName}) = ` +

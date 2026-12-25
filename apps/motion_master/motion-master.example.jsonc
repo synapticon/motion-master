@@ -121,7 +121,7 @@
 
   // Real-time cyclic loop.
   "gameLoop": {
-    "periodUs": 1000,  // cyclic timer period in microseconds (1000 = 1 ms); must be > 0
+    "periodUs": 1000,  // cyclic timer period in microseconds (1000 = 1 ms), 1 to 1000000
 
     // Core to pin the real-time thread to; -1 leaves it unpinned. Linux only.
     //

@@ -112,7 +112,7 @@ struct ObjectValues {
 /// - *the parameter index:* @c initializeParameters, @c hasParameters, @c findParameter,
 ///   @c parameter, @c parametersOrdered, @c parameterValue
 /// - *one parameter over the bus:* @c readParameter, @c writeParameter, @c readObjectComplete,
-///   @c readParameterValues
+///   @c readAllParameterValues
 /// - *inside a cycle, no lock:* @c value<T>, @c setValue<T>, @c exchangesProcessData
 /// - *process data:* @c readFlatPdoMapping, @c flatPdoMapping, @c readPdoMapping, @c
 /// writePdoMapping
@@ -359,15 +359,16 @@ class Device {
   /// Walks the PDO assignment objects (@c 0x1C12 for outputs/RxPDO, @c 0x1C13 for
   /// inputs/TxPDO) and the mapping objects they reference (@c 0x16xx / @c 0x1Axx) via SDO
   /// upload, producing one @c PdoMappingEntry per mapped object with its bit offset and
-  /// width within the slave's process-data window.  Requires the device to be in PREOP,
-  /// SAFEOP, or OP (mailbox communication active).
+  /// width within the slave's process-data window.
   ///
-  /// A direction whose assignment object is absent or assigns nothing yields an empty list
-  /// for that direction (the device simply has no PDOs in it) and is not an error.  Calling
-  /// this again replaces the existing mapping.
+  /// A direction whose assignment object does not exist or assigns nothing yields an empty list
+  /// for that direction (the device simply has no PDOs in it) and is not an error. A device with
+  /// CoE in INIT or BOOT has no mailbox and exchanges nothing, so its mapping becomes empty, also
+  /// with no error. Calling this again replaces the existing mapping.
   ///
-  /// @return Void on success, or an error string if a mapping object referenced by an
-  ///         assignment cannot be read (an inconsistent mapping the caller must not exchange).
+  /// @return Void on success, or an error string if an assignment object or a mapping object it
+  ///         references cannot be read (a mapping the caller must not exchange). The mapping of the
+  ///         call before is then kept.
   std::expected<void, std::string> readFlatPdoMapping();
 
   /// @brief Returns the device's PDO mapping. Empty until @c readFlatPdoMapping() succeeds.
@@ -377,11 +378,17 @@ class Device {
   ///
   /// The grouped counterpart of @c readFlatPdoMapping: instead of one flat list per direction, each
   /// mapping object keeps its @c pdoIndex and its own entries (with derived @c bitOffset), so the
-  /// result round-trips into @c writePdoMapping. Reads fresh over SDO; does not touch the cached
-  /// @c flatPdoMapping(). Requires the device to be in PREOP, SAFEOP, or OP (mailbox active).
+  /// result round-trips into @c writePdoMapping. Reads fresh; does not touch the cached
+  /// @c flatPdoMapping().
   ///
-  /// @return The grouped mapping, or an error string if a referenced mapping object cannot be read.
-  std::expected<PdoMapping, std::string> readPdoMapping();
+  /// A device with CoE is read over SDO and must be in PREOP, SAFEOP, or OP (mailbox active). A
+  /// device without CoE has a fixed mapping, which is read from its SII EEPROM in any AL state. The
+  /// result's @c origin says which of the two it was.
+  ///
+  /// @return The grouped mapping, or why not: @c MailboxErrorKind::kNoMailbox for a device with CoE
+  ///         in INIT or BOOT, or @c MailboxErrorKind::kFailed if an object or the SII cannot be
+  ///         read.
+  std::expected<PdoMapping, MailboxError> readPdoMapping();
 
   /// @brief Writes a new PDO mapping to the device via SDO, then reads it back to verify.
   ///
@@ -397,22 +404,26 @@ class Device {
   ///
   /// **Requires the device to be in PREOP.** The mapping and assignment objects are writable only
   /// in PREOP — INIT/BOOT have no CoE mailbox, and in SAFEOP/OP the sync managers are active and
-  /// the slave aborts the write. This is the "drop to PREOP, remap, climb back" flow: the caller
-  /// takes the device to PREOP, calls this, then transitions it back to SAFEOP/OP, at which point
-  /// @c DeviceManager re-reads the mapping and rebuilds the whole-bus process image.
+  /// the slave aborts the write. The caller takes the device to PREOP through INIT, calls this,
+  /// then transitions it back to SAFEOP/OP, at which point @c DeviceManager re-reads the mapping
+  /// and rebuilds the whole-bus process image. A step down from SAFEOP or OP is not enough on an
+  /// Integro whose firmware has synapticon/somanet_software#5823, which then aborts with
+  /// 0x08000000.
   ///
-  /// After writing, the mapping is read back (via @c readFlatPdoMapping, which also refreshes
-  /// @c flatPdoMapping()) and compared against @p mapping; a mismatch, or a transient SDO failure
-  /// mid-sequence, is retried up to a small fixed number of whole-mapping attempts before failing,
-  /// because a single dropped mailbox frame would otherwise leave the object dictionary
-  /// half-configured. The apply is idempotent, so a retry is safe.
+  /// After writing, the mapping is read back (which also refreshes @c flatPdoMapping()) and
+  /// compared against @p mapping, PDO by PDO and entry by entry; a mismatch, or a transient SDO
+  /// failure mid-sequence, is retried up to a small fixed number of whole-mapping attempts before
+  /// failing, because a single dropped mailbox frame would otherwise leave the object dictionary
+  /// half-configured. The apply is idempotent, so a retry is safe. When every attempt fails,
+  /// nothing restores the mapping that the device had before.
   ///
   /// @param mapping  The desired output (RxPDO) and input (TxPDO) mapping objects, in assignment
   ///                 order. An empty direction clears that sync manager's assignment.
-  /// @return Void on success (the device's mapping matches @p mapping), or an error string if the
-  ///         device is not in PREOP, an entry is malformed (bit length or count out of range), an
-  ///         SDO write/read-back fails after all retries, or the read-back does not match.
-  std::expected<void, std::string> writePdoMapping(const PdoMapping& mapping);
+  /// @return The mapping read back, which matches @p mapping and carries the @c bitOffset of each
+  ///         entry, or why not (see @c PdoMappingError): the device has no CoE, there are too many
+  ///         PDOs or entries, an index is not a PDO of its direction, the device is not in PREOP,
+  ///         or an SDO write or the check of the read back fails after all retries.
+  std::expected<PdoMapping, PdoMappingError> writePdoMapping(const PdoMapping& mapping);
 
   /// @brief Sets the parameter's value from its raw on-the-wire bytes (the bytes-domain setter).
   ///
@@ -544,7 +555,7 @@ class Device {
   /// @return Void on success, also when the device has no parameters and nothing is read.
   ///         @c kNoMailbox when the device supports CoE and is in INIT or BOOT, and then nothing
   ///         is read.
-  std::expected<void, MailboxError> readParameterValues(bool useCompleteAccess = true);
+  std::expected<void, MailboxError> readAllParameterValues(bool useCompleteAccess = true);
 
   /// @brief Reads every readable sub-entry of one object and returns the decoded values.
   ///
@@ -555,9 +566,9 @@ class Device {
   /// first grouped read and remembered for the device's lifetime (the EEPROM capability hint is
   /// not consulted; see @c CompleteAccessSupport). Any CA fallthrough — unsupported slave,
   /// ineligible layout, single-subindex object, @p useCompleteAccess off — reads
-  /// subindex-by-subindex via @c readParameter. Like @c readParameterValues, a CA upload is skipped
-  /// while any sub-entry is served by the live process image, so the per-subindex path can read
-  /// it from the image instead of the mailbox.
+  /// subindex-by-subindex via @c readParameter. Like @c readAllParameterValues, a CA upload is
+  /// skipped while any sub-entry is served by the live process image, so the per-subindex path can
+  /// read it from the image instead of the mailbox.
   ///
   /// Unlike the best-effort bulk sweep, this is all-or-nothing: the first sub-entry that cannot
   /// be read fails the whole call.
@@ -867,11 +878,11 @@ class Device {
   /// @brief Reads one multi-subindex object into the parameter map with a single Complete Access
   ///        upload, taking @c parametersMutex_ itself and releasing it across the transfer.
   ///
-  /// Shared by @c readParameterValues (bulk refresh) and @c readObject (grouped point read), which
-  /// previously held the lock across the upload each in their own copy of this logic. Three phases:
-  /// decide under the lock (CA enabled, entries present and eligible, no subindex better served by
-  /// the live process image), upload with the lock released, then re-find the entries and decode
-  /// under the lock again. The re-find is what makes releasing safe — a concurrent
+  /// Shared by @c readAllParameterValues (bulk refresh) and @c readObject (grouped point read),
+  /// which previously held the lock across the upload each in their own copy of this logic. Three
+  /// phases: decide under the lock (CA enabled, entries present and eligible, no subindex better
+  /// served by the live process image), upload with the lock released, then re-find the entries and
+  /// decode under the lock again. The re-find is what makes releasing safe — a concurrent
   /// @c initializeParameters replaces the whole map, so a @c DeviceParameter* must never be carried
   /// across the bus call.
   ///
@@ -891,21 +902,21 @@ class Device {
   ///
   /// @param assignmentIndex  @c 0x1C12 (outputs/RxPDO) or @c 0x1C13 (inputs/TxPDO).
   /// @return The mapping objects in assignment order (empty if the direction assigns nothing), or
-  ///         an error string if a referenced mapping object fails to read.
-  std::expected<std::vector<PdoMappingObject>, std::string> readPdoAssignment(
+  ///         the error of the read that failed.
+  std::expected<std::vector<PdoMappingObject>, MailboxError> readPdoAssignment(
       uint16_t assignmentIndex);
 
-  /// @brief Builds the flat PDO mapping from the slave's SII EEPROM — the fallback for slaves with
-  ///        no CoE mailbox (couplers / simple I/O terminals) whose mapping is fixed in EEPROM.
+  /// @brief Builds the PDO mapping from the slave's SII EEPROM — the source for slaves with no CoE
+  ///        mailbox (couplers / simple I/O terminals), whose mapping is fixed in EEPROM.
   ///
-  /// Reads the raw SII (@c readSii), decodes it (@c mm::comm::parseSii), and flattens the default
+  /// Reads the raw SII (@c readSii), decodes it (@c mm::comm::parseSii), and converts the default
   /// PDO categories: RxPDOs (category 51, master→slave) → outputs, TxPDOs (category 50,
   /// slave→master) → inputs. The direction split is by category, never by Sync-Manager index — a
   /// mailbox-less slave's process-data SM is SM0, so an SM2/SM3 assumption would misclassify it.
   /// Each entry's @c bitOffset is derived from the running per-direction offset, exactly as
-  /// @c readPdoAssignment does for the CoE path. Used by @c readFlatPdoMapping when
-  /// @c supportsCoe() is @c false.
-  std::expected<FlatPdoMapping, std::string> readSiiPdoMapping();
+  /// @c readPdoAssignment does for the CoE path. Used by @c readPdoMapping when @c supportsCoe() is
+  /// @c false.
+  std::expected<PdoMapping, std::string> readSiiPdoMapping();
 
   /// @brief Builds parameter definitions from the slave's SII EEPROM — the object-dictionary
   ///        fallback for slaves with no CoE mailbox (couplers / simple I/O terminals).
@@ -950,7 +961,7 @@ class Device {
   // refreshes cached values, the sampler reads them) racing the control-plane thread.
   //
   // **Never held across bus I/O.** Every method that reads or writes the bus — readParameter,
-  // writeParameter, readObjectComplete, readParameterValues, initializeParameters — takes it,
+  // writeParameter, readObjectComplete, readAllParameterValues, initializeParameters — takes it,
   // decides what to transfer, releases it for the transfer, and re-takes it to commit. That is not
   // a micro-optimisation: a mailbox transfer queues behind the driver's control-plane mutex, which
   // an FoE file transfer holds for its whole multi-second duration, so a lock held across "one

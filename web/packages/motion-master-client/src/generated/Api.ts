@@ -25,6 +25,8 @@ import {
   DeviceDiagnostics,
   DeviceFile,
   DeviceParameter,
+  DeviceParameterValueReadResult,
+  DeviceParameterValueWriteResult,
   Encoders,
   ErrorBody,
   EscRegister,
@@ -39,6 +41,7 @@ import {
   HardwareDescription,
   HrdRecording,
   IcHausRegister,
+  IcMuCalibrationCurve,
   IcMuRestoreFile,
   IcMuStatusBit,
   IdentifiedPlantModel,
@@ -48,7 +51,6 @@ import {
   Monitoring,
   ObjectDataTypeInfo,
   OperationModes,
-  OutputStageResult,
   ParameterCacheFile,
   ParameterValue,
   PdoMapping,
@@ -894,11 +896,11 @@ export class Api<
   /**
    * @description Reads the value of every readable entry in the parameter list of the device at `slavePosition`, and returns the list ordered by `(index, subindex)`. The list itself stays as it is. To build it again, use `POST /api/devices/{slavePosition}/parameters/init`. Each value comes from one of two places: - A PDO-mapped entry comes from the process image while the device exchanges process data. - Every other entry is read by SDO. A record or an array is read with one Complete Access upload when the device supports it and `parameters.useCompleteAccess` is on. Write-only entries are skipped. An entry that fails to read keeps its value, and a `synced` entry becomes `stale`. The call still answers 200, so check `syncState` to find the entries that were not read.
    *
-   * @name ReadDeviceParameterValues
+   * @name ReadAllDeviceParameterValues
    * @summary Read the value of every parameter of a device, and keep the list
    * @request POST:/api/devices/{slavePosition}/parameters/read
    */
-  readDeviceParameterValues = (
+  readAllDeviceParameterValues = (
     slavePosition: number,
     params: RequestParams = {},
   ) =>
@@ -945,11 +947,11 @@ export class Api<
   /**
    * @description Reads one parameter of the device at `slavePosition`, and returns the whole `DeviceParameter`: the value with its definition and `syncState`. `source` says where the value comes from: - `auto`, the default, reads the device. A PDO-mapped entry comes from the process image while the device exchanges process data. Every other entry is read by SDO. A device in INIT or BOOT has no mailbox, so `auto` answers 409 there. A write-only entry answers 400. - `cache` returns the value that the server holds, with no bus access. The answer carries no `fieldbus` metric in `Server-Timing`. `GET /api/devices/{slavePosition}/sdo/{index}/{subindex}` reads by SDO only, and returns the raw bytes.
    *
-   * @name ReadDeviceParameter
+   * @name ReadDeviceParameterValue
    * @summary Read a single parameter value (PDO-aware, with optional cache-only mode)
    * @request GET:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  readDeviceParameter = (
+  readDeviceParameterValue = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -983,11 +985,11 @@ export class Api<
   /**
    * @description Writes one parameter of the device at `slavePosition`. The value is converted to the parameter's declared data type, then routed: staged into the process image when the device is exchanging and the object is output (RxPDO) mapped — sent on the next cycle — otherwise written via an SDO download. A device in INIT or BOOT has no mailbox, so it answers 409 there, and nothing is written. This is the endpoint to set a target (e.g. target torque 0x6071) or the operation mode (0x6060): it knows which objects are PDO-mapped and stages them into the process data, falling back to SDO transparently. Returns the updated `DeviceParameter` (with the converted value and resulting sync state). A value the data type cannot hold is refused with 400, and nothing is written. That is a number outside the limits of an integer type (300 or -1 for an UNSIGNED8), a number with a fraction for an integer type, or a number outside the range of a REAL32. Every value that fits the data type is sent unchanged, even one outside the object's documented range, because the drive decides whether a value is valid. A string longer than its object is sent unchanged too, and the server logs a warning. To send arbitrary bytes, use `writeSdo`. Both `index` and `subindex` accept decimal or hexadecimal notation; prefix with `0x` for hex.
    *
-   * @name WriteDeviceParameter
+   * @name WriteDeviceParameterValue
    * @summary Write a single parameter value (PDO-aware)
    * @request PUT:/api/devices/{slavePosition}/parameters/{index}/{subindex}
    */
-  writeDeviceParameter = (
+  writeDeviceParameterValue = (
     slavePosition: number,
     index: number,
     subindex: number,
@@ -1151,7 +1153,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Sets the process-data watchdog timeout of the slave at `slavePosition`, writing the process-data watchdog time register (0x0420). The device's watchdog divider (0x0400) is left untouched (it is shared with the PDI watchdog), so the achieved timeout is rounded to that divider's tick base — the response reports the value actually programmed. A `timeoutMs` of 0 disables the watchdog. The write persists across re-maps and re-scans until the ESC reloads EEPROM (power cycle).
+   * @description Sets the process-data watchdog timeout of the slave at `slavePosition`, writing the process-data watchdog time register (0x0420). The device's watchdog divider (0x0400) is left untouched (it is shared with the PDI watchdog), so the achieved timeout is rounded to that divider's tick base — the response reports the value actually programmed. A `timeoutMs` of 0 disables the watchdog, and the device may then stay in OP when its outputs stop. The write persists across re-maps and re-scans until the ESC reloads EEPROM (power cycle). A new timeout applies at once, but enable a disabled watchdog before the step to OP: a SOMANET Circulo that enters OP with the watchdog disabled ignores it until the next step from SAFEOP to OP.
    *
    * @name SetProcessDataWatchdog
    * @summary Set the process-data (sync-manager) watchdog timeout
@@ -1197,10 +1199,10 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reads the PDO mapping of the slave at `slavePosition` over CoE, grouped by mapping object: the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived `bitOffset` within the direction's window. This is the grouped, round-trippable counterpart of the flat, whole-bus `GET /api/process-image`. Reads fresh over SDO, so the device's mailbox must be active (PREOP, SAFEOP, or OP); a device in INIT or BOOT yields 409.
+   * @description Reads the PDO mapping of the slave at `slavePosition`, grouped by mapping object: the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived `bitOffset` within the direction's window. This is the grouped, round-trippable counterpart of the flat, whole-bus `GET /api/process-image`. The mapping of a device with CoE is read over SDO on every call, so the device must be in PREOP, SAFEOP or OP. In INIT and BOOT it has no mailbox, and the answer is 409. A device without CoE, such as an I/O terminal, has a fixed mapping in its SII EEPROM. It is read from there in every AL state, and `origin` is then `sii`. Such a mapping cannot be written.
    *
    * @name GetDevicePdoMapping
-   * @summary Read a device's PDO mapping grouped by object (CoE)
+   * @summary Read a device's PDO mapping grouped by object
    * @request GET:/api/devices/{slavePosition}/pdo-mapping
    */
   getDevicePdoMapping = (slavePosition: number, params: RequestParams = {}) =>
@@ -1214,7 +1216,7 @@ export class Api<
       | {
           /**
            * Human-readable error message from the driver
-           * @example "FPRD slave 1: wkc=0"
+           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
            */
           error: string;
         }
@@ -1225,7 +1227,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Reconfigures the PDO mapping of the slave at `slavePosition` over CoE: both directions' sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and the referenced mapping objects (0x16xx / 0x1Axx). `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master); the array order is the sync-manager assignment order, which fixes each object's position in the process image. Both directions must be present — an empty array clears that sync manager's assignment. **The device must be in PREOP.** The mapping and assignment objects are writable only in PREOP; in SAFEOP/OP the sync managers are active and the slave rejects the write, and INIT/BOOT have no CoE mailbox. This is the "drop to PREOP, remap, climb back" flow: take the device to PREOP (`POST /api/devices/state`), call this, then transition it back to SAFEOP/OP — at which point the whole-bus process image is re-mapped from the new mapping. The write follows the CoE ordering rule (clear assignment, rewrite each mapping object, then re-assign), is read back and verified, and is retried a few times so a dropped mailbox frame cannot leave the object dictionary half-configured. The response is the device's grouped read-back mapping (same shape as GET), whose `bitOffset` values are derived by the device (the request omits them). This endpoint does not itself change the AL state or re-map the process image.
+   * @description Reconfigures the PDO mapping of the slave at `slavePosition` over CoE: both directions' sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and the referenced mapping objects (0x16xx / 0x1Axx). `outputs` are RxPDO objects (master→slave), `inputs` are TxPDO objects (slave→master); the array order is the sync-manager assignment order, which fixes each object's position in the process image. Both directions must be present — an empty array clears that sync manager's assignment. **The device must be in PREOP.** The mapping and assignment objects are writable only in PREOP; in SAFEOP/OP the sync managers are active and the slave rejects the write, and INIT/BOOT have no CoE mailbox. Take the device to PREOP through INIT with `POST /api/devices/state/restart`, call this, then transition it back to SAFEOP/OP with `POST /api/devices/state/transition`. The step to SAFEOP maps the process image of the whole bus again, from the new mapping. Do not step the device down from SAFEOP or OP to PREOP: some firmware of the SOMANET Integro then refuses the write with SDO abort 0x08000000. The write follows the CoE ordering rule (clear assignment, rewrite each mapping object, then re-assign), and is read back and verified. A device can have a PDO with fixed entries, such as the safety PDOs 0x1700 and 0x1B00 of a Circulo with a Safe Motion Module. Such a PDO can be assigned, but a request with other entries for it answers 500. The server makes up to 3 attempts. After a 500, the device can hold a part of the new mapping, or no assignment at all. It stays in PREOP. Write a mapping again before the device goes to SAFEOP. The response is the device's grouped read-back mapping (same shape as GET), whose `bitOffset` values are derived by the device (the request omits them). This endpoint does not itself change the AL state or re-map the process image.
    *
    * @name WriteDevicePdoMapping
    * @summary Rewrite a device's PDO mapping (CoE)
@@ -1238,16 +1240,9 @@ export class Api<
   ) =>
     this.request<
       PdoMapping,
-      | void
+      | ErrorBody
       | {
           /** @example "no device at bus position 9" */
-          error: string;
-        }
-      | {
-          /**
-           * Human-readable error message from the driver
-           * @example "SDOread slave 1 0x2345:01 failed (no response — mailbox timeout)"
-           */
           error: string;
         }
     >({
@@ -2549,6 +2544,41 @@ export class Api<
       ...params,
     });
   /**
+   * @description Reads the parameters one after another, in the order of the list. Each one follows the rules of `readDeviceParameterValue` with `source=auto`: a mapped object, on a device in SAFEOP or OP, comes from the process data. Any other object is read with an SDO upload. A read that is refused or fails does not stop the ones after it. The answer is 200 with one result for each entry, so check the `error` of every result. The values are not from one moment, because each SDO upload takes time. To record values of the same cycle, create a monitoring.
+   *
+   * @name ReadDeviceParameterValues
+   * @summary Read many parameters, of one or more devices
+   * @request POST:/api/devices/parameters/read
+   */
+  readDeviceParameterValues = (
+    data: IcMuCalibrationCurve,
+    params: RequestParams = {},
+  ) =>
+    this.request<DeviceParameterValueReadResult[], ErrorBody>({
+      path: `/api/devices/parameters/read`,
+      method: "POST",
+      body: data,
+      type: ContentType.Json,
+      format: "json",
+      ...params,
+    });
+  /**
+   * @description Writes the values one after another, in the order of the list. Each one follows the rules of `writeDeviceParameterValue`: an object that is output-mapped, on a device in SAFEOP or OP, goes into the process data and is sent on every cycle from the next one on. Any other object is written with an SDO download. A value that is refused or fails does not stop the ones after it. The answer is 200 with one result for each value, so check the `error` of every result. The server keeps the order of the list and waits for each SDO download. Put the outputs that belong together next to each other, because an SDO download between them delays the ones after it. Outputs next to each other normally go out in the same cycle. When a cycle starts while the server stores them, the rest go out one cycle later.
+   *
+   * @name WriteDeviceParameterValues
+   * @summary Write many parameters, of one or more devices
+   * @request POST:/api/devices/parameters/write
+   */
+  writeDeviceParameterValues = (data: any[][], params: RequestParams = {}) =>
+    this.request<DeviceParameterValueWriteResult[], ErrorBody>({
+      path: `/api/devices/parameters/write`,
+      method: "POST",
+      body: data,
+      type: ContentType.Json,
+      format: "json",
+      ...params,
+    });
+  /**
    * @description Reads the current EtherCAT Application Layer state for one or more devices. Omit the `positions` query parameter to query all discovered devices.
    *
    * @name GetDeviceStates
@@ -2941,7 +2971,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns the whole-bus process image: the byte sizes of each direction, the expected and last working counters and overall health, the number of retained image generations (one per re-map since the last reset), and every mapped object resolved to its absolute bit offset. While an image is live `configured` is true and the layout describes it. When no image is published (no device is in SAFEOP/OP) but at least one generation has been mapped, `configured` is false and the layout describes the most recent retained generation — the last-known mapping — so a bus that has dropped out of SAFEOP/OP stays inspectable; `lastWkc` then holds the final exchange value and working-counter health does not apply. The object lists are empty only before any image has ever been mapped. Object `name` is populated only for devices whose object dictionary has been enumerated.
+   * @description Returns the whole-bus process image: the byte sizes of each direction, the expected and last working counters and overall health, the number of retained image generations (one per map since the last scan or reset), and every mapped object resolved to its absolute bit offset. Padding in a mapping is left out, so the offsets can have gaps, and the lengths can add up to less than the size of the image. While an image is live `configured` is true and the layout describes it. When no image is published (no device is in SAFEOP/OP) but at least one generation has been mapped, `configured` is false and the layout describes the most recent retained generation — the last-known mapping — so a bus that has dropped out of SAFEOP/OP stays inspectable; `lastWkc` then holds the final exchange value and working-counter health does not apply. The object lists are empty only before any image has ever been mapped. Object `name` is populated only for devices whose object dictionary has been enumerated.
    *
    * @name GetProcessImage
    * @summary Inspect the published EtherCAT process image
@@ -2971,7 +3001,7 @@ export class Api<
          */
         expectedWkc: number;
         /**
-         * Working counter from the most recent exchange (0 before any)
+         * Working counter from the most recent exchange. 0 before the first exchange of an image and after a scan or a reset. -1 when no frame came back.
          * @example 3
          */
         lastWkc: number;
@@ -3007,7 +3037,7 @@ export class Api<
          */
         lastShortWkcUs: number;
         /**
-         * Number of process images retained since the last reset
+         * Number of process images retained since the last scan or reset. Each map adds one.
          * @example 1
          */
         generations: number;
@@ -3024,21 +3054,21 @@ export class Api<
       ...params,
     });
   /**
-   * @description Returns a point-in-time snapshot of the RT cyclic loop: the configured period and target rate, the cumulative achieved rate since start, the executed- and skipped-cycle counters, per-cycle task-execution timing (last / worst / mean), and whether real-time scheduling was acquired. Skipped cycles accumulate whenever the loop cannot meet its period (common on non-RT hosts such as Windows userspace) — a steadily rising `skippedCycles`, or an `achievedHz` well below `targetHz`, means the configured period is too aggressive for the hardware. Poll this endpoint and diff `executedCycles`/`skippedCycles` against `timestampUs` to chart the instantaneous rate over time.
+   * @description Returns a point-in-time snapshot of the RT cyclic loop: the configured period and target rate, the cumulative achieved rate, the executed- and skipped-cycle counters, per-cycle task-execution timing (last / worst / mean), and whether real-time scheduling was acquired. Skipped cycles accumulate whenever the loop cannot meet its period (common on non-RT hosts such as Windows userspace) — a steadily rising `skippedCycles`, or an `achievedHz` well below `targetHz`, means the configured period is too aggressive for the hardware. The counters run since the loop started or since the last change of the period with `PUT /api/game-loop`. Poll this endpoint and diff `executedCycles`/`skippedCycles` against `timestampUs` to chart the instantaneous rate over time.
    *
    * @name GetGameLoop
    * @summary Inspect real-time game-loop health
    * @request GET:/api/game-loop
    */
   getGameLoop = (params: RequestParams = {}) =>
-    this.request<GameLoopHealth, any>({
+    this.request<GameLoopHealth, void>({
       path: `/api/game-loop`,
       method: "GET",
       format: "json",
       ...params,
     });
   /**
-   * @description Retimes the running RT loop to a new cycle period, in microseconds. The change takes effect within one cycle and is transient — it is not written back to the config file, so a restart reverts to the configured `gameLoop.periodUs`. Intended for tuning on hosts that cannot sustain the configured rate: if `skippedCycles` climbs steadily (common on Windows userspace), raise the period (e.g. from 1000 to 2000 µs) until the loop meets its grid. Only the master cadence is retimed — the process-data recorder ring is not resized, and no drive-side watchdog is touched, so raising the period toward a drive's PDO/SM watchdog window can fault that drive. Applying a period starts a fresh health epoch: the cumulative counters (`executedCycles`, `skippedCycles`, the `achievedHz` average, and `maxExecNs`/`avgExecNs`) reset so the snapshot reflects only the new period — letting you see straight away whether the change improved the loop's health. Returns the updated health snapshot.
+   * @description Retimes the running RT loop to a new cycle period, in microseconds. The change takes effect within one cycle, and the answer comes after it. It is transient — it is not written back to the config file, so a restart reverts to the configured `gameLoop.periodUs`. Intended for tuning on hosts that cannot sustain the configured rate: if `skippedCycles` climbs steadily (common on Windows userspace), raise the period (e.g. from 1000 to 2000 µs) until the loop meets its grid. Only the master cadence is retimed — the process-data recorder ring is not resized, and no drive-side watchdog is touched, so raising the period toward a drive's PDO/SM watchdog window can fault that drive. Applying a period starts a fresh health epoch: the cumulative counters (`executedCycles`, `skippedCycles`, the `achievedHz` average, and `maxExecNs`/`avgExecNs`) reset so the snapshot reflects only the new period — letting you see straight away whether the change improved the loop's health. The period that the loop already runs with changes nothing and keeps the counters. Returns the updated health snapshot.
    *
    * @name SetGameLoopPeriod
    * @summary Change the real-time cycle period
@@ -3047,9 +3077,10 @@ export class Api<
   setGameLoopPeriod = (
     data: {
       /**
-       * New cycle period in microseconds. Must be greater than 0.
+       * New cycle period in microseconds, at most one second.
        * @format int64
        * @min 1
+       * @max 1000000
        * @example 2000
        */
       periodUs: number;
@@ -3125,7 +3156,7 @@ export class Api<
       ...params,
     });
   /**
-   * @description Serialises the process-data recorder's current span — every cycle from the oldest still in the ring up to the newest at the instant of the call, or only the cycles between `from` and `to` — to a `.mmpd` file and returns its path. Each cycle's full raw input and output images, sequence, and epoch-nanosecond timestamp are written, with the process image (per-device identity and PDO object layout, including object names and data types where the object dictionary has been enumerated) embedded as a header, so the file decodes fully offline with no running Motion Master and no live bus. Works in any state: while devices are exchanging (SAFEOP/OP) it captures tail→head at that moment and ignores cycles recorded afterwards; after the bus has left the exchange states it uses the most recent retained image layout. The file is written under the configured `recorder.dumpDir`, created if absent; by default that is a `dumps` subdirectory of the user-cache root, so the written file is also reachable through the `/api/user-cache` endpoints — list it, download it, or delete it there. Only the path is returned here. (Setting an explicit `recorder.dumpDir` outside the cache root opts out of that; the file is then only reachable from a shell on the server.)
+   * @description Serialises the process-data recorder's current span — every cycle from the oldest still in the ring up to the newest at the instant of the call, or only the cycles between `from` and `to` — to a `.mmpd` file and returns its path. Each cycle's full raw input and output images, sequence, epoch-nanosecond timestamp, and working counter with the expected one are written, with the process image (per-device identity and PDO object layout, including object names and data types where the object dictionary has been enumerated) embedded as a header, so the file decodes fully offline with no running Motion Master and no live bus. Works in any state: while devices are exchanging (SAFEOP/OP) it captures tail→head at that moment and ignores cycles recorded afterwards; after the bus has left the exchange states it uses the most recent retained image layout. The file is written under the configured `recorder.dumpDir`, created if absent; by default that is a `dumps` subdirectory of the user-cache root, so the written file is also reachable through the `/api/user-cache` endpoints — list it, download it, or delete it there. The name is `dump-<UTC time>-<number>.mmpd`. The number counts the dumps since the server started, so two dumps in the same second get different names. Only the path is returned here. (Setting an explicit `recorder.dumpDir` outside the cache root opts out of that; the file is then only reachable from a shell on the server.)
    *
    * @name DumpProcessData
    * @summary Dump the recorder ring to a binary .mmpd file
@@ -3152,7 +3183,7 @@ export class Api<
       {
         /**
          * Absolute path of the written .mmpd file
-         * @example "/tmp/motion-master/dump-20260610T141530Z-300123.mmpd"
+         * @example "/tmp/motion-master/dump-20260610T141530Z-0.mmpd"
          */
         path: string;
         /**
@@ -3174,33 +3205,14 @@ export class Api<
            */
           error: string;
         }
+      | {
+          /** Human-readable reason the file could not be written */
+          error: string;
+        }
     >({
       path: `/api/process-data/dump`,
       method: "POST",
       query: query,
-      format: "json",
-      ...params,
-    });
-  /**
-   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeDeviceParameter`.
-   *
-   * @name StageProcessDataOutputs
-   * @summary Stage a batch of output values into the process image
-   * @request POST:/api/process-data/outputs
-   */
-  stageProcessDataOutputs = (data: any[][], params: RequestParams = {}) =>
-    this.request<
-      {
-        results: OutputStageResult[];
-      },
-      {
-        error: string;
-      }
-    >({
-      path: `/api/process-data/outputs`,
-      method: "POST",
-      body: data,
-      type: ContentType.Json,
       format: "json",
       ...params,
     });

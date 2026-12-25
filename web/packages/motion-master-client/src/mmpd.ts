@@ -11,11 +11,12 @@
 //     serialNumber, str name, u32 entryCount, then per entry: u16 index, u8 subindex,
 //     u8 direction (1=output/RxPDO, 0=input/TxPDO), u16 dataType, u16 bitLength, u32 bitOffset,
 //     str name. (str = u16 byte length + UTF-8 bytes.)
-//   Rows (rowCount, fixed stride 16 + inputBytes + outputBytes): u64 sequence, u64 timestampNs,
-//     inputs[inputBytes], outputs[outputBytes].
+//   Rows (rowCount, fixed stride 24 + inputBytes + outputBytes): u64 sequence, u64 timestampNs,
+//     i32 wkc, i32 expectedWkc, inputs[inputBytes], outputs[outputBytes]. Versions 1 and 2 have no
+//     working counters, so their stride is 16 + inputBytes + outputBytes.
 
 const MAGIC = 0x4450_4d4d; // 'MMPD' as a little-endian u32 ('M','M','P','D')
-const SUPPORTED_FORMAT_VERSIONS = [1, 2];
+const SUPPORTED_FORMAT_VERSIONS = [1, 2, 3];
 
 /** One PDO-mapped object recorded in the dump header. */
 export interface MmpdPdoEntry {
@@ -75,8 +76,21 @@ export interface MmpdHeader {
 export interface MmpdRow {
   sequence: bigint;
   timestampNs: bigint;
+  /** Working counter of the cycle, or `null` in a file of version 1 or 2. */
+  wkc: number | null;
+  /**
+   * Working counter expected at that cycle, or `null` in a file of version 1 or 2. When `wkc` is
+   * lower, the inputs of a device can be those of an earlier cycle.
+   */
+  expectedWkc: number | null;
   inputs: Uint8Array;
   outputs: Uint8Array;
+}
+
+// Bytes of a row before its inputs: the sequence and the timestamp, and since version 3 the two
+// working counters.
+function rowHeaderBytes(formatVersion: number): number {
+  return formatVersion >= 3 ? 24 : 16;
 }
 
 const utf8 = new TextDecoder();
@@ -134,9 +148,14 @@ export class MmpdFile {
     return this.header.rowCount;
   }
 
-  /** Per-row byte stride: u64 sequence + u64 timestampNs + inputs + outputs. */
+  /** Bytes of a row before its inputs. */
+  private get rowHeaderBytes(): number {
+    return rowHeaderBytes(this.header.formatVersion);
+  }
+
+  /** Per-row byte stride: the row header (sequence, timestamp, working counters), inputs, outputs. */
   get rowStride(): number {
-    return 16 + this.header.inputBytes + this.header.outputBytes;
+    return this.rowHeaderBytes + this.header.inputBytes + this.header.outputBytes;
   }
 
   /**
@@ -145,11 +164,14 @@ export class MmpdFile {
    */
   rowAt(i: number): MmpdRow {
     const base = this.rowsStart + i * this.rowStride;
-    const inputsAt = base + 16;
+    const inputsAt = base + this.rowHeaderBytes;
+    const hasWkc = this.header.formatVersion >= 3;
     const outputsAt = inputsAt + this.header.inputBytes;
     return {
       sequence: this.dv.getBigUint64(base, true),
       timestampNs: this.dv.getBigUint64(base + 8, true),
+      wkc: hasWkc ? this.dv.getInt32(base + 16, true) : null,
+      expectedWkc: hasWkc ? this.dv.getInt32(base + 20, true) : null,
       inputs: this.u8.subarray(inputsAt, outputsAt),
       outputs: this.u8.subarray(outputsAt, outputsAt + this.header.outputBytes),
     };
@@ -168,6 +190,27 @@ export class MmpdFile {
   }
 
   /**
+   * Counts the rows whose working counter is below the expected one: the cycles that the bus did
+   * not fully answer. `null` in a file of version 1 or 2, which has no working counters.
+   *
+   * Over SPoE, a cycle whose new inputs arrive late repeats the old ones and still has the expected
+   * working counter, so 0 does not prove that every input is new.
+   */
+  shortWkcCycles(): number | null {
+    if (this.header.formatVersion < 3) {
+      return null;
+    }
+    let count = 0;
+    for (let i = 0; i < this.header.rowCount; i++) {
+      const base = this.rowsStart + i * this.rowStride;
+      if (this.dv.getInt32(base + 16, true) < this.dv.getInt32(base + 20, true)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
    * Decodes one entry's value for every row. Numeric types yield numbers (64-bit ints are coerced
    * to Number, lossy beyond 2^53); strings, undecodable (dataType 0), and unsupported types yield
    * null — so the result is always plottable.
@@ -176,7 +219,7 @@ export class MmpdFile {
     const out: (number | null)[] = new Array(this.header.rowCount);
     const reader = numericReader(entry.dataType);
     const byteAligned = entry.bitOffset % 8 === 0 && entry.bitLength % 8 === 0;
-    const regionStart = entry.isOutput ? 16 + this.header.inputBytes : 16;
+    const regionStart = this.rowHeaderBytes + (entry.isOutput ? this.header.inputBytes : 0);
 
     if (reader && byteAligned) {
       // Fast path: read straight from the buffer with no per-row allocation.
@@ -217,7 +260,7 @@ export function parseMmpd(data: ArrayBuffer | Uint8Array): MmpdFile {
   const formatVersion = dv.getUint16(4, true);
   if (!SUPPORTED_FORMAT_VERSIONS.includes(formatVersion)) {
     throw new Error(
-      `Unsupported .mmpd format version ${formatVersion} (expected ${SUPPORTED_FORMAT_VERSIONS.join(' or ')})`,
+      `Unsupported .mmpd format version ${formatVersion} (expected ${SUPPORTED_FORMAT_VERSIONS.join(', ')})`,
     );
   }
   const prefixBytes = formatVersion >= 2 ? 52 : 36;
@@ -272,7 +315,7 @@ export function parseMmpd(data: ArrayBuffer | Uint8Array): MmpdFile {
   }
 
   const rowsStart = cursor.offset;
-  const rowStride = 16 + header.inputBytes + header.outputBytes;
+  const rowStride = rowHeaderBytes(formatVersion) + header.inputBytes + header.outputBytes;
   const available = Math.floor((u8.byteLength - rowsStart) / rowStride);
   if (available < header.rowCount) {
     header.rowCount = Math.max(0, available);

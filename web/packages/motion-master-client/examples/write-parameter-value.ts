@@ -13,8 +13,8 @@
 // Opens the fieldbus driver, scans and moves the device to PREOP first when needed. A device in
 // SAFEOP or OP stays there.
 //
-//     pnpm example examples/write-parameter.ts --index 0x6060 --subindex 0 --value 8
-//     pnpm example examples/write-parameter.ts --index 0x6060 --subindex 0 --value 10 --slave 2
+//     pnpm example examples/write-parameter-value.ts --index 0x6060 --subindex 0 --value 8
+//     pnpm example examples/write-parameter-value.ts --index 0x6060 --subindex 0 --value 10 --slave 2
 
 import {
   AlState,
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   await client.init();
   await client.ensureState(AlState.PREOP, { positions: [slave] });
 
-  const before = (await client.api.readDeviceParameter(slave, index, subindex)).data;
+  const before = (await client.api.readDeviceParameterValue(slave, index, subindex)).data;
   let value: ParameterValue;
   try {
     value = convert(before.value, before.dataTypeName, text);
@@ -68,7 +68,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const after = await client.writeValue<ParameterValue>(slave, { index, subindex }, value);
+  const after = await client.writeParameterValue<ParameterValue>(slave, { index, subindex }, value);
   console.log(
     `slave ${slave} ${objectAddressText(index, subindex)} ${before.name} ` +
       `(${before.dataTypeName}): ${JSON.stringify(before.value)} -> ${JSON.stringify(after)}`,

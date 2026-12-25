@@ -42,4 +42,35 @@ TEST(GameLoopCycleGate, RunsNoTaskWhileTheBusIsNotActivated) {
   EXPECT_EQ(task.calls.load(), 0U) << "no task may run while no process image is published";
 }
 
+TEST(GameLoopPeriod, HealthCountsOnlyTheNewPeriodOnceTheChangeIsApplied) {
+  mm::node::DeviceManager deviceManager;
+  GameLoop loop(deviceManager, std::chrono::microseconds(1000));
+  std::thread runner([&loop] { loop.run(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const GameLoopHealth before = loop.health();
+
+  // Long enough that few cycles of it fit in the time between the wait and the reading.
+  loop.setPeriod(std::chrono::microseconds(50000));
+  const bool applied = loop.waitForPeriodChange(std::chrono::seconds(2));
+  const GameLoopHealth after = loop.health();
+  loop.stop();
+  runner.join();
+
+  ASSERT_TRUE(applied);
+  EXPECT_EQ(before.periodUs, 1000U);
+  EXPECT_EQ(after.periodUs, 50000U);
+  // Cycles and skips together grow with the time that passed, also on a slow host.
+  EXPECT_GT(before.executedCycles + before.skippedCycles, 50U);
+  EXPECT_LT(after.executedCycles + after.skippedCycles, 20U);
+}
+
+TEST(GameLoopPeriod, ALoopThatDoesNotRunReportsThePeriodAsNotApplied) {
+  mm::node::DeviceManager deviceManager;
+  GameLoop loop(deviceManager, std::chrono::microseconds(1000));
+  EXPECT_TRUE(loop.waitForPeriodChange(std::chrono::milliseconds(0)));
+  loop.setPeriod(std::chrono::microseconds(2000));
+  EXPECT_FALSE(loop.waitForPeriodChange(std::chrono::milliseconds(20)));
+  EXPECT_EQ(loop.health().periodUs, 1000U);
+}
+
 }  // namespace

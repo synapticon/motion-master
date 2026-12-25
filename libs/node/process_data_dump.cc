@@ -68,34 +68,44 @@ void writeHeader(std::ostream& o, const DumpHeader& header, uint64_t startSeq) {
 
 }  // namespace
 
-std::expected<uint64_t, std::string> writeProcessDataDump(std::ostream& out,
+std::expected<DumpRows, std::string> writeProcessDataDump(std::ostream& out,
                                                           const DumpHeader& header,
                                                           uint64_t startSeq, uint64_t endSeq,
                                                           const DumpRecordReader& read) {
   writeHeader(out, header, startSeq);
 
-  uint64_t written = 0;
+  DumpRows rows{.count = 0, .firstSequence = startSeq};
   ProcessDataRing::Record rec;
   for (uint64_t seq = startSeq; seq < endSeq; ++seq) {
     if (!read(seq, rec)) {
       continue;  // lapped or torn — skip; the per-row sequence makes the gap self-describing
     }
+    if (rows.count == 0) {
+      rows.firstSequence = rec.seq;
+    }
     putLE<uint64_t>(out, rec.seq);
     putLE<uint64_t>(out, rec.timestampNs);
+    putLE<int32_t>(out, rec.wkc);
+    putLE<int32_t>(out, rec.expectedWkc);
     putRegion(out, rec.inputs, header.inputBytes);
     putRegion(out, rec.outputs, header.outputBytes);
-    ++written;
+    ++rows.count;
   }
 
-  // Patch the real row count into the fixed prefix slot now that it is known.
-  out.seekp(kDumpRowCountOffset, std::ios::beg);
-  putLE<uint64_t>(out, written);
+  // The loop overwrites the oldest cycles of a full ring while the dump is made, so the rows can
+  // start later than the span. Patch what is known only now: the flags, the first sequence and the
+  // row count.
+  const bool lostStart = header.span.fromNs && rows.firstSequence != startSeq;
+  out.seekp(kDumpFlagsOffset, std::ios::beg);
+  putLE<uint16_t>(out, lostStart ? header.flags | kDumpFlagIncompleteStart : header.flags);
+  putLE<uint64_t>(out, rows.firstSequence);
+  putLE<uint64_t>(out, rows.count);
   out.seekp(0, std::ios::end);
 
   if (!out.good()) {
     return std::unexpected("failed to write process-data dump (stream error)");
   }
-  return written;
+  return rows;
 }
 
 }  // namespace mm::node

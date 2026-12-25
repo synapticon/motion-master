@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -74,6 +75,8 @@ class SdoFakeDriver : public FieldbusDriver {
   std::vector<Write> writes;
   /// (index, subindex) pairs whose download must fail.
   std::set<uint32_t> failWrites;
+  /// The error of a download that must fail.
+  std::string failWriteError = "simulated write failure";
   /// Object dictionary entries returned by readObjectDictionary().
   std::vector<OdEntry> ods;
   /// Entries the enumeration asked for and never got. Above zero, @c ods is short by that many.
@@ -149,7 +152,7 @@ class SdoFakeDriver : public FieldbusDriver {
     }
     writes.push_back({index, subindex, std::vector<uint8_t>(data.begin(), data.end())});
     if (failWrites.contains(key(index, subindex))) {
-      return std::unexpected("simulated write failure");
+      return std::unexpected(failWriteError);
     }
     return {};
   }
@@ -465,7 +468,7 @@ TEST(DeviceReadParameterValues, RefreshesEveryReadableValueInPlace) {
   driver.programRead(0x6065, 0x00, u32le(16));
   driver.programRead(0x6066, 0x00, u32le(32));
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   const auto b = device.parameter(0x6066, 0x00);
@@ -483,10 +486,10 @@ TEST(DeviceReadParameterValues, SkipsWriteOnlyObjects) {
   Device device(1, driver);
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/false).has_value());
   driver.state = kPreOp;
-  // An SDO upload would be answered, but the object is write-only — readParameterValues must not
+  // An SDO upload would be answered, but the object is write-only — readAllParameterValues must not
   // attempt it. (No programRead, so any upload would also error; the skip keeps the call clean.)
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto p = device.parameter(0x6040, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -504,7 +507,7 @@ TEST(DeviceReadParameterValues, SucceedsDespiteAPerEntryReadFailure) {
   // 0x6066 has no programmed response → its upload errors. Best-effort: the sweep still succeeds
   // and the readable sibling is refreshed.
 
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto a = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(a.has_value());
@@ -557,10 +560,10 @@ TEST(DeviceReadParameterValues, FailedReadMarksAnEarlierValueStale) {
   Device device = deviceWithU32Param(driver);
   driver.state = kPreOp;
   driver.programRead(0x6065, 0x00, u32le(16));
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   driver.reads.clear();
-  ASSERT_TRUE(device.readParameterValues().has_value());
+  ASSERT_TRUE(device.readAllParameterValues().has_value());
 
   const auto p = device.parameter(0x6065, 0x00);
   ASSERT_TRUE(p.has_value());
@@ -647,7 +650,7 @@ TEST(DeviceReadParameterValues, ADeviceWithoutParametersReadsNothing) {
   SdoFakeDriver driver;
   driver.state = kPreOp;
   Device device(1, driver);
-  EXPECT_TRUE(device.readParameterValues().has_value());
+  EXPECT_TRUE(device.readAllParameterValues().has_value());
   EXPECT_EQ(driver.perSubReads.load(), 0);
 }
 
@@ -661,7 +664,7 @@ TEST(DeviceReadParameterValues, ACoeDeviceWithoutAMailboxIsRefused) {
 
   for (const AlState state : {AlState::Init, AlState::Boot}) {
     driver.state = static_cast<uint16_t>(state);
-    const auto r = device.readParameterValues();
+    const auto r = device.readAllParameterValues();
     ASSERT_FALSE(r.has_value());
     EXPECT_EQ(r.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
     EXPECT_NE(r.error().message.find("PREOP"), std::string::npos);
@@ -758,7 +761,7 @@ TEST(DeviceInitParameters, AsksOnceThenStopsAskingForEntriesTheDeviceDoesNotHold
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
                   .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 5);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->syncState, SyncState::Unknown);
@@ -784,7 +787,7 @@ TEST(DeviceInitParameters, KeepsReadingDeclaredEntriesOnADeviceThatServesThem) {
   ASSERT_TRUE(enumerateInPreOp(driver, device, /*readValues=*/true, /*useCompleteAccess=*/false)
                   .has_value());
   driver.perSubReads = 0;
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_EQ(driver.perSubReads, 6);
   EXPECT_EQ(device.parameter(0x1600, 0x02)->currentValue(),
@@ -881,7 +884,7 @@ TEST(DeviceReadParameterValues, UsesCompleteAccessForMultiSubObjects) {
   driver.programRead(0x6060, 0x00, u32le(7));
   driver.perSubReads = 0;
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/true).has_value());
 
   // The record was read with one CA upload; only the VAR used a per-subindex read.
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));
@@ -904,7 +907,7 @@ TEST(DeviceReadParameterValues, FallsBackToPerSubindexWhenCompleteAccessUnsuppor
   driver.programRead(0x1600, 0x00, {2});
   driver.programRead(0x1600, 0x01, u32le(0x1234));
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/true).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/true).has_value());
 
   EXPECT_EQ(driver.completeReadIndices, (std::vector<uint16_t>{0x1600}));  // probed once
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x1234}});
@@ -922,7 +925,7 @@ TEST(DeviceReadParameterValues, DisabledFlagForcesPerSubindexReads) {
   driver.programRead(0x1600, 0x00, {1});
   driver.programRead(0x1600, 0x01, u32le(0x4444));
 
-  ASSERT_TRUE(device.readParameterValues(/*useCompleteAccess=*/false).has_value());
+  ASSERT_TRUE(device.readAllParameterValues(/*useCompleteAccess=*/false).has_value());
 
   EXPECT_TRUE(driver.completeReadIndices.empty());  // CA never attempted
   EXPECT_EQ(device.parameter(0x1600, 0x01)->currentValue(), DeviceParameterValue{uint32_t{0x4444}});
@@ -1174,18 +1177,18 @@ void programCia402Mapping(SdoFakeDriver& driver) {
 // flags) followed by one 8-byte entry (index, subindex, entryNameIdx, dataType, bitLen, flags).
 // This is the shape a simple I/O terminal uses — an EL2008 gives each channel its own 1-bit PDO.
 std::vector<uint8_t> siiPdo1(uint16_t pdoIndex, uint16_t entryIndex, uint8_t subindex, uint8_t bits,
-                             uint8_t dataType = 0) {
+                             uint8_t dataType = 0, uint8_t syncManager = 0) {
   std::vector<uint8_t> b;
   const auto push16 = [&](uint16_t v) {
     b.push_back(static_cast<uint8_t>(v));
     b.push_back(static_cast<uint8_t>(v >> 8));
   };
   push16(pdoIndex);
-  b.push_back(1);  // nEntry
-  b.push_back(0);  // syncM — irrelevant here: direction is split by category, not SM index
-  b.push_back(0);  // synchronization
-  b.push_back(0);  // nameIdx
-  push16(0);       // flags
+  b.push_back(1);            // nEntry
+  b.push_back(syncManager);  // direction is split by category, not by this number
+  b.push_back(0);            // synchronization
+  b.push_back(0);            // nameIdx
+  push16(0);                 // flags
   push16(entryIndex);
   b.push_back(subindex);
   b.push_back(0);         // entryNameIdx
@@ -1246,7 +1249,12 @@ TEST(DeviceReadFlatPdoMapping, BuildsEntriesWithAccumulatedBitOffsets) {
 }
 
 TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
-  SdoFakeDriver driver;  // nothing programmed — 0x1C12/0x1C13 reads fail
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.reads[SdoFakeDriver::key(0x1C12, 0x00)] =
+      std::unexpected("SDOread slave 1 0x1C12:00 failed (SDO abort 0x06020000)");
+  driver.reads[SdoFakeDriver::key(0x1C13, 0x00)] =
+      std::unexpected("SDOread slave 1 0x1C13:00 failed (SDO abort 0x06020000)");
   Device device(1, driver);
 
   ASSERT_TRUE(device.readFlatPdoMapping().has_value());
@@ -1254,6 +1262,56 @@ TEST(DeviceReadFlatPdoMapping, AbsentAssignmentObjectYieldsEmptyMapping) {
   EXPECT_TRUE(device.flatPdoMapping().inputs.empty());
   EXPECT_EQ(device.flatPdoMapping().outputBits, 0u);
   EXPECT_EQ(device.flatPdoMapping().inputBits, 0u);
+}
+
+TEST(DeviceReadFlatPdoMapping, UnansweredAssignmentCountIsAnError) {
+  // A read with no answer says nothing about the mapping. An empty mapping in its place would
+  // publish a process image without the objects that the drive exchanges.
+  for (const uint16_t assignment : {uint16_t{0x1C12}, uint16_t{0x1C13}}) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    programCia402Mapping(driver);
+    Device device(1, driver);
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+
+    driver.reads[SdoFakeDriver::key(assignment, 0x00)] =
+        std::unexpected("SDOread slave 1 failed (no response — mailbox timeout)");
+    const auto flat = device.readFlatPdoMapping();
+    ASSERT_FALSE(flat.has_value());
+    EXPECT_NE(flat.error().find(std::format("0x{:04X}:00", assignment)), std::string::npos)
+        << flat.error();
+    const auto mapping = device.readPdoMapping();
+    ASSERT_FALSE(mapping.has_value());
+    EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kFailed);
+    // The mapping of the read before stays.
+    EXPECT_EQ(device.flatPdoMapping().outputs.size(), 3u);
+    EXPECT_EQ(device.flatPdoMapping().inputs.size(), 3u);
+  }
+}
+
+TEST(DeviceReadFlatPdoMapping, DeviceWithoutMailboxContributesNothing) {
+  // A re-map reads every device on the bus, so one device in INIT or BOOT must not fail it.
+  for (const uint16_t state : {uint16_t{0x01}, uint16_t{0x03}}) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    programCia402Mapping(driver);
+    Device device(1, driver);
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+    ASSERT_EQ(device.flatPdoMapping().outputs.size(), 3u);
+
+    driver.state = state;
+    const int readsBefore = driver.perSubReads;
+    ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+    EXPECT_TRUE(device.flatPdoMapping().outputs.empty());
+    EXPECT_TRUE(device.flatPdoMapping().inputs.empty());
+    EXPECT_EQ(device.flatPdoMapping().outputBits, 0u);
+    EXPECT_EQ(driver.perSubReads, readsBefore);
+    // A caller that asks for the mapping itself gets the reason instead.
+    const auto mapping = device.readPdoMapping();
+    ASSERT_FALSE(mapping.has_value());
+    EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kNoMailbox);
+    EXPECT_EQ(driver.perSubReads, readsBefore);
+  }
 }
 
 TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
@@ -1269,11 +1327,11 @@ TEST(DeviceReadFlatPdoMapping, UnreadableMappingObjectIsAnError) {
   EXPECT_NE(result.error().find("1600"), std::string::npos);
 }
 
-TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
+TEST(DeviceReadFlatPdoMapping, AlignmentPdoWithoutAnObjectHasNoEntries) {
   // A TwinCAT-style alignment-padding PDO (0x1701) is assigned in the last slot but is not
   // implemented in the device's CoE dictionary, so uploading its subindex 0 aborts with
-  // "object does not exist" (0x06020000). readFlatPdoMapping must treat it as padding and skip it,
-  // not fail the whole map — the real 0x1600 entries must come through unchanged.
+  // "object does not exist" (0x06020000). That must not fail the whole map: the PDO has no entries,
+  // and the real 0x1600 entries must come through unchanged.
   SdoFakeDriver driver;
   driver.state = kPreOp;
   programCia402Mapping(driver);
@@ -1291,6 +1349,20 @@ TEST(DeviceReadFlatPdoMapping, TrailingAlignmentPaddingPdoIsSkipped) {
   EXPECT_EQ(m.outputs[0].index, 0x6040);
   EXPECT_EQ(m.outputs[2].index, 0x607A);
   EXPECT_EQ(m.outputBits, 56u);
+
+  // The grouped mapping keeps the PDO, so that a write of it keeps the assignment.
+  const auto grouped = device.readPdoMapping();
+  ASSERT_TRUE(grouped.has_value()) << grouped.error();
+  ASSERT_EQ(grouped->outputs.size(), 2u);
+  EXPECT_EQ(grouped->outputs[1].pdoIndex, 0x1701);
+  EXPECT_TRUE(grouped->outputs[1].entries.empty());
+
+  ASSERT_TRUE(device.writePdoMapping(*grouped).has_value());
+  const auto assigned = std::ranges::find_if(driver.writes, [](const SdoFakeDriver::Write& w) {
+    return w.index == 0x1C12 && w.subindex == 2;
+  });
+  ASSERT_NE(assigned, driver.writes.end());
+  EXPECT_EQ(assigned->data, u16le(0x1701));
 }
 
 TEST(DeviceReadFlatPdoMapping, MaxAssignmentCountTerminates) {
@@ -1298,6 +1370,8 @@ TEST(DeviceReadFlatPdoMapping, MaxAssignmentCountTerminates) {
   // With a `uint8_t i` the guard `i <= 255` is permanently true and i wraps 255->0; the
   // widened counter iterates exactly 255 (here all-unused) slots and then terminates.
   SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.programRead(0x1C13, 0x00, u8le(0));
   driver.programRead(0x1C12, 0x00, u8le(255));
   for (unsigned s = 1; s <= 255; ++s) {
     driver.programRead(0x1C12, static_cast<uint8_t>(s), u16le(0));  // unused assignment slot
@@ -1360,6 +1434,73 @@ TEST(DeviceReadFlatPdoMapping, SiiTxPdoCategoryMapsToInputs) {
   EXPECT_EQ(m.inputBits, 8u);
 }
 
+TEST(DeviceReadFlatPdoMapping, SiiPdoWithoutSyncManagerIsSkipped) {
+  // The SII lists a PDO that the slave supports and does not exchange. It sits between two PDOs
+  // that the slave does exchange, so its bits must not move the offset of the second one.
+  SdoFakeDriver driver;
+  driver.protocols = 0;
+  std::vector<uint8_t> txCat = siiPdo1(0x1A00, 0x6000, 0x01, 8, 0, 3);
+  for (const auto& pdo :
+       {siiPdo1(0x1A01, 0x6010, 0x01, 16, 0, 0xFF), siiPdo1(0x1A02, 0x6020, 0x01, 8, 0, 3)}) {
+    txCat.insert(txCat.end(), pdo.begin(), pdo.end());
+  }
+  driver.sii = buildSii({{50, txCat}});
+  Device device(1, driver);
+
+  ASSERT_TRUE(device.readFlatPdoMapping().has_value());
+  const auto& m = device.flatPdoMapping();
+  ASSERT_EQ(m.inputs.size(), 2u);
+  EXPECT_EQ(m.inputs[0].index, 0x6000);
+  EXPECT_EQ(m.inputs[1].index, 0x6020);
+  EXPECT_EQ(m.inputs[1].bitOffset, 8u);
+  EXPECT_EQ(m.inputBits, 16u);
+}
+
+TEST(DeviceReadPdoMapping, SaysThatACoeMappingComesFromTheObjectDictionary) {
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402Mapping(driver);
+  Device device(1, driver);
+
+  const auto mapping = device.readPdoMapping();
+  ASSERT_TRUE(mapping.has_value()) << mapping.error();
+  EXPECT_EQ(nlohmann::json(*mapping).at("origin"), "objectDictionary");
+}
+
+TEST(DeviceReadPdoMapping, GroupsTheSiiMappingOfADeviceWithoutCoe) {
+  // The SII needs no mailbox, so the mapping reads in INIT, and no SDO goes out.
+  SdoFakeDriver driver;
+  driver.protocols = 0;
+  driver.state = 0x01;
+  std::vector<uint8_t> rxCat = siiPdo1(0x1600, 0x7000, 0x01, 1);
+  const auto second = siiPdo1(0x1601, 0x7010, 0x01, 1);
+  rxCat.insert(rxCat.end(), second.begin(), second.end());
+  driver.sii = buildSii({{51, rxCat}, {50, siiPdo1(0x1A00, 0x6000, 0x01, 8)}});
+  Device device(1, driver);
+
+  const auto mapping = device.readPdoMapping();
+  ASSERT_TRUE(mapping.has_value()) << mapping.error();
+  EXPECT_EQ(nlohmann::json(*mapping).at("origin"), "sii");
+  ASSERT_EQ(mapping->outputs.size(), 2u);
+  EXPECT_EQ(mapping->outputs[0].pdoIndex, 0x1600);
+  EXPECT_EQ(mapping->outputs[1].pdoIndex, 0x1601);
+  ASSERT_EQ(mapping->outputs[1].entries.size(), 1u);
+  EXPECT_EQ(mapping->outputs[1].entries[0].index, 0x7010);
+  EXPECT_EQ(mapping->outputs[1].entries[0].bitOffset, 1u);
+  ASSERT_EQ(mapping->inputs.size(), 1u);
+  EXPECT_EQ(mapping->inputs[0].pdoIndex, 0x1A00);
+  EXPECT_EQ(driver.perSubReads, 0);
+}
+
+TEST(DeviceReadPdoMapping, ReportsAnSiiThatCannotBeRead) {
+  SdoFakeDriver driver;
+  driver.protocols = 0;  // no SII programmed, so the read fails
+  Device device(1, driver);
+  const auto mapping = device.readPdoMapping();
+  ASSERT_FALSE(mapping.has_value());
+  EXPECT_EQ(mapping.error().kind, mm::node::MailboxErrorKind::kFailed);
+}
+
 TEST(DeviceReadFlatPdoMapping, NoCoeSlaveWithoutPdoCategoriesYieldsEmptyMapping) {
   // An EK1100-style coupler: no CoE mailbox and no PDO categories in SII at all → no process data.
   // The SII path succeeds with an empty mapping, so buildProcessImage skips the device.
@@ -1377,8 +1518,11 @@ TEST(DeviceReadFlatPdoMapping, CoeSlaveWithEmptyAssignmentDoesNotFallBackToSii) 
   // A CoE drive that assigns no PDOs must report an empty mapping — never silently adopt its SII
   // defaults. The SII here *would* yield an output, but supportsCoe() being true must ignore it.
   SdoFakeDriver driver;  // protocols defaults to CoE
+  driver.state = kPreOp;
+  driver.programRead(0x1C12, 0x00, u8le(0));
+  driver.programRead(0x1C13, 0x00, u8le(0));
   driver.sii = buildSii({{51, siiPdo1(0x1600, 0x7000, 0x01, 8)}});
-  Device device(1, driver);  // 0x1C12/0x1C13 unprogrammed → empty CoE assignment
+  Device device(1, driver);
 
   ASSERT_TRUE(device.readFlatPdoMapping().has_value());
   EXPECT_TRUE(device.flatPdoMapping().outputs.empty());
@@ -1520,7 +1664,12 @@ TEST(DeviceWriteFlatPdoMapping, EmitsCoeSequenceInOrder) {
   programCia402ReadBack(driver);
   Device device(1, driver);
 
-  ASSERT_TRUE(device.writePdoMapping(cia402Request()).has_value());
+  const auto written = device.writePdoMapping(cia402Request());
+  ASSERT_TRUE(written.has_value()) << written.error();
+  // The answer is the mapping read back, which carries the offsets that the request does not.
+  ASSERT_EQ(written->outputs.size(), 1u);
+  ASSERT_EQ(written->outputs[0].entries.size(), 2u);
+  EXPECT_EQ(written->outputs[0].entries[1].bitOffset, 16u);
 
   // 14 writes: for each direction — clear assignment, clear/fill/count the mapping object, then
   // assign the object and write the assignment count. No retry, so exactly one pass.
@@ -1556,8 +1705,23 @@ TEST(DeviceWriteFlatPdoMapping, RejectsWhenNotPreOp) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("PREOP"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kNotPreOp);
+  EXPECT_NE(result.error().message.find("PREOP"), std::string::npos);
   EXPECT_TRUE(driver.writes.empty());  // guarded before any SDO write
+}
+
+TEST(DeviceWriteFlatPdoMapping, RejectsADeviceWithoutCoeInEveryState) {
+  for (const uint16_t state : {uint16_t{0x01}, kPreOp, uint16_t{0x04}}) {
+    SdoFakeDriver driver;
+    driver.protocols = 0;
+    driver.state = state;
+    Device device(1, driver);
+
+    const auto result = device.writePdoMapping(cia402Request());
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFixedMapping);
+    EXPECT_TRUE(driver.writes.empty());
+  }
 }
 
 TEST(DeviceWriteFlatPdoMapping, EmptyDirectionClearsAssignment) {
@@ -1594,7 +1758,8 @@ TEST(DeviceWriteFlatPdoMapping, RetriesThenFailsOnPersistentWriteError) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("after 3 attempts"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(result.error().message.find("after 3 attempts"), std::string::npos);
   // Each attempt reaches the failing 0x1600:01 write: clear SM2, clear 0x1600 count, then the
   // entry.
   int failingWrites = 0;
@@ -1604,6 +1769,39 @@ TEST(DeviceWriteFlatPdoMapping, RetriesThenFailsOnPersistentWriteError) {
     }
   }
   EXPECT_EQ(failingWrites, 3);
+}
+
+TEST(DeviceWriteFlatPdoMapping, AssignsAPdoWithFixedEntries) {
+  // The safety PDOs of a Circulo with a Safe Motion Module are read-only. The abort is as
+  // SoemFieldbusDriver::writeSdo formats it.
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402ReadBack(driver);
+  driver.failWrites = {SdoFakeDriver::key(0x1600, 0x00), SdoFakeDriver::key(0x1600, 0x01)};
+  driver.failWriteError =
+      "SDOwrite slave 1 0x1600:00 failed (SDO abort 0x06010002: Attempt to write a read-only "
+      "object)";
+  Device device(1, driver);
+
+  const auto written = device.writePdoMapping(cia402Request());
+  ASSERT_TRUE(written.has_value()) << written.error();
+  const auto wrote = [&driver](uint16_t index, uint8_t subindex) {
+    return std::ranges::count_if(driver.writes, [&](const SdoFakeDriver::Write& w) {
+      return w.index == index && w.subindex == subindex;
+    });
+  };
+  EXPECT_EQ(wrote(0x1600, 0x01), 0);  // its entries are left alone
+  EXPECT_EQ(wrote(0x1C12, 0x01), 1);  // and it is assigned, in one attempt
+
+  // A request for other entries fails, because the device keeps its own.
+  auto other = cia402Request();
+  other.outputs[0].entries.pop_back();
+  const auto refused = device.writePdoMapping(other);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(refused.error().message.find("output PDO 0x1600: requested 1 entries"),
+            std::string::npos)
+      << refused.error();
 }
 
 TEST(DeviceWriteFlatPdoMapping, ReadBackMismatchFails) {
@@ -1618,7 +1816,61 @@ TEST(DeviceWriteFlatPdoMapping, ReadBackMismatchFails) {
 
   auto result = device.writePdoMapping(cia402Request());
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("output mapping entry 1"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kFailed);
+  EXPECT_NE(result.error().message.find("output PDO 0x1600 entry 2"), std::string::npos)
+      << result.error();
+}
+
+TEST(DeviceWriteFlatPdoMapping, ReadBackOfAnotherPdoFails) {
+  // The device reports the requested entries, but in another PDO than the request names.
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  programCia402ReadBack(driver);
+  driver.programRead(0x1C12, 0x01, u16le(0x1601));
+  driver.programRead(0x1601, 0x00, u8le(2));
+  driver.programRead(0x1601, 0x01, pdoEntry(0x6040, 0x00, 16));
+  driver.programRead(0x1601, 0x02, pdoEntry(0x607A, 0x00, 32));
+  Device device(1, driver);
+
+  const auto result = device.writePdoMapping(cia402Request());
+  ASSERT_FALSE(result.has_value());
+  EXPECT_NE(result.error().message.find("requested 0x1600, but the device reports 0x1601"),
+            std::string::npos)
+      << result.error();
+}
+
+TEST(DeviceWriteFlatPdoMapping, RejectsAnIndexThatIsNoPdoOfItsDirection) {
+  // 0x607A is the target position, and each direction refuses the PDOs of the other one.
+  const std::vector<std::pair<uint16_t, uint16_t>> refused = {
+      {0x607A, 0x1A00}, {0x1A00, 0x1A00}, {0x15FF, 0x1A00}, {0x1800, 0x1A00},
+      {0x1600, 0x1600}, {0x1600, 0x19FF}, {0x1600, 0x1C00}, {0x0000, 0x1A00},
+  };
+  for (const auto& [output, input] : refused) {
+    SdoFakeDriver driver;
+    driver.state = kPreOp;
+    Device device(1, driver);
+    const auto result =
+        device.writePdoMapping({.outputs = {{output, {}}}, .inputs = {{input, {}}}});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kInvalidMapping)
+        << result.error();
+    EXPECT_TRUE(driver.writes.empty());
+  }
+}
+
+TEST(DeviceWriteFlatPdoMapping, AcceptsTheLastPdoOfEachDirection) {
+  SdoFakeDriver driver;
+  driver.state = kPreOp;
+  driver.programRead(0x1C12, 0x00, u8le(1));
+  driver.programRead(0x1C12, 0x01, u16le(0x17FF));
+  driver.programRead(0x17FF, 0x00, u8le(0));
+  driver.programRead(0x1C13, 0x00, u8le(1));
+  driver.programRead(0x1C13, 0x01, u16le(0x1BFF));
+  driver.programRead(0x1BFF, 0x00, u8le(0));
+  Device device(1, driver);
+
+  const auto result = device.writePdoMapping({.outputs = {{0x17FF, {}}}, .inputs = {{0x1BFF, {}}}});
+  EXPECT_TRUE(result.has_value()) << result.error();
 }
 
 TEST(DeviceWriteFlatPdoMapping, TooManyEntriesRejected) {
@@ -1633,7 +1885,8 @@ TEST(DeviceWriteFlatPdoMapping, TooManyEntriesRejected) {
 
   auto result = device.writePdoMapping(m);
   ASSERT_FALSE(result.has_value());
-  EXPECT_NE(result.error().find("too many"), std::string::npos);
+  EXPECT_EQ(result.error().kind, mm::node::PdoMappingError::Kind::kInvalidMapping);
+  EXPECT_NE(result.error().message.find("too many"), std::string::npos);
   EXPECT_TRUE(driver.writes.empty());  // rejected before any write
 }
 

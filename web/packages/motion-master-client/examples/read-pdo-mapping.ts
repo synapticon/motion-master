@@ -5,6 +5,9 @@
 // its bit offset from the start of the outputs or the inputs of the device, its bit length and its
 // name. --output also saves the mapping as JSON, in the shape that write-pdo-mapping.ts takes.
 //
+// A device without CoE, such as an I/O terminal, has no object dictionary. The server reads its fixed
+// mapping from the SII, and that mapping cannot be written.
+//
 // Opens the fieldbus driver, scans and moves the device to PREOP first when needed. A device in
 // SAFEOP or OP stays there.
 //
@@ -45,6 +48,7 @@ async function main(): Promise<void> {
     console.log(`saved -> ${output}`);
   }
 
+  console.log(`origin: ${mapping.origin}`);
   for (const direction of ['outputs', 'inputs'] as const) {
     console.log(`${direction}:`);
     for (const pdo of mapping[direction]) {

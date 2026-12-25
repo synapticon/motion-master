@@ -1403,7 +1403,7 @@ paths:
   /api/devices/{slavePosition}/parameters/read:
     post:
       summary: Read the value of every parameter of a device, and keep the list
-      operationId: readDeviceParameterValues
+      operationId: readAllDeviceParameterValues
       description: >
         Reads the value of every readable entry in the parameter list of the
         device at `slavePosition`, and returns the list ordered by
@@ -1514,7 +1514,7 @@ paths:
   /api/devices/{slavePosition}/parameters/{index}/{subindex}:
     get:
       summary: Read a single parameter value (PDO-aware, with optional cache-only mode)
-      operationId: readDeviceParameter
+      operationId: readDeviceParameterValue
       description: >
         Reads one parameter of the device at `slavePosition`, and returns the whole
         `DeviceParameter`: the value with its definition and `syncState`.
@@ -1604,7 +1604,7 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Write a single parameter value (PDO-aware)
-      operationId: writeDeviceParameter
+      operationId: writeDeviceParameterValue
       description: >
         Writes one parameter of the device at `slavePosition`. The value is converted
         to the parameter's declared data type, then routed: staged into the process
@@ -1697,7 +1697,8 @@ paths:
         "409":
           description: >-
             The device is in INIT or BOOT and has no mailbox, so nothing is written. Bring
-            it to PREOP first.
+            it to PREOP first. Or the object is an output of an exchanging device, and SPoE is
+            in Monitor mode, where the PLC sends the outputs.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/registers/{address}:
@@ -1904,8 +1905,11 @@ paths:
         process-data watchdog time register (0x0420). The device's watchdog divider (0x0400) is
         left untouched (it is shared with the PDI watchdog), so the achieved timeout is rounded to
         that divider's tick base — the response reports the value actually programmed. A
-        `timeoutMs` of 0 disables the watchdog. The write persists across re-maps and re-scans
-        until the ESC reloads EEPROM (power cycle).
+        `timeoutMs` of 0 disables the watchdog, and the device may then stay in OP when its outputs
+        stop. The write persists across re-maps and re-scans until the ESC reloads EEPROM (power
+        cycle). A new timeout applies at once, but enable a disabled watchdog before the step to
+        OP: a SOMANET Circulo that enters OP with the watchdog disabled ignores it until the next
+        step from SAFEOP to OP.
       parameters:
         - name: slavePosition
           in: path
@@ -1962,10 +1966,10 @@ paths:
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/pdo-mapping:
     get:
-      summary: Read a device's PDO mapping grouped by object (CoE)
+      summary: Read a device's PDO mapping grouped by object
       operationId: getDevicePdoMapping
       description: >
-        Reads the PDO mapping of the slave at `slavePosition` over CoE, grouped by mapping object:
+        Reads the PDO mapping of the slave at `slavePosition`, grouped by mapping object:
         the sync-manager assignment (0x1C12 outputs / 0x1C13 inputs) and, for each assigned mapping
         object (0x16xx / 0x1Axx), its `pdoIndex` and ordered entries. `outputs` are RxPDO objects
         (master→slave), `inputs` are TxPDO objects (slave→master). Each entry carries its derived
@@ -1973,8 +1977,13 @@ paths:
         of the flat, whole-bus `GET /api/process-image`.
 
 
-        Reads fresh over SDO, so the device's mailbox must be active (PREOP, SAFEOP, or OP); a
-        device in INIT or BOOT yields 409.
+        The mapping of a device with CoE is read over SDO on every call, so the device must be in
+        PREOP, SAFEOP or OP. In INIT and BOOT it has no mailbox, and the answer is 409.
+
+
+        A device without CoE, such as an I/O terminal, has a fixed mapping in its SII EEPROM. It is
+        read from there in every AL state, and `origin` is then `sii`. Such a mapping cannot be
+        written.
       parameters:
         - name: slavePosition
           in: path
@@ -1999,12 +2008,12 @@ paths:
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":
-          description: The device's mailbox is not active (it is in INIT or BOOT)
+          description: The device has CoE and is in INIT or BOOT, where it has no mailbox
           headers:
             Server-Timing:
               $ref: "#/components/headers/ServerTiming"
         "500":
-          $ref: "#/components/responses/DriverError"
+          $ref: "#/components/responses/DriverErrorTimed"
     put:
       summary: Rewrite a device's PDO mapping (CoE)
       operationId: writeDevicePdoMapping
@@ -2019,14 +2028,22 @@ paths:
 
         **The device must be in PREOP.** The mapping and assignment objects are writable only in
         PREOP; in SAFEOP/OP the sync managers are active and the slave rejects the write, and
-        INIT/BOOT have no CoE mailbox. This is the "drop to PREOP, remap, climb back" flow: take
-        the device to PREOP (`POST /api/devices/state`), call this, then transition it back to
-        SAFEOP/OP — at which point the whole-bus process image is re-mapped from the new mapping.
+        INIT/BOOT have no CoE mailbox. Take the device to PREOP through INIT with
+        `POST /api/devices/state/restart`, call this, then transition it back to SAFEOP/OP with
+        `POST /api/devices/state/transition`. The step to SAFEOP maps the process image of the whole
+        bus again, from the new mapping. Do not step the device down from SAFEOP or OP to PREOP:
+        some firmware of the SOMANET Integro then refuses the write with SDO abort 0x08000000.
 
 
         The write follows the CoE ordering rule (clear assignment, rewrite each mapping object, then
-        re-assign), is read back and verified, and is retried a few times so a dropped mailbox frame
-        cannot leave the object dictionary half-configured. The response is the device's grouped
+        re-assign), and is read back and verified. A device can have a PDO with fixed entries, such
+        as the safety PDOs 0x1700 and 0x1B00 of a Circulo with a Safe Motion Module. Such a PDO can
+        be assigned, but a request with other entries for it answers 500.
+
+
+        The server makes up to 3 attempts. After a 500, the device can hold a part of the new
+        mapping, or no assignment at all. It stays in PREOP. Write a mapping again before the device
+        goes to SAFEOP. The response is the device's grouped
         read-back mapping (same shape as GET), whose `bitOffset` values are derived by the device
         (the request omits them). This endpoint does not itself change the AL state or re-map the
         process image.
@@ -2056,18 +2073,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/PdoMapping"
         "400":
-          description: slavePosition is not a valid integer, or the body is malformed or out of range
+          description: >
+            slavePosition is not a valid integer, the body is malformed or out of range, or the
+            device has no CoE, so its mapping is fixed. Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "404":
           $ref: "#/components/responses/NoDevice"
         "409":
-          description: >
-            The write was rejected — most often because the device is not in PREOP, but also a
-            malformed mapping the device aborted, or a read-back that did not match the request
+          description: The device is not in PREOP. Nothing was written.
           headers:
             Server-Timing:
               $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
         "500":
-          $ref: "#/components/responses/DriverErrorTimed"
+          description: >
+            The device refused a write or did not answer, or the mapping read back is not the
+            requested one, on each of 3 attempts. The device can hold a part of the new mapping.
+          headers:
+            Server-Timing:
+              $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
   /api/devices/{slavePosition}/cia402:
     get:
       summary: Read a device's CiA402 control snapshot
@@ -4387,6 +4421,125 @@ paths:
           description: The file is not an Ethernet pcap
         "404":
           description: No such file under `captures/`
+  /api/devices/parameters/read:
+    post:
+      summary: Read many parameters, of one or more devices
+      operationId: readDeviceParameterValues
+      description: >
+        Reads the parameters one after another, in the order of the list. Each one follows the
+        rules of `readDeviceParameterValue` with `source=auto`: a mapped object, on a device in SAFEOP or
+        OP, comes from the process data. Any other object is read with an SDO upload.
+
+
+        A read that is refused or fails does not stop the ones after it. The answer is 200 with one
+        result for each entry, so check the `error` of every result. The values are not from one
+        moment, because each SDO upload takes time. To record values of the same cycle, create a
+        monitoring.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              description: The parameters to read, each as `[slavePosition, index, subindex]`
+              items:
+                type: array
+                minItems: 3
+                maxItems: 3
+                description: >
+                  [slavePosition, index, subindex]. slavePosition and index are whole numbers from
+                  0 to 65535, and subindex from 0 to 255.
+                items:
+                  type: integer
+              example: [[1, 24676, 0], [2, 24676, 0]]
+      responses:
+        "200":
+          description: One result for each entry, in the order of the request
+          headers:
+            Server-Timing:
+              $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeviceParameterValueReadResult"
+        "400":
+          description: >-
+            The body is not an array of `[slavePosition, index, subindex]` entries, or a number is
+            out of range. Nothing is read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: No fieldbus driver is open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+  /api/devices/parameters/write:
+    post:
+      summary: Write many parameters, of one or more devices
+      operationId: writeDeviceParameterValues
+      description: >
+        Writes the values one after another, in the order of the list. Each one follows the rules
+        of `writeDeviceParameterValue`: an object that is output-mapped, on a device in SAFEOP or OP,
+        goes into the process data and is sent on every cycle from the next one on. Any other
+        object is written with an SDO download.
+
+
+        A value that is refused or fails does not stop the ones after it. The answer is 200 with
+        one result for each value, so check the `error` of every result.
+
+
+        The server keeps the order of the list and waits for each SDO download. Put the outputs
+        that belong together next to each other, because an SDO download between them delays the
+        ones after it. Outputs next to each other normally go out in the same cycle. When a cycle
+        starts while the server stores them, the rest go out one cycle later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              description: The values to write, each as `[slavePosition, index, subindex, value]`
+              items:
+                type: array
+                minItems: 4
+                maxItems: 4
+                description: >
+                  [slavePosition, index, subindex, value]. slavePosition and index are whole
+                  numbers from 0 to 65535, and subindex from 0 to 255. `ParameterValue` says which
+                  JSON type each data type uses.
+                items: {}
+              example: [[1, 24698, 0, 5000], [1, 24640, 0, 15]]
+      responses:
+        "200":
+          description: One result for each value, in the order of the request
+          headers:
+            Server-Timing:
+              $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeviceParameterValueWriteResult"
+        "400":
+          description: >-
+            The body is not an array of `[slavePosition, index, subindex, value]` entries, or a
+            number is out of range. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: No fieldbus driver is open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
   /api/devices/state:
     get:
       summary: Read current AL state for devices
@@ -4957,8 +5110,10 @@ paths:
       description: >-
         Returns the whole-bus process image: the byte sizes of each direction,
         the expected and last working counters and overall health, the number of
-        retained image generations (one per re-map since the last reset), and
-        every mapped object resolved to its absolute bit offset. While an image
+        retained image generations (one per map since the last scan or reset), and
+        every mapped object resolved to its absolute bit offset. Padding in a
+        mapping is left out, so the offsets can have gaps, and the lengths can
+        add up to less than the size of the image. While an image
         is live `configured` is true and the layout describes it. When no image
         is published (no device is in SAFEOP/OP) but at least one generation has
         been mapped, `configured` is false and the layout describes the most
@@ -5002,7 +5157,9 @@ paths:
                     example: 3
                   lastWkc:
                     type: integer
-                    description: Working counter from the most recent exchange (0 before any)
+                    description: >-
+                      Working counter from the most recent exchange. 0 before the first exchange
+                      of an image and after a scan or a reset. -1 when no frame came back.
                     example: 3
                   healthy:
                     type: boolean
@@ -5046,7 +5203,9 @@ paths:
                     example: 0
                   generations:
                     type: integer
-                    description: Number of process images retained since the last reset
+                    description: >-
+                      Number of process images retained since the last scan or reset. Each map
+                      adds one.
                     example: 1
                   outputs:
                     type: array
@@ -5063,13 +5222,15 @@ paths:
       summary: Inspect real-time game-loop health
       description: >-
         Returns a point-in-time snapshot of the RT cyclic loop: the configured
-        period and target rate, the cumulative achieved rate since start, the
+        period and target rate, the cumulative achieved rate, the
         executed- and skipped-cycle counters, per-cycle task-execution timing
         (last / worst / mean), and whether real-time scheduling was acquired.
         Skipped cycles accumulate whenever the loop cannot meet its period
         (common on non-RT hosts such as Windows userspace) — a steadily rising
         `skippedCycles`, or an `achievedHz` well below `targetHz`, means the
-        configured period is too aggressive for the hardware. Poll this endpoint
+        configured period is too aggressive for the hardware. The counters run
+        since the loop started or since the last change of the period with
+        `PUT /api/game-loop`. Poll this endpoint
         and diff `executedCycles`/`skippedCycles` against `timestampUs` to chart
         the instantaneous rate over time.
       operationId: getGameLoop
@@ -5080,12 +5241,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GameLoopHealth"
+        "501":
+          description: Game-loop health is not configured on this server
     put:
       summary: Change the real-time cycle period
       description: >-
         Retimes the running RT loop to a new cycle period, in microseconds. The
-        change takes effect within one cycle and is transient — it is not written
-        back to the config file, so a restart reverts to the configured
+        change takes effect within one cycle, and the answer comes after it. It is
+        transient — it is not written back to the config file, so a restart
+        reverts to the configured
         `gameLoop.periodUs`. Intended for tuning on hosts that cannot sustain the
         configured rate: if `skippedCycles` climbs steadily (common on Windows
         userspace), raise the period (e.g. from 1000 to 2000 µs) until the loop
@@ -5096,7 +5260,8 @@ paths:
         counters (`executedCycles`, `skippedCycles`, the `achievedHz` average, and
         `maxExecNs`/`avgExecNs`) reset so the snapshot reflects only the new
         period — letting you see straight away whether the change improved the
-        loop's health. Returns the updated health snapshot.
+        loop's health. The period that the loop already runs with changes nothing
+        and keeps the counters. Returns the updated health snapshot.
       operationId: setGameLoopPeriod
       requestBody:
         required: true
@@ -5110,7 +5275,8 @@ paths:
                   type: integer
                   format: int64
                   minimum: 1
-                  description: New cycle period in microseconds. Must be greater than 0.
+                  maximum: 1000000
+                  description: New cycle period in microseconds, at most one second.
                   example: 2000
       responses:
         "200":
@@ -5120,7 +5286,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/GameLoopHealth"
         "400":
-          description: Invalid period (e.g. missing/zero `periodUs` or malformed body)
+          description: The body has no `periodUs`, or it is not a whole number from 1 to 1000000
+        "500":
+          description: >-
+            The loop did not apply the period within 2 s, because it is stalled. It applies the
+            period when it runs again.
         "501":
           description: Game-loop control is not configured on this server
   /api/process-data/mark:
@@ -5221,7 +5391,8 @@ paths:
         oldest still in the ring up to the newest at the instant of the call, or only
         the cycles between `from` and `to` — to a
         `.mmpd` file and returns its path. Each cycle's full raw input and output
-        images, sequence, and epoch-nanosecond timestamp are written, with the
+        images, sequence, epoch-nanosecond timestamp, and working counter with the
+        expected one are written, with the
         process image (per-device identity and PDO object layout, including object
         names and data types where the object dictionary has been enumerated)
         embedded as a header, so the file decodes fully offline with no running
@@ -5232,7 +5403,9 @@ paths:
         configured `recorder.dumpDir`, created if absent; by default that is a
         `dumps` subdirectory of the user-cache root, so the written file is also
         reachable through the `/api/user-cache` endpoints — list it, download it,
-        or delete it there. Only the path is returned here. (Setting an explicit
+        or delete it there. The name is `dump-<UTC time>-<number>.mmpd`. The number
+        counts the dumps since the server started, so two dumps in the same second
+        get different names. Only the path is returned here. (Setting an explicit
         `recorder.dumpDir` outside the cache root opts out of that; the file is
         then only reachable from a shell on the server.)
       operationId: dumpProcessData
@@ -5270,7 +5443,7 @@ paths:
                   path:
                     type: string
                     description: Absolute path of the written .mmpd file
-                    example: /tmp/motion-master/dump-20260610T141530Z-300123.mmpd
+                    example: /tmp/motion-master/dump-20260610T141530Z-0.mmpd
                   rows:
                     type: integer
                     format: int64
@@ -5296,7 +5469,7 @@ paths:
         "409":
           description: >-
             Nothing to dump — no process image has ever been mapped, or the recorder
-            holds no cycle in the span — or the file could not be written.
+            holds no cycle in the span.
           content:
             application/json:
               schema:
@@ -5307,57 +5480,8 @@ paths:
                     type: string
                     description: Human-readable reason the dump could not be produced
                     example: "the recorder is empty — no cycles have been recorded yet"
-  /api/process-data/outputs:
-    post:
-      summary: Stage a batch of output values into the process image
-      operationId: stageProcessDataOutputs
-      description: >
-        Stages many output (RxPDO) objects at once — the "send all" action of the Process Data
-        page. Each value is converted to the object's declared data type and, when the object is
-        output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so
-        it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once,
-        sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a
-        batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each
-        object gets its own result, so the client can flag any object that was not cyclically
-        staged (unknown device, a value the data type cannot hold, object not output-mapped, or
-        bus not exchanging; in the last two cases the value is still written via SDO/cache, just
-        not cyclically driven). A value the data type cannot hold is refused in its own result
-        and nothing is written for it, by the same rule as `writeDeviceParameter`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: array
-              description: >
-                Objects to stage, each as `[slavePosition, index, subindex, value]` — the
-                monitoring `[devicePosition, index, subindex]` shape with the value appended.
-              items:
-                type: array
-                minItems: 4
-                maxItems: 4
-                description: >
-                  [slavePosition, index, subindex, value]. slavePosition and index are whole
-                  numbers from 0 to 65535, and subindex from 0 to 255.
-                items: {}
-              example: [[1, 24698, 0, 5000], [1, 24640, 0, 15]]
-      responses:
-        "200":
-          description: Per-object staging outcomes, in request order
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [results]
-                properties:
-                  results:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/OutputStageResult"
-        "400":
-          description: >
-            Invalid request — malformed body, an entry that is not a four-element array, a
-            non-integer id, or an unsupported value type.
+        "500":
+          description: The file could not be written, for example because the disk is full
           content:
             application/json:
               schema:
@@ -5366,6 +5490,7 @@ paths:
                 properties:
                   error:
                     type: string
+                    description: Human-readable reason the file could not be written
   /api/bus-config:
     get:
       summary: Inspect each slave's static EtherCAT Slave Controller configuration
@@ -6183,7 +6308,8 @@ components:
       description: >-
         Point-in-time health of the real-time game loop. Times are nanoseconds;
         rates are hertz. All fields are diagnostic (relaxed reads), not
-        synchronised.
+        synchronised. "Since start" means since the loop started or since its
+        period last changed.
       required:
         [periodUs, targetHz, achievedHz, executedCycles, skippedCycles,
          lastExecNs, maxExecNs, avgExecNs, schedFifo, memLocked, cpuAffinity,
@@ -6192,7 +6318,7 @@ components:
         periodUs:
           type: integer
           format: int64
-          description: Configured target cycle period, in microseconds
+          description: Cycle period that the loop runs with, in microseconds
           example: 1000
         targetHz:
           type: number
@@ -6203,9 +6329,9 @@ components:
           type: number
           format: double
           description: >-
-            Cumulative average rate since the loop started (executedCycles /
-            uptime), in hertz; 0 before the loop starts. Below targetHz means
-            the host cannot sustain the configured period.
+            Average rate since the loop started or its period last changed, in
+            hertz; 0 before the loop starts. Below targetHz means the host cannot
+            sustain the period.
           example: 999.56
         executedCycles:
           type: integer
@@ -6369,8 +6495,9 @@ components:
         running:
           type: boolean
           description: >
-            Live status register (0x0440 bit 0): true = the watchdog is counting, false = expired
-            or disabled. Meaningful only when enabled; it counts down only while process data flows.
+            True while the outputs arrive within the timeout. False when the watchdog has expired,
+            when no output has arrived yet, for example in PREOP after power-on, and when the
+            watchdog is disabled. Read from the status register (0x0440).
           example: true
         timeoutNs:
           type: integer
@@ -6458,9 +6585,11 @@ components:
       properties:
         pdoIndex:
           type: integer
-          minimum: 0
-          maximum: 65535
-          description: Mapping-object index (0x16xx RxPDO for outputs, 0x1Axx TxPDO for inputs)
+          minimum: 5632
+          maximum: 7167
+          description: >-
+            Index of the PDO: 0x1600 to 0x17FF for `outputs`, 0x1A00 to 0x1BFF for `inputs`. Any
+            other index answers 400.
           example: 5632
         entries:
           type: array
@@ -6515,16 +6644,28 @@ components:
           example: 5632
         entries:
           type: array
+          description: >-
+            Empty when the PDO maps nothing, and when the device assigns a PDO that it does not have
+            in its object dictionary, such as the alignment PDOs 0x1701 and 0x1B01 of a Circulo with
+            a Safe Motion Module. A mapping that is written back must keep such a PDO.
           items:
             $ref: "#/components/schemas/PdoMappingEntry"
     PdoMapping:
       type: object
-      required: [outputs, inputs]
+      required: [origin, outputs, inputs]
       description: >
         A device's PDO mapping grouped by mapping object — the read/write-back shape. `outputs` are
         RxPDO objects (0x1C12), `inputs` are TxPDO objects (0x1C13), each in sync-manager assignment
         order with its entries and derived bit offsets.
       properties:
+        origin:
+          type: string
+          enum: [objectDictionary, sii]
+          description: >-
+            Where the mapping was read. `objectDictionary` — over SDO, from the PDO assignment and
+            the mapping objects. `sii` — from the SII EEPROM of a device without CoE, whose mapping
+            is fixed.
+          example: "objectDictionary"
         outputs:
           type: array
           description: RxPDO objects (master→slave), in assignment order
@@ -8293,34 +8434,64 @@ components:
             `none` configures the drive and excites nothing. `plant-identification` arms the chirp
             itself.
           example: none
-    OutputStageResult:
+    DeviceParameterValueReadResult:
       type: object
-      required: [slavePosition, index, subindex, staged, error]
+      description: What became of one read. `error` is null when the value was read.
+      required: [slavePosition, index, subindex, value, error]
       properties:
         slavePosition:
           type: integer
-          description: 1-based bus position of the owning device (echoes the request)
+          description: 1-based bus position of the device, from the request
           example: 1
         index:
           type: integer
-          description: CoE object index (echoes the request)
+          description: CoE object index, from the request
+          example: 24676
+        subindex:
+          type: integer
+          description: CoE object subindex, from the request
+          example: 0
+        value:
+          description: The value, or null when it was not read
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ParameterValue"
+          example: 100000
+        error:
+          type: string
+          nullable: true
+          description: Why the value was not read, or null
+          example: null
+    DeviceParameterValueWriteResult:
+      type: object
+      description: What became of one value. Exactly one of `via` and `error` is not null.
+      required: [slavePosition, index, subindex, via, error]
+      properties:
+        slavePosition:
+          type: integer
+          description: 1-based bus position of the device, from the request
+          example: 1
+        index:
+          type: integer
+          description: CoE object index, from the request
           example: 24698
         subindex:
           type: integer
-          description: CoE object subindex (echoes the request)
+          description: CoE object subindex, from the request
           example: 0
-        staged:
-          type: boolean
+        via:
+          type: string
+          nullable: true
+          enum: [pdo, sdo, null]
           description: >-
-            True when the value landed in the published output image and will be sent on the next
-            exchange cycle
-          example: true
+            How the value reaches the device: `pdo`, in the process data from the next cycle on, or
+            `sdo`, with an SDO download that the device confirmed. Null when nothing was written.
+          example: pdo
         error:
           type: string
-          description: >-
-            Empty on success; otherwise why the object was not cyclically staged (unknown device,
-            coercion failure, object not output-mapped, or the bus not exchanging)
-          example: ""
+          nullable: true
+          description: Why the value was not written, or null
+          example: null
     SyncManagerConfig:
       type: object
       required: [index, physicalStart, length, flags, type, typeName]

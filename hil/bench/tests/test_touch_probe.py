@@ -51,7 +51,7 @@ def test_touch_probe_2_objects_exist_and_0x2212_is_gone(
     client.reset()
     client.init()
     client.restart(AlState.PREOP)
-    version = client.read_value(device.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
+    version = client.read_parameter_value(device.position, Profile.MANUFACTURER_SOFTWARE_VERSION)
     if _major_minor(version) < (5, 7):
         pytest.skip(f"device {device.position} runs {version}; the objects come with 5.7")
 

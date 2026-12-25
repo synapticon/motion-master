@@ -1,16 +1,14 @@
-// Read the value of every parameter of a device, and print the entries that were not read.
+// Read many parameters of one or more devices in one request (POST /api/devices/parameters/read).
 //
-// POST /api/devices/{slavePosition}/parameters/read reads the value of every entry of the parameter
-// list and keeps the list. A PDO-mapped entry comes from the process image while the device
-// exchanges process data, and every other entry is read by SDO. An entry that fails to read keeps
-// its value, and its syncState turns from synced to stale. An entry that was never read is unknown.
+// Each argument is SLAVE:INDEX:SUBINDEX. The server takes a value from the process data when the
+// object is mapped and the device exchanges process data, and reads it with an SDO read otherwise. The
+// program prints one line for each parameter, and ends with exit code 1 when one was not read.
 //
-// Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
-// mailbox is live from PREOP up. A device in SAFEOP or OP stays there. A device with no parameter
-// list gets one first, without values.
+// Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
+// SAFEOP or OP stays there.
 //
-//     pnpm example examples/read-parameter-values.ts
-//     pnpm example examples/read-parameter-values.ts --slave 2
+//     pnpm example examples/read-parameter-values.ts 1:0x6041:0 2:0x6041:0
+//     pnpm example examples/read-parameter-values.ts 1:0x6064:0 1:0x606C:0
 
 import {
   AlState,
@@ -18,43 +16,38 @@ import {
   objectAddressText,
   run,
 } from '@synapticon/motion-master-client';
-import { cli, integer } from './options';
+import { cli, type ParameterAddress, parameterAddress } from './options';
 
 async function main(): Promise<void> {
-  const { slave } = cli()
+  const [objects] = cli()
     .description(
-      'Read the value of every parameter of a device, and print the entries that were not read.',
+      'Read many parameters of one or more devices in one request (POST /api/devices/parameters/read).',
     )
-    .option('--slave <n>', 'the position of the device on the bus', integer, 1)
-    .parse()
-    .opts<{ slave: number }>();
+    .argument(
+      '<SLAVE:INDEX:SUBINDEX...>',
+      'a parameter to read, such as 1:0x6041:0',
+      (text: string, previous: ParameterAddress[] | undefined) => [
+        ...(previous ?? []),
+        parameterAddress(text),
+      ],
+    )
+    .parse().processedArgs as [ParameterAddress[]];
 
   const client = await MotionMasterClient.fromConfig();
   await client.init();
-  await client.ensureState(AlState.PREOP, { positions: [slave] });
+  const positions = [...new Set(objects.map(([position]) => position))].sort((a, b) => a - b);
+  await client.ensureState(AlState.PREOP, { positions });
 
-  if ((await client.parameters(slave)).length === 0) {
-    console.log(`building the parameter list of slave ${slave}...`);
-    await client.initializeParameters(slave);
+  let failed = false;
+  for (const result of await client.readParameterValues(objects)) {
+    const address = objectAddressText(result.index, result.subindex);
+    failed ||= result.error !== null;
+    const outcome = result.error ? `: ${result.error}` : ` = ${JSON.stringify(result.value)}`;
+    console.log(`slave ${result.slavePosition} ${address}${outcome}`);
   }
-
-  console.log(`reading the parameter values of slave ${slave}...`);
-  const start = performance.now();
-  const params = await client.readParameterValues(slave);
-  const seconds = (performance.now() - start) / 1000;
-
-  for (const p of params) {
-    if (p.readable && p.syncState !== 'synced') {
-      console.log(
-        `  ${objectAddressText(p.index, p.subindex)}  ${p.syncState.padEnd(8)}  ${p.name}`,
-      );
-    }
+  if (failed) {
+    process.exit(1);
   }
-  const readable = params.filter((p) => p.readable);
-  const states = (['synced', 'stale', 'unknown', 'pending'] as const)
-    .map((s) => `${readable.filter((p) => p.syncState === s).length} ${s}`)
-    .join(', ');
-  console.log(`${params.length} parameter(s) in ${seconds.toFixed(1)} s; readable: ${states}`);
 }
 
 await run(main);

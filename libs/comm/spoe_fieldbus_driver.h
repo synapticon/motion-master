@@ -147,6 +147,7 @@ class SpoeFieldbusDriver : public FieldbusDriver {
                          std::function<void()> tick, std::function<bool()> shouldAbort) override;
 
   std::optional<std::string> stateChangeRefusal() const override;
+  std::optional<std::string> outputRefusal() const override;
 
   bool supportsEsc() const override { return false; }
   uint64_t droppedInputFrames() const override;

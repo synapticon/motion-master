@@ -112,13 +112,13 @@ class CyclicTimer {
 #else
   /// @brief Advances the deadline (next_sec_/next_nsec_) by exactly one period,
   ///        normalizing the nanosecond carry.  Shared by the Linux and macOS
-  ///        implementations.  A single `if` suffices because period_ns_ < 1s
-  ///        (this timer targets sub-second cycles), so at most one whole second
-  ///        is ever carried per call.  Defined inline here so both platform
+  ///        implementations.  A period above one second carries more than one
+  ///        whole second, and a nanosecond field of a second or more makes the
+  ///        OS wait return at once.  Defined inline here so both platform
   ///        translation units share one definition.
   void advanceOnePeriod() {
     next_nsec_ += period_ns_;
-    if (next_nsec_ >= 1'000'000'000L) {
+    while (next_nsec_ >= 1'000'000'000L) {
       next_nsec_ -= 1'000'000'000L;
       next_sec_++;
     }

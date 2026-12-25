@@ -13,7 +13,7 @@
 ///        diagnostic endpoint. All fields are read with relaxed ordering — for
 ///        monitoring, not synchronisation.
 struct GameLoopHealth {
-  uint64_t periodUs = 0;        ///< Configured target period (µs).
+  uint64_t periodUs = 0;        ///< Period the loop runs with (µs).
   double targetHz = 0.0;        ///< Target rate = 1e6 / periodUs.
   double achievedHz = 0.0;      ///< Cumulative avg = executedCycles / uptime; 0 pre-run.
   uint64_t executedCycles = 0;  ///< Loop iterations run since run().
@@ -112,8 +112,8 @@ class GameLoop {
   /// Stores the new period; the running loop picks it up on its next iteration
   /// and re-anchors the CyclicTimer's deadline grid to that instant (see
   /// CyclicTimer::setPeriod).  Takes effect within one cycle.  Safe to call from
-  /// any thread — the store is a relaxed atomic and the RT loop is the only
-  /// reader.  Also updates the period reported by health().
+  /// any thread, because the store is a relaxed atomic.  health() reports the new
+  /// period once the loop runs with it; waitForPeriodChange() waits for that.
   ///
   /// Applying a change also starts a fresh health epoch: the loop resets its
   /// cumulative counters (executed/skipped cycles, task-time max/avg) and
@@ -128,6 +128,16 @@ class GameLoop {
   ///
   /// @param period  New cycle period.  Must be > 0 (validated by the caller).
   void setPeriod(std::chrono::microseconds period);
+
+  /// @brief Waits until the loop runs with the period that setPeriod() stored last.
+  ///
+  /// health() then describes only cycles of that period.  The wait takes at most
+  /// one old period on a loop that is not stalled.  Never call it from the RT
+  /// thread.
+  ///
+  /// @return False when @p timeout passed first.  The period stays stored, so a
+  ///         loop that recovers still applies it.
+  bool waitForPeriodChange(std::chrono::milliseconds timeout) const;
 
   /// @brief Returns the number of cycles actually executed since run() was
   ///        called.
@@ -166,6 +176,9 @@ class GameLoop {
   // Cycle period; read by the RT loop each iteration, written by setPeriod from another thread.
   // std::chrono::microseconds is an 8-byte trivially-copyable type, so this atomic is lock-free.
   std::atomic<std::chrono::microseconds> period_;
+  // The period the loop runs with. The RT loop stores it with release after it cleared the counters
+  // below, so a reader that acquires a new period also sees the cleared counters.
+  std::atomic<std::chrono::microseconds> appliedPeriod_;
   std::atomic<bool> running_{false};
   std::atomic<uint64_t> executedCycles_{0};
   std::atomic<uint64_t> skippedCycles_{0};

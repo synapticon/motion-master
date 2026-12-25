@@ -65,21 +65,26 @@ const COLUMNS = [
 function MappingTable({
   title,
   entries,
+  totalBytes,
   deviceName,
 }: {
   title: string;
   entries: ProcessImageObject[];
+  totalBytes: number;
   deviceName: (pos: number) => string;
 }) {
-  const totalBits = entries.reduce((sum, e) => sum + e.bitLength, 0);
-  const totalBytes = Math.ceil(totalBits / 8);
+  const mappedBits = entries.reduce((sum, e) => sum + e.bitLength, 0);
+  // The server lists no padding, so the entries can cover less than the image.
+  const unlistedBits = totalBytes * 8 - mappedBits;
   return (
     <section>
       <div className="flex items-baseline justify-between mb-3 gap-4">
         <p className="eyebrow">{title}</p>
         <p className="text-[11px] text-grey-500 font-mono whitespace-nowrap">
-          {entries.length} entr{entries.length === 1 ? 'y' : 'ies'} · {totalBits} bit
-          {totalBits === 1 ? '' : 's'} ({totalBytes} byte{totalBytes === 1 ? '' : 's'})
+          {entries.length} {entries.length === 1 ? 'entry' : 'entries'} · {totalBytes}{' '}
+          {totalBytes === 1 ? 'byte' : 'bytes'}
+          {unlistedBits > 0 &&
+            ` · ${unlistedBits} ${unlistedBits === 1 ? 'bit' : 'bits'} of padding`}
         </p>
       </div>
       {entries.length === 0 ? (
@@ -170,8 +175,8 @@ export default function FieldbusProcessImagePage() {
           <>
             The whole-bus EtherCAT process image published for cyclic exchange — what each device
             maps, where it sits in its direction's image, and the working-counter health. Rebuilt
-            automatically whenever a device enters or leaves SAFEOP/OP; each rebuild is a new{' '}
-            <span className="font-mono">generation</span>.
+            automatically whenever a device enters SAFEOP/OP from a lower state; each rebuild is a
+            new <span className="font-mono">generation</span>.
           </>
         }
       />
@@ -223,7 +228,7 @@ export default function FieldbusProcessImagePage() {
               <Stat
                 label="Generations"
                 value={String(img.generations)}
-                hint="How many times the process image has been rebuilt since init. It is remapped each time a device enters or leaves SAFEOP/OP."
+                hint="How many times the process image has been built since the last scan or reset. It is built again each time a device enters SAFEOP/OP from a lower state."
               />
               <Stat
                 label="Working counter"
@@ -277,8 +282,18 @@ export default function FieldbusProcessImagePage() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-              <MappingTable title="Outputs · RxPDO" entries={img.outputs} deviceName={deviceName} />
-              <MappingTable title="Inputs · TxPDO" entries={img.inputs} deviceName={deviceName} />
+              <MappingTable
+                title="Outputs · RxPDO"
+                entries={img.outputs}
+                totalBytes={img.outputBytes}
+                deviceName={deviceName}
+              />
+              <MappingTable
+                title="Inputs · TxPDO"
+                entries={img.inputs}
+                totalBytes={img.inputBytes}
+                deviceName={deviceName}
+              />
             </div>
           </>
         )}

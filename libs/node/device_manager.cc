@@ -59,6 +59,16 @@ ParameterError fromMailboxError(MailboxError error) {
   return ParameterError{kind, std::move(error.message)};
 }
 
+std::unexpected<ProcessDataDumpError> nothingToDump(std::string message) {
+  return std::unexpected(
+      ProcessDataDumpError{ProcessDataDumpError::Kind::kNothingToDump, std::move(message)});
+}
+
+std::unexpected<ProcessDataDumpError> dumpWriteFailed(std::string message) {
+  return std::unexpected(
+      ProcessDataDumpError{ProcessDataDumpError::Kind::kWriteFailed, std::move(message)});
+}
+
 // The span a dump asked for, for its log line, in epoch microseconds as the API takes it. Empty for
 // a dump of the whole recorder.
 std::string describeDumpRange(const DumpRange& range, bool incompleteStart) {
@@ -233,6 +243,9 @@ std::expected<int, std::string> DeviceManager::scan() {
         "the real-time loop did not leave its cycle within 200 ms, so nothing was changed — check "
         "GET /api/game-loop for a stalled loop or a cyclic task that overruns");
   }
+  // Both describe the devices of the set that is about to be replaced.
+  pd_->expectedWkc.store(0, std::memory_order_relaxed);
+  pd_->lastWkc.store(0, std::memory_order_relaxed);
   pd_->setPublished(nullptr);
   {
     // The recording and the retained images describe a device set that is about to be replaced, so
@@ -290,6 +303,9 @@ void DeviceManager::reset() {
   pd_->shortWkcCycles.store(0, std::memory_order_relaxed);
   pd_->firstShortWkcNs.store(0, std::memory_order_relaxed);
   pd_->lastShortWkcNs.store(0, std::memory_order_relaxed);
+  // No device is left to answer a cycle.
+  pd_->expectedWkc.store(0, std::memory_order_relaxed);
+  pd_->lastWkc.store(0, std::memory_order_relaxed);
   pd_->setPublished(nullptr);
   {
     const std::unique_lock processDataLock(processDataMutex_);
@@ -455,6 +471,9 @@ std::expected<void, std::string> DeviceManager::remapProcessImage() {
     // published, so the RT writer cannot touch the ring while it is being rebuilt.
     pd_->ring.allocate(shared->inputBytes, shared->outputBytes, config_.recorderCapacity);
 
+    // A counter of the previous image says nothing about this one, so the bus is healthy only once
+    // the first cycle of this image was answered.
+    pd_->lastWkc.store(0, std::memory_order_relaxed);
     pd_->generations.push_back(shared);
     pd_->image.store(shared.get(), std::memory_order_release);
     // A new image is published: object offsets may differ from the previous one, so signal
@@ -538,7 +557,8 @@ void DeviceManager::exchangeProcessData() {
   // belong to it, rather than a fresh count beside a stale or still-zero time. Reading the counter
   // first rather than using fetch_add is what allows that ordering, and is exact because this
   // thread is its only writer while the bus exchanges (reset() clears it with the cycle drained).
-  if (wkc < pd_->expectedWkc.load(std::memory_order_relaxed)) {
+  const int expectedWkc = pd_->expectedWkc.load(std::memory_order_relaxed);
+  if (wkc < expectedWkc) {
     const uint64_t shortCycles = pd_->shortWkcCycles.load(std::memory_order_relaxed);
     if (shortCycles == 0) {
       pd_->firstShortWkcNs.store(timestampNs, std::memory_order_relaxed);
@@ -546,7 +566,7 @@ void DeviceManager::exchangeProcessData() {
     pd_->lastShortWkcNs.store(timestampNs, std::memory_order_relaxed);
     pd_->shortWkcCycles.store(shortCycles + 1, std::memory_order_release);
   }
-  pd_->ring.write(timestampNs, wkc,
+  pd_->ring.write(timestampNs, wkc, expectedWkc,
                   std::span<const uint8_t>(pd_->inScratch.bytes.data(), image->inputBytes),
                   std::span<const uint8_t>(pd_->outScratch.bytes.data(), outputBytes));
   decodeInputsIntoCells(*image, *set->driver);
@@ -775,7 +795,7 @@ ProcessImageInfo DeviceManager::processImageInfo() const {
   return info;
 }
 
-std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump(
+std::expected<DeviceManager::DumpSpan, ProcessDataDumpError> DeviceManager::serializeDump(
     std::ostream& out, const DumpRange& range) {
   // Shared lock: serialise against the control-plane writers of the recorder storage and the
   // retained generations (a re-map re-allocates, scan/reset clear). The RT producer is never
@@ -793,10 +813,10 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
     image = pd_->generations.back().get();
   }
   if (image == nullptr) {
-    return std::unexpected("no process image has been mapped — nothing to dump");
+    return nothingToDump("no process image has been mapped — nothing to dump");
   }
   if (!pd_->ring.allocated() || pd_->ring.head() == 0) {
-    return std::unexpected("the recorder is empty — no cycles have been recorded yet");
+    return nothingToDump("the recorder is empty — no cycles have been recorded yet");
   }
 
   // Freeze the span at this instant. While exchanging, the producer keeps advancing head() during
@@ -835,7 +855,7 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
     endSeq = firstWhere(startSeq, endSeq, [to](uint64_t ts) { return ts > to; });
   }
   if (startSeq >= endSeq) {
-    return std::unexpected("the recorder holds no cycle in the span");
+    return nothingToDump("the recorder holds no cycle in the span");
   }
 
   // Build the embedded header: every discovered device's identity, then its PDO objects (both
@@ -888,13 +908,16 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
                                         return pd_->ring.readRecord(seq, rec);
                                       });
   if (!written) {
-    return std::unexpected(written.error());
+    return dumpWriteFailed(written.error());
   }
   return DumpSpan{
-      .rows = *written, .startSeq = startSeq, .endSeq = endSeq, .incompleteStart = incompleteStart};
+      .rows = written->count,
+      .startSeq = written->firstSequence,
+      .endSeq = endSeq,
+      .incompleteStart = incompleteStart || (range.fromNs && written->firstSequence != startSeq)};
 }
 
-std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
+std::expected<ProcessDataDumpFile, ProcessDataDumpError> DeviceManager::dumpProcessData(
     const DumpRange& range) {
   // Resolve the output directory and create it. An empty setting means a "dumps" subdirectory of
   // the per-user cache — deliberately *not* the OS temp directory, which the platform reaps on a
@@ -907,19 +930,19 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
                                                  : fs::path(config_.recorderDumpDir);
   fs::create_directories(dir, ec);
   if (ec) {
-    return std::unexpected("could not create dump directory '" + dir.string() +
+    return dumpWriteFailed("could not create dump directory '" + dir.string() +
                            "': " + ec.message());
   }
 
-  // Stream into a unique temp file, then rename to dump-<UTC>-<endSeq>.mmpd once the span is known
-  // (the trailing sequence is only final after serialisation). Direct-to-file streaming avoids
-  // buffering the whole span in memory.
-  static std::atomic<uint64_t> tmpCounter{0};
-  const fs::path tmp =
-      dir / std::format("dump-{}.partial", tmpCounter.fetch_add(1, std::memory_order_relaxed));
+  // Stream into a temp file, then rename it, so a file with the final name is always complete.
+  // Direct-to-file streaming avoids buffering the whole span in memory. The number is in both
+  // names, so two dumps never share one, also when they are written in the same second.
+  static std::atomic<uint64_t> dumpCounter{0};
+  const uint64_t number = dumpCounter.fetch_add(1, std::memory_order_relaxed);
+  const fs::path tmp = dir / std::format("dump-{}.partial", number);
   std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
   if (!out) {
-    return std::unexpected("could not open dump file '" + tmp.string() + "' for writing");
+    return dumpWriteFailed("could not open dump file '" + tmp.string() + "' for writing");
   }
 
   auto span = serializeDump(out, range);
@@ -930,11 +953,11 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
   }
 
   const auto nowSec = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-  const fs::path path = dir / std::format("dump-{:%Y%m%dT%H%M%SZ}-{}.mmpd", nowSec, span->endSeq);
+  const fs::path path = dir / std::format("dump-{:%Y%m%dT%H%M%SZ}-{}.mmpd", nowSec, number);
   fs::rename(tmp, path, ec);
   if (ec) {
     fs::remove(tmp, ec);
-    return std::unexpected("could not finalise dump file '" + path.string() + "': " + ec.message());
+    return dumpWriteFailed("could not finalise dump file '" + path.string() + "': " + ec.message());
   }
   spdlog::info("Dumped {} process-data cycles ([{}, {})){} to {}", span->rows, span->startSeq,
                span->endSeq, describeDumpRange(range, span->incompleteStart), path.string());
@@ -942,7 +965,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
       .path = path.string(), .rows = span->rows, .incompleteStart = span->incompleteStart};
 }
 
-std::expected<std::string, std::string> DeviceManager::dumpProcessDataBuffer(
+std::expected<std::string, ProcessDataDumpError> DeviceManager::dumpProcessDataBuffer(
     const DumpRange& range) {
   std::ostringstream out(std::ios::binary);
   auto span = serializeDump(out, range);
@@ -1617,14 +1640,16 @@ std::expected<mm::comm::ProcessDataWatchdogConfig, std::string> DeviceManager::p
   return set->driver->processDataWatchdog(slavePosition);
 }
 
-std::expected<mm::comm::ProcessDataWatchdogConfig, std::string>
+std::expected<mm::comm::ProcessDataWatchdogConfig, mm::comm::ProcessDataWatchdogError>
 DeviceManager::setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanoseconds timeout) {
   const std::shared_ptr<DeviceSet> set = deviceSet();
   if (!set->driver) {
-    return std::unexpected("no driver — call init() first");
+    return std::unexpected(
+        mm::comm::ProcessDataWatchdogError{.message = "no driver — call init() first"});
   }
   if (!set->find(slavePosition)) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(mm::comm::ProcessDataWatchdogError{
+        .message = "device " + std::to_string(slavePosition) + " not found"});
   }
   return set->driver->setProcessDataWatchdog(slavePosition, timeout);
 }
@@ -1650,7 +1675,7 @@ std::expected<void, ParameterError> DeviceManager::initializeDeviceParameters(
   return {};
 }
 
-std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
+std::expected<void, ParameterError> DeviceManager::readAllDeviceParameterValues(
     uint16_t slavePosition) {
   // The snapshot keeps the device and the driver constructed for the whole read, which releases
   // every lock between transfers. A concurrent scan publishes a new set, and this read finishes
@@ -1663,9 +1688,10 @@ std::expected<void, ParameterError> DeviceManager::readDeviceParameterValues(
         ParameterError{ParameterError::Kind::kUnknownDevice,
                        "device " + std::to_string(slavePosition) + " not found"});
   }
-  // Device::readParameterValues refuses a CoE device without a mailbox, and the kind says so. The
-  // refusal comes first, because a device in INIT needs PREOP before it can get a parameter list.
-  if (auto r = device->readParameterValues(config_.useCompleteAccess); !r) {
+  // Device::readAllParameterValues refuses a CoE device without a mailbox, and the kind says so.
+  // The refusal comes first, because a device in INIT needs PREOP before it can get a parameter
+  // list.
+  if (auto r = device->readAllParameterValues(config_.useCompleteAccess); !r) {
     return std::unexpected(fromMailboxError(std::move(r.error())));
   }
   // Checked after the read, which reads nothing when the list is empty. For this route an empty
@@ -1835,7 +1861,58 @@ std::expected<void, ParameterError> DeviceManager::writeDeviceSdo(uint16_t slave
   return {};
 }
 
-std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterView(
+namespace {
+
+// The body of readDeviceParameterValue, for a device that the caller found and keeps constructed.
+// cacheHint says that the caller can ask for the held value instead, so a refusal names that way.
+std::expected<DeviceParameter, ParameterError> readParameterChecked(Device& device, uint16_t index,
+                                                                    uint8_t subindex,
+                                                                    bool refreshFromBus,
+                                                                    bool cacheHint) {
+  // Looked up before the refresh, so an unknown address is told apart from a failed read.
+  const auto declared = device.parameter(index, subindex);
+  if (!declared) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  // A write-only object is never readable, in any state. The device would abort the upload, and the
+  // failure would mark the value that the master wrote stale.
+  if (refreshFromBus && !declared->isReadable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotReadable,
+        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read{}",
+                    device.slavePosition(), index, subindex,
+                    cacheHint ? "; source=cache serves the last value written" : "")});
+  }
+  // Without a mailbox the device answers no read, and the value the cache holds is the last one
+  // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a
+  // fresh read is refused, and a client that wants the cached value asks for it.
+  if (refreshFromBus && !device.mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read{}",
+                    device.slavePosition(), mm::comm::toString(device.alState()), index, subindex,
+                    cacheHint ? "; source=cache serves the last value read"
+                              : "; bring it to PREOP first")});
+  }
+  // refreshFromBus == false is the ?source=cache path: serve the cached struct without any bus I/O.
+  // refreshFromBus == true (?source=auto) first syncs the cache via the live PDO image or an SDO
+  // upload (routing lives in Device::readParameter), then returns the updated struct.
+  if (refreshFromBus) {
+    if (auto r = device.readParameter(index, subindex); !r) {
+      return std::unexpected(
+          ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
+    }
+  }
+  auto copy = device.parameter(index, subindex);
+  if (!copy) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  return *copy;
+}
+
+}  // namespace
+
+std::expected<DeviceParameter, ParameterError> DeviceManager::readDeviceParameterValue(
     uint16_t slavePosition, uint16_t index, uint8_t subindex, bool refreshFromBus) {
   // The snapshot keeps the device and the driver constructed for the read and the copy below. A
   // concurrent scan publishes a new set, and this call finishes against the retired one.
@@ -1845,47 +1922,96 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // Looked up before the refresh, so an unknown address is told apart from a failed read.
-  const auto declared = device->parameter(index, subindex);
-  if (!declared) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
-  }
-  // A write-only object is never readable, in any state. The device would abort the upload, and the
-  // failure would mark the value that the master wrote stale.
-  if (refreshFromBus && !declared->isReadable()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNotReadable,
-        std::format("device {} object 0x{:04X}:{:02X} is write-only, so it cannot be read; "
-                    "source=cache serves the last value written",
-                    slavePosition, index, subindex)});
-  }
-  // Without a mailbox the device answers no read, and the value the cache holds is the last one
-  // read, perhaps from firmware that no longer runs. Served under a fresh read it looked live, so a
-  // fresh read is refused, and a client that wants the cached value asks for it.
-  if (refreshFromBus && !device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be read; "
-                    "source=cache serves the last value read",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
-  // refreshFromBus == false is the ?source=cache path: serve the cached struct without any bus I/O.
-  // refreshFromBus == true (?source=auto) first syncs the cache via the live PDO image or an SDO
-  // upload (routing lives in Device::readParameter), then returns the updated struct.
-  if (refreshFromBus) {
-    if (auto r = device->readParameter(index, subindex); !r) {
-      return std::unexpected(
-          ParameterError{ParameterError::Kind::kTransferFailed, std::move(r.error())});
-    }
-  }
-  auto copy = device->parameter(index, subindex);
-  if (!copy) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
-  }
-  return *copy;
+  return readParameterChecked(*device, index, subindex, refreshFromBus, /*cacheHint=*/true);
 }
 
-std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameter(
+std::vector<DeviceParameterValueReadResult> DeviceManager::readDeviceParameterValues(
+    std::span<const DeviceParameterValueRead> reads) {
+  // One snapshot for the whole list, so a scan in between cannot read the second half from other
+  // devices.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  std::vector<DeviceParameterValueReadResult> results;
+  results.reserve(reads.size());
+  for (const DeviceParameterValueRead& read : reads) {
+    std::expected<DeviceParameterValue, ParameterError> outcome;
+    if (Device* device = set->find(read.slavePosition); device == nullptr) {
+      outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                               deviceNotFound(read.slavePosition).error()});
+    } else {
+      outcome = readParameterChecked(*device, read.index, read.subindex, /*refreshFromBus=*/true,
+                                     /*cacheHint=*/false)
+                    .transform([](const DeviceParameter& p) { return p.currentValue(); });
+    }
+    results.push_back(
+        DeviceParameterValueReadResult{.request = read, .outcome = std::move(outcome)});
+  }
+  return results;
+}
+
+namespace {
+
+// The body of writeDeviceParameterValue, for a device that the caller found and keeps constructed.
+// outputRefusal is the driver's answer to FieldbusDriver::outputRefusal.
+std::expected<DeviceParameter, ParameterError> writeParameterChecked(
+    Device& device, uint16_t index, uint8_t subindex, const DeviceParameterValue& newValue,
+    const std::optional<std::string>& outputRefusal) {
+  // The address and the value are checked here, so each of those failures has its own kind.
+  // writeParameter checks both again, and any error it returns is reported as a failed transfer.
+  const auto current = device.parameter(index, subindex);
+  if (!current) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  // A read-only object is never writable, in any state, so this is checked before the state.
+  if (!current->isWritable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotWritable,
+        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
+                    device.slavePosition(), index, subindex)});
+  }
+  if (auto encoded = current->encode(newValue); !encoded) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
+  }
+  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
+  // device comes back, and a later read replaces it, so a write that only reached the cache is
+  // refused rather than reported as done.
+  if (!device.mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    device.slavePosition(), mm::comm::toString(device.alState()), index,
+                    subindex)});
+  }
+  // A driver that sends no outputs would leave the value in the cell, and the write would read as
+  // done.
+  if (outputRefusal && device.isOutputMapped(index, subindex)) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kOutputRefused,
+                       std::format("device {} object 0x{:04X}:{:02X} is an output: {}",
+                                   device.slavePosition(), index, subindex, *outputRefusal)});
+  }
+  // Device chooses the path: the output image when the device exchanges process data and the
+  // object is output-mapped, SDO otherwise.
+  if (auto written = device.writeParameter(index, subindex, newValue); !written) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
+  }
+  auto updated = device.parameter(index, subindex);
+  if (!updated) {
+    // A re-enumeration during the write replaced the parameter map, and the new map has no such
+    // entry. The write itself succeeded, but there is no parameter to return.
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kTransferFailed,
+        std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",
+                    device.slavePosition(), index, subindex)});
+  }
+  return *updated;
+}
+
+}  // namespace
+
+std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameterValue(
     uint16_t slavePosition, uint16_t index, uint8_t subindex,
     const DeviceParameterValue& newValue) {
   // The snapshot keeps the device and the driver constructed for the write and the read-back. A
@@ -1896,53 +2022,40 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // The address and the value are checked here, so each of those failures has its own kind.
-  // writeParameter checks both again, and any error it returns is reported as a failed transfer.
-  const auto current = device->parameter(index, subindex);
-  if (!current) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
-  }
-  // A read-only object is never writable, in any state, so this is checked before the state.
-  if (!current->isWritable()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNotWritable,
-        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
-                    slavePosition, index, subindex)});
-  }
-  if (auto encoded = current->encode(newValue); !encoded) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
-  }
-  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
-  // device comes back, and a later read replaces it, so a write that only reached the cache is
-  // refused rather than reported as done.
-  if (!device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
-                    "bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
-  // Device chooses the path: the output image when the device exchanges process data and the
-  // object is output-mapped, SDO otherwise.
-  if (auto written = device->writeParameter(index, subindex, newValue); !written) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
-  }
-  auto updated = device->parameter(index, subindex);
-  if (!updated) {
-    // A re-enumeration during the write replaced the parameter map, and the new map has no such
-    // entry. The write itself succeeded, but there is no parameter to return.
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kTransferFailed,
-        std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",
-                    slavePosition, index, subindex)});
-  }
-  return *updated;
+  return writeParameterChecked(*device, index, subindex, newValue, set->driver->outputRefusal());
 }
 
-std::expected<void, std::string> DeviceManager::writeDevicePdoMapping(uint16_t slavePosition,
-                                                                      const PdoMapping& mapping) {
+std::vector<DeviceParameterValueWriteResult> DeviceManager::writeDeviceParameterValues(
+    std::span<const DeviceParameterValueWrite> writes) {
+  // One snapshot for the whole list, so a scan in between cannot send the second half to other
+  // devices.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  const auto outputRefusal = set->driver ? set->driver->outputRefusal() : std::nullopt;
+  std::vector<DeviceParameterValueWriteResult> results;
+  results.reserve(writes.size());
+  for (const DeviceParameterValueWrite& write : writes) {
+    using Via = DeviceParameterValueWriteResult::Via;
+    std::expected<Via, ParameterError> outcome;
+    if (Device* device = set->find(write.slavePosition); device == nullptr) {
+      outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                               deviceNotFound(write.slavePosition).error()});
+    } else {
+      // Asked before the write, which chooses the way by the same rule.
+      const Via via = device->isOutputMapped(write.index, write.subindex) ? Via::kPdo : Via::kSdo;
+      outcome =
+          writeParameterChecked(*device, write.index, write.subindex, write.value, outputRefusal)
+              .transform([via](const DeviceParameter&) { return via; });
+    }
+    results.push_back(DeviceParameterValueWriteResult{.slavePosition = write.slavePosition,
+                                                      .index = write.index,
+                                                      .subindex = write.subindex,
+                                                      .outcome = std::move(outcome)});
+  }
+  return results;
+}
+
+std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
+    uint16_t slavePosition, const PdoMapping& mapping) {
   // A control-plane operation, not a plain position-based write: rewriting 0x1C12/0x1C13 and the
   // 0x16xx/0x1Axx records is a multi-SDO sequence, and its read-back refreshes the device's
   // flatPdoMapping_ — the same field remapProcessImage() rewrites and buildProcessImage() reads.
@@ -1954,62 +2067,36 @@ std::expected<void, std::string> DeviceManager::writeDevicePdoMapping(uint16_t s
   const std::shared_ptr<DeviceSet> set = deviceSet();
   Device* device = set->find(slavePosition);
   if (!device) {
-    return std::unexpected("device " + std::to_string(slavePosition) + " not found");
+    return std::unexpected(PdoMappingError{PdoMappingError::Kind::kUnknownDevice,
+                                           deviceNotFound(slavePosition).error()});
   }
   return device->writePdoMapping(mapping);
 }
 
-std::vector<OutputStageResult> DeviceManager::stageProcessDataOutputs(
-    std::span<const OutputStageRequest> requests) {
-  // One shared lock for the whole batch (per-item writeParameter takes each device's own
-  // parametersMutex_): serialise against the exclusive mutators that rebuild
-  // set->devices/set->driver, so every item in the batch sees one consistent device set and a
-  // stable published image.
-  const std::shared_ptr<DeviceSet> set = deviceSet();
-  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
-  const ProcessImage* image = held.get();
-  std::vector<OutputStageResult> results;
-  results.reserve(requests.size());
-  for (const auto& req : requests) {
-    OutputStageResult r;
-    r.slavePosition = req.slavePosition;
-    r.index = req.index;
-    r.subindex = req.subindex;
-    Device* device = set->find(req.slavePosition);
-    if (!device) {
-      r.error = "device " + std::to_string(req.slavePosition) + " not found";
-      results.push_back(std::move(r));
-      continue;
-    }
-    // Whether this object will land in the cyclic output image is exactly the gate writeParameter
-    // stages on: output-mapped in the published image AND the device exchanging. Capture it before
-    // the write so we can report staged vs written-but-not-cyclic with a precise reason.
-    auto loc = image ? image->find(req.slavePosition, req.index, req.subindex) : std::nullopt;
-    const bool outputMapped = loc && loc->isOutput;
-    const bool exchanging = device->exchangesProcessData();
-    if (auto w = device->writeParameter(req.index, req.subindex, req.value); !w) {
-      r.error = w.error();
-      results.push_back(std::move(r));
-      continue;
-    }
-    if (outputMapped && exchanging) {
-      r.staged = true;
-    } else if (!exchanging) {
-      r.error = "device not exchanging (not in SAFEOP/OP) — value written but not cyclically sent";
-    } else {
-      r.error = "object not output-mapped — value written via SDO, not cyclically sent";
-    }
-    results.push_back(std::move(r));
+void to_json(nlohmann::json& j, const DeviceParameterValueReadResult& result) {
+  j = {{"slavePosition", result.request.slavePosition},
+       {"index", result.request.index},
+       {"subindex", result.request.subindex},
+       {"value", nullptr},
+       {"error", nullptr}};
+  if (result.outcome) {
+    std::visit([&j](const auto& v) { j["value"] = v; }, *result.outcome);
+  } else {
+    j["error"] = result.outcome.error().message;
   }
-  return results;
 }
 
-void to_json(nlohmann::json& j, const OutputStageResult& result) {
+void to_json(nlohmann::json& j, const DeviceParameterValueWriteResult& result) {
   j = {{"slavePosition", result.slavePosition},
        {"index", result.index},
        {"subindex", result.subindex},
-       {"staged", result.staged},
-       {"error", result.error}};
+       {"via", nullptr},
+       {"error", nullptr}};
+  if (result.outcome) {
+    j["via"] = *result.outcome == DeviceParameterValueWriteResult::Via::kPdo ? "pdo" : "sdo";
+  } else {
+    j["error"] = result.outcome.error().message;
+  }
 }
 
 void to_json(nlohmann::json& j, const ProcessImageObjectInfo& obj) {

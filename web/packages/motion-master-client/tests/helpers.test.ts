@@ -131,7 +131,7 @@ describe('restart', () => {
   });
 });
 
-describe('waitForValue', () => {
+describe('waitForParameterValue', () => {
   it('returns the first value that meets the predicate', async () => {
     let statusword = 0;
     const { client: c } = client({
@@ -140,7 +140,7 @@ describe('waitForValue', () => {
         return [200, { value: statusword }];
       },
     });
-    const value = await c.waitForValue(1, Cia402.STATUSWORD, (sw) => sw >= 0x0c00, {
+    const value = await c.waitForParameterValue(1, Cia402.STATUSWORD, (sw) => sw >= 0x0c00, {
       intervalMs: 1,
     });
     expect(value).toBe(0x0c00);
@@ -151,7 +151,7 @@ describe('waitForValue', () => {
       'GET /api/devices/1/parameters/24641/0': () => [200, { value: 7 }],
     });
     await expect(
-      c.waitForValue(1, Cia402.STATUSWORD, () => false, { timeoutMs: 20, intervalMs: 5 }),
+      c.waitForParameterValue(1, Cia402.STATUSWORD, () => false, { timeoutMs: 20, intervalMs: 5 }),
     ).rejects.toMatchObject({
       name: 'TimeoutError',
       message: 'device 1 0x6041:00 is 7 after 20 ms',
@@ -165,7 +165,7 @@ describe('waitForValue', () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(new Error('stopped')), 15);
     await expect(
-      c.waitForValue(1, Cia402.STATUSWORD, () => false, {
+      c.waitForParameterValue(1, Cia402.STATUSWORD, () => false, {
         timeoutMs: 5000,
         intervalMs: 5,
         signal: controller.signal,
@@ -223,14 +223,14 @@ describe('initializeParameters', () => {
   }
 });
 
-describe('readParameterValues', () => {
+describe('readAllParameterValues', () => {
   const parameter = { index: 0x1000, subindex: 0, name: 'Device type', syncState: 'synced' };
 
   it('reads the values and returns the list', async () => {
     const { client: reader, server } = client({
       'POST /api/devices/2/parameters/read': () => [200, [parameter]],
     });
-    await expect(reader.readParameterValues(2)).resolves.toEqual([parameter]);
+    await expect(reader.readAllParameterValues(2)).resolves.toEqual([parameter]);
     expect(server.calls()).toEqual(['POST /api/devices/2/parameters/read']);
   });
 
@@ -241,6 +241,6 @@ describe('readParameterValues', () => {
         { error: 'device 2 has no parameter list' },
       ],
     });
-    await expect(refusing.client.readParameterValues(2)).rejects.toMatchObject({ status: 409 });
+    await expect(refusing.client.readAllParameterValues(2)).rejects.toMatchObject({ status: 409 });
   });
 });

@@ -339,8 +339,9 @@ TEST(MonitoringManagerTest, FlushPublishesEveryRecordedCycleAsPositionalRows) {
   DeviceManager dm;
   setUp(dm);
   // Seed the temperature cache (OP → online → cached + downloaded) to a known value.
-  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x2030, 0x01, mm::node::DeviceParameterValue{uint32_t{42}})
-                  .has_value());
+  ASSERT_TRUE(
+      dm.writeDeviceParameterValue(1, 0x2030, 0x01, mm::node::DeviceParameterValue{uint32_t{42}})
+          .has_value());
 
   MonitoringManager manager(dm);
   std::vector<nlohmann::json> published;

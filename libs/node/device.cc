@@ -686,7 +686,7 @@ void Device::readUnpublishedValues(std::vector<DeviceParameter>& defs, bool useC
     while (end < defs.size() && defs[end].index == defs[start].index) {
       ++end;
     }
-    // Write-only entries are left out, as readParameterValues leaves them out. An upload of one
+    // Write-only entries are left out, as readAllParameterValues leaves them out. An upload of one
     // aborts, and the failure would mark the published cell stale although the master wrote its
     // value. A gap that one leaves in a record makes the object ineligible for Complete Access.
     std::vector<DeviceParameter*> subs;
@@ -740,24 +740,39 @@ namespace {
 // CLAUDE.md), so we match the formatted code the driver appends to its message; the format is
 // fixed at "0x{:08X}" in SoemFieldbusDriver::readSdo.
 constexpr uint32_t kSdoAbortObjectDoesNotExist = 0x06020000u;
+constexpr uint32_t kSdoAbortReadOnlyObject = 0x06010002u;
 
-bool isObjectDoesNotExistAbort(const std::string& error) {
-  return error.find(std::format("0x{:08X}", kSdoAbortObjectDoesNotExist)) != std::string::npos;
+bool isSdoAbort(const std::string& error, uint32_t code) {
+  return error.find(std::format("0x{:08X}", code)) != std::string::npos;
+}
+
+// Says which read of the PDO mapping failed. A device without a mailbox keeps its own message,
+// because it names the AL state and the way out, and no read was sent.
+MailboxError pdoReadError(const MailboxError& error, std::string_view what) {
+  if (error.kind == MailboxErrorKind::kNoMailbox) {
+    return error;
+  }
+  return MailboxError{error.kind, std::format("{} read failed: {}", what, error.message)};
 }
 
 }  // namespace
 
-std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignment(
+std::expected<std::vector<PdoMappingObject>, MailboxError> Device::readPdoAssignment(
     uint16_t assignmentIndex) {
   std::vector<PdoMappingObject> objects;
   uint32_t totalBits = 0;
 
-  // Subindex 0 of the assignment object is the count of assigned PDO mapping objects. A
-  // device with no PDOs in this direction may not implement the object at all — treat a
-  // failed read (or a zero count) as "no entries here", which is not an error.
+  // Subindex 0 of the assignment object is the count of assigned PDO mapping objects. A device with
+  // no PDOs in this direction may not have the object at all, and says so with an abort. Any other
+  // failure says nothing about the mapping, so it is an error: an empty mapping in its place would
+  // publish a process image without the objects that the drive exchanges.
   auto countBytes = readSdo(assignmentIndex, 0);
   if (!countBytes) {
-    return objects;
+    if (isSdoAbort(countBytes.error().message, kSdoAbortObjectDoesNotExist)) {
+      return objects;
+    }
+    return std::unexpected(pdoReadError(
+        countBytes.error(), std::format("0x{:04X}:00 (PDO assignment count)", assignmentIndex)));
   }
   const uint8_t pdoCount = core::fromBytes<uint8_t>(*countBytes);
 
@@ -767,8 +782,9 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
   for (unsigned i = 1; i <= pdoCount; ++i) {
     auto pdoIndexBytes = readSdo(assignmentIndex, static_cast<uint8_t>(i));
     if (!pdoIndexBytes) {
-      return std::unexpected(std::format("0x{:04X}:{:02X} (PDO assignment) read failed: {}",
-                                         assignmentIndex, i, pdoIndexBytes.error().message));
+      return std::unexpected(
+          pdoReadError(pdoIndexBytes.error(),
+                       std::format("0x{:04X}:{:02X} (PDO assignment)", assignmentIndex, i)));
     }
     const uint16_t mappingIndex = core::fromBytes<uint16_t>(*pdoIndexBytes);
     if (mappingIndex == 0) {
@@ -782,23 +798,24 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
       // and 0x1C13, and has neither object in its dictionary, so the read aborts with 0x06020000
       // (#257, synapticon/somanet_software#5862). The PDO has no bits until a master writes a
       // padding size, and Motion Master writes none. The SOEM port maps it with no bits by the
-      // same rule, so skipping it here keeps this view and the driver's layout equal, wherever
-      // the PDO sits in the assignment.
+      // same rule, so a PDO with no entries here keeps this view and the driver's layout equal,
+      // wherever the PDO sits in the assignment. The PDO itself stays in the mapping, because a
+      // client that writes the mapping back must not take it out of the assignment. The firmware
+      // accepts the write of its entry count.
       //
       // A padding size that another master wrote since the last power cycle is not 0. This view
       // and the driver's map then still agree with each other, and both are shorter than what
       // the drive uses.
-      if (isObjectDoesNotExistAbort(entryCountBytes.error().message)) {
+      if (isSdoAbort(entryCountBytes.error().message, kSdoAbortObjectDoesNotExist)) {
         spdlog::debug(
-            "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X} which "
-            "the "
-            "device does not implement (SDO abort 0x{:08X}) — treating as alignment padding, "
-            "skipping",
+            "Device {}: PDO assignment 0x{:04X}:{:02X} references mapping object 0x{:04X}, which "
+            "the device does not implement (SDO abort 0x{:08X}), so the PDO has no entries",
             slavePosition_, assignmentIndex, i, mappingIndex, kSdoAbortObjectDoesNotExist);
+        objects.push_back(PdoMappingObject{.pdoIndex = mappingIndex, .entries = {}});
         continue;
       }
-      return std::unexpected(std::format("0x{:04X}:00 (PDO mapping) read failed: {}", mappingIndex,
-                                         entryCountBytes.error().message));
+      return std::unexpected(pdoReadError(entryCountBytes.error(),
+                                          std::format("0x{:04X}:00 (PDO mapping)", mappingIndex)));
     }
     const uint8_t entryCount = core::fromBytes<uint8_t>(*entryCountBytes);
 
@@ -808,8 +825,9 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
     for (unsigned e = 1; e <= entryCount; ++e) {
       auto entryBytes = readSdo(mappingIndex, static_cast<uint8_t>(e));
       if (!entryBytes) {
-        return std::unexpected(std::format("0x{:04X}:{:02X} (PDO mapping entry) read failed: {}",
-                                           mappingIndex, e, entryBytes.error().message));
+        return std::unexpected(
+            pdoReadError(entryBytes.error(),
+                         std::format("0x{:04X}:{:02X} (PDO mapping entry)", mappingIndex, e)));
       }
       PdoMappingEntry entry = unpackMappingEntry(core::fromBytes<uint32_t>(*entryBytes));
       entry.bitOffset = totalBits;  // derived from the running offset, not the packed word
@@ -821,7 +839,19 @@ std::expected<std::vector<PdoMappingObject>, std::string> Device::readPdoAssignm
   return objects;
 }
 
-std::expected<PdoMapping, std::string> Device::readPdoMapping() {
+std::expected<PdoMapping, MailboxError> Device::readPdoMapping() {
+  // A slave with no CoE mailbox (an EtherCAT coupler / simple I/O terminal) cannot answer the
+  // 0x1C12/0x1C13 SDO reads, and its PDO layout is fixed in the SII EEPROM. Gated on the fixed
+  // capability, not on "CoE came back empty", so a real CoE drive with a deliberately-cleared
+  // mapping is never silently overwritten from its SII defaults.
+  if (!supportsCoe()) {
+    auto mapping = readSiiPdoMapping();
+    if (!mapping) {
+      return std::unexpected(MailboxError{MailboxErrorKind::kFailed, std::move(mapping.error())});
+    }
+    return std::move(*mapping);
+  }
+
   PdoMapping mapping;
   auto outputs = readPdoAssignment(profile::objects::kSM2Assignment.index);
   if (!outputs) {
@@ -836,7 +866,7 @@ std::expected<PdoMapping, std::string> Device::readPdoMapping() {
   return mapping;
 }
 
-std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
+std::expected<PdoMapping, std::string> Device::readSiiPdoMapping() {
   auto raw = readSii();
   if (!raw) {
     return std::unexpected(std::format("SII read failed: {}", raw.error()));
@@ -845,20 +875,26 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
   if (!sii) {
     return std::unexpected(std::format("SII parse failed: {}", sii.error()));
   }
-  // Flatten one direction's default PDOs into window-ordered entries, deriving each entry's
-  // bitOffset from the running offset — identical to readPdoAssignment's CoE path. A SOMANET-free
-  // simple slave packs all its PDOs (e.g. an EL2008's eight 1-bit 0x160x objects) into one SII
-  // category record; parseSii already unpacks the concatenated PDO structs, so this just chains
-  // their entries. An entryIndex of 0 is an alignment gap (same convention as an unpacked CoE
-  // mapping word) and is preserved so later offsets stay aligned.
-  const auto flatten = [](const std::vector<mm::comm::SiiCategoryPdoElement>& pdos,
-                          std::vector<PdoMappingEntry>& out, uint32_t& totalBits) {
+  // Convert one direction's default PDOs, deriving each entry's bitOffset from the running offset,
+  // as readPdoAssignment does. A simple slave packs all its PDOs (e.g. an EL2008's eight 1-bit
+  // 0x160x objects) into one SII category record, and parseSii already unpacks them. An entryIndex
+  // of 0 is an alignment gap, as in a CoE mapping word, and is kept so later offsets stay aligned.
+  const auto convert = [](const std::vector<mm::comm::SiiCategoryPdoElement>& pdos) {
+    std::vector<PdoMappingObject> objects;
+    uint32_t totalBits = 0;
     for (const auto& pdo : pdos) {
       if (pdo.pdoIndex == 0) {
         continue;  // trailing zero padding within the category payload — not a real PDO
       }
+      // The driver reserves no room for a PDO that no Sync Manager carries. Its entries would move
+      // the offset of every entry after it, or make the mapping wider than the window.
+      if (!mm::comm::isAssignedToSyncManager(pdo)) {
+        continue;
+      }
+      PdoMappingObject object{.pdoIndex = pdo.pdoIndex, .entries = {}};
+      object.entries.reserve(pdo.entries.size());
       for (const auto& e : pdo.entries) {
-        out.push_back(PdoMappingEntry{
+        object.entries.push_back(PdoMappingEntry{
             .index = e.entryIndex,
             .subindex = e.subindex,
             .bitLength = e.bitLen,
@@ -866,12 +902,15 @@ std::expected<FlatPdoMapping, std::string> Device::readSiiPdoMapping() {
         });
         totalBits += e.bitLen;
       }
+      objects.push_back(std::move(object));
     }
+    return objects;
   };
-  FlatPdoMapping flat;
-  flatten(sii->category.rxPdos, flat.outputs, flat.outputBits);  // RxPDO (master→slave) = outputs
-  flatten(sii->category.txPdos, flat.inputs, flat.inputBits);    // TxPDO (slave→master) = inputs
-  return flat;
+  return PdoMapping{
+      .outputs = convert(sii->category.rxPdos),  // RxPDO (master→slave) = outputs
+      .inputs = convert(sii->category.txPdos),   // TxPDO (slave→master) = inputs
+      .origin = ParameterOrigin::Sii,
+  };
 }
 
 std::expected<std::vector<DeviceParameter>, std::string> Device::buildSiiParameterDefinitions() {
@@ -925,49 +964,50 @@ std::expected<std::vector<DeviceParameter>, std::string> Device::buildSiiParamet
   return defs;
 }
 
-std::expected<void, std::string> Device::readFlatPdoMapping() {
-  // A slave with no CoE mailbox (an EtherCAT coupler / simple I/O terminal) cannot answer the
-  // 0x1C12/0x1C13 SDO reads — its PDO layout is fixed in the SII EEPROM. Read from SII and skip
-  // the CoE attempt entirely (which would only time out). Gated on the fixed capability, not on
-  // "CoE came back empty", so a real CoE drive with a deliberately-cleared mapping is never
-  // silently overwritten from its SII defaults.
-  if (!supportsCoe()) {
-    auto siiFlat = readSiiPdoMapping();
-    if (!siiFlat) {
-      return std::unexpected(siiFlat.error());
-    }
-    flatPdoMapping_ = std::move(*siiFlat);
-    spdlog::debug(
-        "Device {}: no CoE mailbox - PDO mapping from SII: {} output entries ({} bits), {} input "
-        "entries ({} bits)",
-        slavePosition_, flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits,
-        flatPdoMapping_.inputs.size(), flatPdoMapping_.inputBits);
-    return {};
-  }
+namespace {
 
-  // The flat view is the grouped mapping with object boundaries dropped: entries keep their
-  // (already derived) bitOffset, and each direction's total is the sum of its entry widths.
-  auto grouped = readPdoMapping();
-  if (!grouped) {
-    return std::unexpected(grouped.error());
-  }
+// The flat view is the grouped mapping with object boundaries dropped: entries keep their (already
+// derived) bitOffset, and each direction's total is the sum of its entry widths.
+FlatPdoMapping flatten(const PdoMapping& mapping) {
   FlatPdoMapping flat;
-  for (const auto& obj : grouped->outputs) {
+  for (const auto& obj : mapping.outputs) {
     for (const auto& e : obj.entries) {
       flat.outputs.push_back(e);
       flat.outputBits += e.bitLength;
     }
   }
-  for (const auto& obj : grouped->inputs) {
+  for (const auto& obj : mapping.inputs) {
     for (const auto& e : obj.entries) {
       flat.inputs.push_back(e);
       flat.inputBits += e.bitLength;
     }
   }
-  flatPdoMapping_ = std::move(flat);
-  spdlog::debug("Device {}: PDO mapping - {} output entries ({} bits), {} input entries ({} bits)",
-                slavePosition_, flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits,
-                flatPdoMapping_.inputs.size(), flatPdoMapping_.inputBits);
+  return flat;
+}
+
+}  // namespace
+
+std::expected<void, std::string> Device::readFlatPdoMapping() {
+  // A re-map covers the whole bus, and a device in INIT or BOOT must not stop it for the others.
+  // Such a device has no mailbox to read the mapping from and exchanges nothing, so it contributes
+  // no entries. The step that brings it back to SAFEOP maps the bus again. The SII needs no
+  // mailbox, so a device without CoE is read in every state.
+  if (supportsCoe() && !mailboxActive()) {
+    flatPdoMapping_ = {};
+    return {};
+  }
+
+  auto grouped = readPdoMapping();
+  if (!grouped) {
+    return std::unexpected(std::move(grouped.error().message));
+  }
+  flatPdoMapping_ = flatten(*grouped);
+  spdlog::debug(
+      "Device {}: PDO mapping from the {} - {} output entries ({} bits), {} input entries ({} "
+      "bits)",
+      slavePosition_, grouped->origin == ParameterOrigin::Sii ? "SII" : "object dictionary",
+      flatPdoMapping_.outputs.size(), flatPdoMapping_.outputBits, flatPdoMapping_.inputs.size(),
+      flatPdoMapping_.inputBits);
   return {};
 }
 
@@ -975,36 +1015,40 @@ const FlatPdoMapping& Device::flatPdoMapping() const { return flatPdoMapping_; }
 
 namespace {
 
-// Confirms one direction's read-back mapping matches the request exactly — same entries
-// (index/subindex/bitLength) in the same order. @p dir names the direction for the error message.
-std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingEntry>& readBack,
+// Confirms one direction's read-back mapping matches the request exactly: the same PDOs in the same
+// order, each with the same entries (index/subindex/bitLength) in the same order. @p dir names the
+// direction for the error message.
+std::expected<void, std::string> matchesRequest(const std::vector<PdoMappingObject>& readBack,
                                                 const std::vector<PdoMappingObject>& requested,
                                                 std::string_view dir) {
-  size_t r = 0;
-  for (const auto& obj : requested) {
-    for (const auto& want : obj.entries) {
-      if (r >= readBack.size()) {
-        return std::unexpected(
-            std::format("{} mapping: device reports fewer entries ({}) than the "
-                        "{} written",
-                        dir, readBack.size(), r + 1));
-      }
-      const PdoMappingEntry& got = readBack[r];
-      if (got.index != want.index || got.subindex != want.subindex ||
-          got.bitLength != want.bitLength) {
-        return std::unexpected(std::format(
-            "{} mapping entry {}: wrote 0x{:04X}:{:02X}/{} bit(s) but read back 0x{:04X}:{:02X}/{} "
-            "bit(s)",
-            dir, r, want.index, want.subindex, want.bitLength, got.index, got.subindex,
-            got.bitLength));
-      }
-      ++r;
-    }
+  if (readBack.size() != requested.size()) {
+    return std::unexpected(std::format("{} mapping: requested {} PDO(s), but the device reports {}",
+                                       dir, requested.size(), readBack.size()));
   }
-  if (r != readBack.size()) {
-    return std::unexpected(
-        std::format("{} mapping: device reports more entries ({}) than the {} written", dir,
-                    readBack.size(), r));
+  for (size_t o = 0; o < requested.size(); ++o) {
+    const PdoMappingObject& want = requested[o];
+    const PdoMappingObject& got = readBack[o];
+    if (got.pdoIndex != want.pdoIndex) {
+      return std::unexpected(
+          std::format("{} PDO {}: requested 0x{:04X}, but the device reports 0x{:04X}", dir, o + 1,
+                      want.pdoIndex, got.pdoIndex));
+    }
+    if (got.entries.size() != want.entries.size()) {
+      return std::unexpected(
+          std::format("{} PDO 0x{:04X}: requested {} entries, but the device reports {}", dir,
+                      want.pdoIndex, want.entries.size(), got.entries.size()));
+    }
+    for (size_t e = 0; e < want.entries.size(); ++e) {
+      const PdoMappingEntry& w = want.entries[e];
+      const PdoMappingEntry& g = got.entries[e];
+      if (packMappingEntry(g) != packMappingEntry(w)) {
+        return std::unexpected(std::format(
+            "{} PDO 0x{:04X} entry {}: requested 0x{:04X}:{:02X}/{} bit(s), but the device reports "
+            "0x{:04X}:{:02X}/{} bit(s)",
+            dir, want.pdoIndex, e + 1, w.index, w.subindex, w.bitLength, g.index, g.subindex,
+            g.bitLength));
+      }
+    }
   }
   return {};
 }
@@ -1030,6 +1074,12 @@ std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assi
   //    written).
   for (const PdoMappingObject& obj : objects) {
     if (auto w = device.writeSdo(obj.pdoIndex, 0, core::toBytes<uint8_t>(0)); !w) {
+      // ETG.1000.6 allows a PDO whose entries are fixed, such as the safety PDOs 0x1700 and 0x1B00
+      // of a Circulo with a Safe Motion Module. It can still be assigned, and the comparison of the
+      // read back with the request finds a request that wants other entries in it.
+      if (isSdoAbort(w.error().message, kSdoAbortReadOnlyObject)) {
+        continue;
+      }
       return std::unexpected(std::format("0x{:04X}:00 (PDO mapping clear) write failed: {}",
                                          obj.pdoIndex, w.error().message));
     }
@@ -1071,20 +1121,26 @@ std::expected<void, std::string> writePdoDirection(Device& device, uint16_t assi
 
 }  // namespace
 
-std::expected<void, std::string> Device::writePdoMapping(const PdoMapping& mapping) {
-  using mm::comm::AlState;
-  const AlState state = mm::comm::alState(driver_.slaveState(slavePosition_));
-  if (state != AlState::PreOp) {
-    return std::unexpected(
-        std::format("device {}: PDO mapping can only be written in PREOP (device is in {})",
-                    slavePosition_, mm::comm::toString(state)));
+std::expected<PdoMapping, PdoMappingError> Device::writePdoMapping(const PdoMapping& mapping) {
+  // What no AL state changes comes before the AL state, so that the answer to such a request is the
+  // same in every state.
+  if (!supportsCoe()) {
+    return std::unexpected(PdoMappingError{
+        PdoMappingError::Kind::kFixedMapping,
+        std::format("device {} has no CoE, so its PDO mapping is fixed in the SII and cannot be "
+                    "written",
+                    slavePosition_)});
   }
 
   // The assignment count, each object's entry count, and every object/entry position are
   // single-byte SDO subindices, so at most 255 objects per sync manager and 255 entries per object.
   // (bitLength is already a uint8_t, so it cannot overflow the packed 7..0 field.)
-  auto validate = [](const std::vector<PdoMappingObject>& objs,
-                     std::string_view dir) -> std::expected<void, std::string> {
+  //
+  // The write clears subindex 0 of every PDO index it gets, so an index outside the range that
+  // ETG.1000.6 reserves for the PDO mapping objects of the direction would write to another object
+  // of the device.
+  auto validate = [](const std::vector<PdoMappingObject>& objs, std::string_view dir,
+                     uint16_t first, uint16_t last) -> std::expected<void, std::string> {
     if (objs.size() > 255) {
       return std::unexpected(
           std::format("too many {} PDO objects ({}, max 255)", dir, objs.size()));
@@ -1095,13 +1151,28 @@ std::expected<void, std::string> Device::writePdoMapping(const PdoMapping& mappi
       return std::unexpected(std::format("0x{:04X}: too many entries ({}, max 255)",
                                          overfull->pdoIndex, overfull->entries.size()));
     }
+    const auto outside = std::ranges::find_if(
+        objs, [&](const PdoMappingObject& o) { return o.pdoIndex < first || o.pdoIndex > last; });
+    if (outside != objs.end()) {
+      return std::unexpected(std::format("0x{:04X} is not an {} PDO (0x{:04X} to 0x{:04X})",
+                                         outside->pdoIndex, dir, first, last));
+    }
     return {};
   };
-  if (auto r = validate(mapping.outputs, "output"); !r) {
-    return std::unexpected(r.error());
+  if (auto r = validate(mapping.outputs, "output", 0x1600, 0x17FF); !r) {
+    return std::unexpected(
+        PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
   }
-  if (auto r = validate(mapping.inputs, "input"); !r) {
-    return std::unexpected(r.error());
+  if (auto r = validate(mapping.inputs, "input", 0x1A00, 0x1BFF); !r) {
+    return std::unexpected(
+        PdoMappingError{PdoMappingError::Kind::kInvalidMapping, std::move(r.error())});
+  }
+
+  if (const auto state = alState(); state != mm::comm::AlState::PreOp) {
+    return std::unexpected(PdoMappingError{
+        PdoMappingError::Kind::kNotPreOp,
+        std::format("device {}: PDO mapping can only be written in PREOP (device is in {})",
+                    slavePosition_, mm::comm::toString(state))});
   }
 
   // Apply both directions, read the mapping back, and confirm it matches — retrying the whole
@@ -1111,36 +1182,43 @@ std::expected<void, std::string> Device::writePdoMapping(const PdoMapping& mappi
   constexpr int kMaxAttempts = 3;
   std::string lastError;
   for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
-    auto applied = [&]() -> std::expected<void, std::string> {
+    auto applied = [&]() -> std::expected<PdoMapping, std::string> {
       if (auto r =
               writePdoDirection(*this, profile::objects::kSM2Assignment.index, mapping.outputs);
           !r) {
-        return r;
+        return std::unexpected(std::move(r.error()));
       }
       if (auto r = writePdoDirection(*this, profile::objects::kSM3Assignment.index, mapping.inputs);
           !r) {
-        return r;
+        return std::unexpected(std::move(r.error()));
       }
-      // Read back (this also refreshes flatPdoMapping()) and verify it matches the request.
-      if (auto r = readFlatPdoMapping(); !r) {
-        return std::unexpected("read-back failed: " + r.error());
+      auto readBack = readPdoMapping();
+      if (!readBack) {
+        return std::unexpected("read-back failed: " + readBack.error().message);
       }
-      if (auto r = matchesRequest(flatPdoMapping_.outputs, mapping.outputs, "output"); !r) {
-        return r;
+      // The device holds this mapping now, whether or not it is the requested one.
+      flatPdoMapping_ = flatten(*readBack);
+      if (auto r = matchesRequest(readBack->outputs, mapping.outputs, "output"); !r) {
+        return std::unexpected(std::move(r.error()));
       }
-      return matchesRequest(flatPdoMapping_.inputs, mapping.inputs, "input");
+      if (auto r = matchesRequest(readBack->inputs, mapping.inputs, "input"); !r) {
+        return std::unexpected(std::move(r.error()));
+      }
+      return std::move(*readBack);
     }();
     if (applied) {
       spdlog::info("Device {}: PDO mapping written ({} output object(s), {} input object(s))",
                    slavePosition_, mapping.outputs.size(), mapping.inputs.size());
-      return {};
+      return std::move(*applied);
     }
     lastError = std::move(applied).error();
     spdlog::warn("Device {}: PDO mapping attempt {}/{} failed: {}", slavePosition_, attempt,
                  kMaxAttempts, lastError);
   }
-  return std::unexpected(std::format("device {}: PDO mapping failed after {} attempts: {}",
-                                     slavePosition_, kMaxAttempts, lastError));
+  return std::unexpected(
+      PdoMappingError{PdoMappingError::Kind::kFailed,
+                      std::format("device {}: PDO mapping failed after {} attempts: {}",
+                                  slavePosition_, kMaxAttempts, lastError)});
 }
 
 std::expected<DeviceParameterValue, std::string> Device::setValueFromBytes(
@@ -1288,7 +1366,7 @@ std::expected<DeviceParameterValue, std::string> Device::readParameter(uint16_t 
   return std::move(*decoded);
 }
 
-std::expected<void, MailboxError> Device::readParameterValues(bool useCompleteAccess) {
+std::expected<void, MailboxError> Device::readAllParameterValues(bool useCompleteAccess) {
   // Without a mailbox, readParameter serves each held value as a success, so the sweep would end
   // with values that look read.
   if (supportsCoe() && !mailboxActive()) {
@@ -1469,7 +1547,7 @@ std::expected<ObjectValues, std::string> Device::readObject(uint16_t index,
   }
   std::ranges::sort(subindices);  // completeAccessEligible needs subindex order
 
-  // One Complete Access upload when possible (shared with readParameterValues' bulk path, which
+  // One Complete Access upload when possible (shared with readAllParameterValues' bulk path, which
   // applies the identical preconditions), then collect the decoded values out of the map. The
   // collect is a second short lock rather than part of the upload: readObjectComplete releases
   // parametersMutex_ across the transfer, so there are no entry pointers to reuse afterwards.

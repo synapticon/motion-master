@@ -50,9 +50,9 @@ def _check_inputs_and_working_counter(bench: Bench, device: BenchDevice) -> str:
     """
     time.sleep(SETTLE_SECONDS)
     first = bench.client.call("getProcessImage").json()
-    before = bench.client.read_value(device.position, Somanet.TIMESTAMP)
+    before = bench.client.read_parameter_value(device.position, Somanet.TIMESTAMP)
     time.sleep(WKC_WINDOW_SECONDS)
-    after = bench.client.read_value(device.position, Somanet.TIMESTAMP)
+    after = bench.client.read_parameter_value(device.position, Somanet.TIMESTAMP)
     second = bench.client.call("getProcessImage").json()
 
     assert second["lastWkc"] == second["expectedWkc"], (
@@ -88,7 +88,7 @@ def test_safe_op_from_pre_op_sends_inputs_and_answers_sdo(
     times = []
     for _ in range(READS):
         start = time.monotonic()
-        bench.client.read_value(device.position, Profile.DEVICE_TYPE)
+        bench.client.read_parameter_value(device.position, Profile.DEVICE_TYPE)
         times.append(time.monotonic() - start)
 
     states = bench.client.call("getDeviceStates").json()
@@ -120,10 +120,10 @@ def test_inputs_stay_live_after_a_drop_from_op_to_safe_op(
 
     inputs = _check_inputs_and_working_counter(bench, device)
     start = time.monotonic()
-    bench.client.read_value(device.position, Profile.DEVICE_TYPE)
+    bench.client.read_parameter_value(device.position, Profile.DEVICE_TYPE)
     sdo_seconds = time.monotonic() - start
-    statusword = bench.client.read_value(device.position, Cia402.STATUSWORD)
-    error_code = bench.client.read_value(device.position, Cia402.ERROR_CODE)
+    statusword = bench.client.read_parameter_value(device.position, Cia402.STATUSWORD)
+    error_code = bench.client.read_parameter_value(device.position, Cia402.ERROR_CODE)
 
     states = bench.client.call("getDeviceStates").json()
     assert states[device.position - 1]["alState"] == AlState.SAFEOP, states
@@ -164,7 +164,7 @@ def test_a_drive_at_pre_op_takes_no_process_data(bench: Bench, record_property):
         times = []
         for _ in range(SDO_READS_AT_PRE_OP):
             start = time.monotonic()
-            bench.client.read_value(device.position, Profile.DEVICE_TYPE)
+            bench.client.read_parameter_value(device.position, Profile.DEVICE_TYPE)
             times.append(time.monotonic() - start)
         slowest[device.position] = max(times)
 

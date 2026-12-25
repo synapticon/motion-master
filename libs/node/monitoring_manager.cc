@@ -215,8 +215,8 @@ void MonitoringManager::run() {
 void MonitoringManager::keepFresh(uint16_t devicePosition, uint16_t index, uint8_t subindex,
                                   std::chrono::milliseconds period) {
   // A pass-through and nothing more: the refresher already reference-counts, clamps the period and
-  // polls through DeviceManager::readDeviceParameter, which stores into the parameter's cell — the
-  // very cell a cyclic task reads. Owning the refresher is what makes this class the door.
+  // polls through DeviceManager::readDeviceParameterValue, which stores into the parameter's cell —
+  // the very cell a cyclic task reads. Owning the refresher is what makes this class the door.
   refresher_.acquire(devicePosition, index, subindex, period);
 }
 

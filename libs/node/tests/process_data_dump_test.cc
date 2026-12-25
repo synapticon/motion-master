@@ -63,7 +63,7 @@ class DumpReader {
 void writeSeq(ProcessDataRing& ring, uint64_t seq, uint32_t inBytes, uint32_t outBytes) {
   std::vector<uint8_t> in(inBytes, static_cast<uint8_t>(seq & 0xFF));
   std::vector<uint8_t> out(outBytes, static_cast<uint8_t>((seq >> 8) & 0xFF));
-  ring.write(/*timestampNs=*/seq * 1000 + 7, /*wkc=*/3, in, out);
+  ring.write(/*timestampNs=*/seq * 1000 + 7, /*wkc=*/3, /*expectedWkc=*/6, in, out);
 }
 
 DumpHeader makeHeader(uint32_t inputBytes, uint32_t outputBytes) {
@@ -130,7 +130,7 @@ TEST(ProcessDataDumpTest, RoundTripsHeaderAndRows) {
       out, header, ring.oldestValidSeq(), ring.head(),
       [&ring](uint64_t seq, ProcessDataRing::Record& rec) { return ring.readRecord(seq, rec); });
   ASSERT_TRUE(written.has_value()) << written.error();
-  EXPECT_EQ(*written, 10u);
+  EXPECT_EQ(written->count, 10u);
 
   DumpReader r(out.str());
   // Magic + version + flags.
@@ -175,6 +175,8 @@ TEST(ProcessDataDumpTest, RoundTripsHeaderAndRows) {
   for (uint64_t seq = 0; seq < 10; ++seq) {
     EXPECT_EQ(r.getLE<uint64_t>(), seq);             // sequence
     EXPECT_EQ(r.getLE<uint64_t>(), seq * 1000 + 7);  // timestampNs
+    EXPECT_EQ(r.getLE<int32_t>(), 3);                // wkc
+    EXPECT_EQ(r.getLE<int32_t>(), 6);                // expectedWkc
     EXPECT_EQ(r.getBytes(kIn), std::vector<uint8_t>(kIn, static_cast<uint8_t>(seq & 0xFF)));
     EXPECT_EQ(r.getBytes(kOut),
               std::vector<uint8_t>(kOut, static_cast<uint8_t>((seq >> 8) & 0xFF)));
@@ -192,7 +194,7 @@ TEST(ProcessDataDumpTest, EmptySpanWritesHeaderOnlyWithZeroRows) {
       out, header, 0, 0,
       [&ring](uint64_t seq, ProcessDataRing::Record& rec) { return ring.readRecord(seq, rec); });
   ASSERT_TRUE(written.has_value());
-  EXPECT_EQ(*written, 0u);
+  EXPECT_EQ(written->count, 0u);
 
   DumpReader r(out.str());
   r.skip(16);                          // magic..startSequence
@@ -207,7 +209,7 @@ TEST(ProcessDataDumpTest, PadsAndTruncatesRegionsToHeaderSizes) {
   ring.allocate(kRingIn, kRingOut, 8);
   std::vector<uint8_t> in(kRingIn, 0xAB);
   std::vector<uint8_t> out(kRingOut, 0xCD);
-  ring.write(42, 3, in, out);
+  ring.write(42, 3, 3, in, out);
 
   DumpHeader header = makeHeader(/*inputBytes=*/4, /*outputBytes=*/12);
   std::ostringstream os(std::ios::binary);
@@ -215,7 +217,7 @@ TEST(ProcessDataDumpTest, PadsAndTruncatesRegionsToHeaderSizes) {
       os, header, ring.oldestValidSeq(), ring.head(),
       [&ring](uint64_t seq, ProcessDataRing::Record& rec) { return ring.readRecord(seq, rec); });
   ASSERT_TRUE(written.has_value());
-  EXPECT_EQ(*written, 1u);
+  EXPECT_EQ(written->count, 1u);
 
   DumpReader r(os.str());
   r.skip(24);                           // magic..startSequence + rowCount (up to inputBytes)
@@ -235,6 +237,7 @@ TEST(ProcessDataDumpTest, PadsAndTruncatesRegionsToHeaderSizes) {
   // Single row: input truncated to 4 bytes, output zero-padded to 12.
   EXPECT_EQ(r.getLE<uint64_t>(), 0u);   // sequence
   EXPECT_EQ(r.getLE<uint64_t>(), 42u);  // timestampNs
+  r.skip(8);                            // wkc, expectedWkc
   EXPECT_EQ(r.getBytes(4), std::vector<uint8_t>(4, 0xAB));
   std::vector<uint8_t> expectedOut(8, 0xCD);
   expectedOut.resize(12, 0x00);
@@ -257,11 +260,40 @@ TEST(ProcessDataDumpTest, SkipsUnreadableRecordsAndCountsRest) {
   };
   auto written = writeProcessDataDump(out, header, 0, 6, reader);
   ASSERT_TRUE(written.has_value());
-  EXPECT_EQ(*written, 3u);  // seqs 0, 2, 4
+  EXPECT_EQ(written->count, 3u);  // seqs 0, 2, 4
 
   DumpReader r(out.str());
   r.skip(16);
   EXPECT_EQ(r.getLE<uint64_t>(), 3u);  // rowCount
+}
+
+TEST(ProcessDataDumpTest, NamesTheFirstRowItHoldsWhenTheOldestCyclesWereOverwritten) {
+  // The producer laps the first two cycles of the span before the writer reads them.
+  auto reader = [](uint64_t seq, ProcessDataRing::Record& rec) {
+    if (seq < 12) {
+      return false;
+    }
+    rec.seq = seq;
+    rec.inputs = {0, 0};
+    rec.outputs = {0, 0};
+    return true;
+  };
+  for (const bool asksForAStart : {false, true}) {
+    DumpHeader header = makeHeader(2, 2);
+    if (asksForAStart) {
+      header.span.fromNs = 1000;
+    }
+    std::ostringstream out(std::ios::binary);
+    auto written = writeProcessDataDump(out, header, 10, 15, reader);
+    ASSERT_TRUE(written.has_value()) << written.error();
+    EXPECT_EQ(written->firstSequence, 12u);
+
+    DumpReader r(out.str());
+    r.skip(6);  // magic, formatVersion
+    EXPECT_EQ(r.getLE<uint16_t>(), asksForAStart ? mm::node::kDumpFlagIncompleteStart : 0u);
+    EXPECT_EQ(r.getLE<uint64_t>(), 12u);  // startSequence
+    EXPECT_EQ(r.getLE<uint64_t>(), 3u);   // rowCount
+  }
 }
 
 }  // namespace

@@ -1,60 +1,52 @@
 #!/usr/bin/env python3
-"""Read the value of every parameter of a device, and print the entries that were not read.
+"""Read many parameters of one or more devices in one request (POST /api/devices/parameters/read).
 
-POST /api/devices/{slavePosition}/parameters/read reads the value of every entry of the parameter
-list and keeps the list. A PDO-mapped entry comes from the process image while the device exchanges
-process data, and every other entry is read by SDO. An entry that fails to read keeps its value,
-and its syncState turns from synced to stale. An entry that was never read is unknown.
+Each argument is SLAVE:INDEX:SUBINDEX. The server takes a value from the process data when the
+object is mapped and the device exchanges process data, and reads it with an SDO read otherwise. The
+script prints one line for each parameter, and ends with exit code 1 when one was not read.
 
-Opens the fieldbus driver, scans and moves the device to PREOP first when needed, because the
-mailbox is live from PREOP up. A device in SAFEOP or OP stays there. A device with no parameter
-list gets one first, without values.
+Opens the fieldbus driver, scans and moves the devices to PREOP first when needed. A device in
+SAFEOP or OP stays there.
 
-    python read-parameter-values.py
-    python read-parameter-values.py --slave 2
+    python read-parameter-values.py 1:0x6041:0 2:0x6041:0
+    python read-parameter-values.py 1:0x6064:0 1:0x606C:0
 """
 
+import json
 import logging
 import sys
-import time
-from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from motion_master_client import AlState, MotionMasterClient, object_address_text, run  # noqa: E402
-from options import integer, parser  # noqa: E402
+from options import parameter_address, parser  # noqa: E402
 
 
 def main():
     ap = parser(__doc__)
     ap.add_argument(
-        "--slave", type=integer, default=1, help="the position of the device on the bus"
+        "objects",
+        nargs="+",
+        type=parameter_address,
+        metavar="SLAVE:INDEX:SUBINDEX",
+        help="a parameter to read, such as 1:0x6041:0",
     )
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     client = MotionMasterClient.from_config()
     client.init()
-    client.ensure_state(AlState.PREOP, positions=[args.slave])
+    client.ensure_state(AlState.PREOP, positions=sorted({position for position, _ in args.objects}))
 
-    if not client.parameters(args.slave):
-        print(f"building the parameter list of slave {args.slave}...")
-        client.initialize_parameters(args.slave)
-
-    print(f"reading the parameter values of slave {args.slave}...")
-    start = time.monotonic()
-    params = client.read_parameter_values(args.slave)
-    seconds = time.monotonic() - start
-
-    for p in params:
-        if p["readable"] and p["syncState"] != "synced":
-            print(
-                f"  {object_address_text(p['index'], p['subindex'])}  "
-                f"{p['syncState']:<8}  {p['name']}"
-            )
-    counts = Counter(p["syncState"] for p in params if p["readable"])
-    states = ", ".join(f"{counts[s]} {s}" for s in ("synced", "stale", "unknown", "pending"))
-    print(f"{len(params)} parameter(s) in {seconds:.1f} s; readable: {states}")
+    failed = False
+    for result in client.read_parameter_values(args.objects):
+        address = object_address_text(result["index"], result["subindex"])
+        failed = failed or result["error"] is not None
+        value = json.dumps(result["value"], ensure_ascii=False, separators=(",", ":"))
+        outcome = f": {result['error']}" if result["error"] else f" = {value}"
+        print(f"slave {result['slavePosition']} {address}{outcome}")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

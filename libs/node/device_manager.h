@@ -85,6 +85,18 @@ struct ScanStatus {
 /// @brief Serialises a ScanStatus to JSON.
 void to_json(nlohmann::json& j, const ScanStatus& status);
 
+/// @brief Why a process-data dump was not made. The HTTP routes branch on @c kind.
+struct ProcessDataDumpError {
+  enum class Kind : uint8_t {
+    /// No process image was ever mapped, or the recorder holds no cycle of the span.
+    kNothingToDump,
+    /// The dump could not be written, for example because the disk is full.
+    kWriteFailed,
+  };
+  Kind kind = Kind::kWriteFailed;
+  std::string message;
+};
+
 /// @brief A `.mmpd` file that @c DeviceManager::dumpProcessData wrote.
 struct ProcessDataDumpFile {
   std::string path;              ///< Absolute path of the file.
@@ -112,7 +124,7 @@ struct ProcessImageObjectInfo {
 ///
 /// Built on the calling (non-RT) thread by @c DeviceManager::processImageInfo. When an image is
 /// live (@c configured true) the layout describes it. When no image is published (@c configured
-/// false) but generations were mapped since the last reset(), the byte sizes and object
+/// false) but generations were mapped since the last scan() or reset(), the byte sizes and object
 /// lists describe the most recent retained generation — the last-known layout — so a bus that has
 /// dropped out of SAFEOP/OP remains inspectable; @c lastWkc then holds the final exchange value
 /// while @c expectedWkc reflects the now-idle bus. The lists are empty only before any image has
@@ -122,8 +134,10 @@ struct ProcessImageInfo {
   uint32_t outputBytes = 0;  ///< Size of the output image (master→slave).
   uint32_t inputBytes = 0;   ///< Size of the input image (slave→master).
   int expectedWkc = 0;       ///< Working counter expected from the devices currently exchanging.
-  int lastWkc = 0;           ///< Working counter from the most recent exchange (0 before any).
-  bool healthy = false;      ///< Whether the last working counter meets the expected value.
+  /// Working counter from the most recent exchange. 0 before the first exchange of an image and
+  /// after a scan() or a reset(). -1 when no frame came back.
+  int lastWkc = 0;
+  bool healthy = false;  ///< Whether the last working counter meets the expected value.
   /// Cycles that answered short since the bus came up. @c healthy is a sample and can miss
   /// a fault that already cleared; this cannot.
   uint64_t shortWkcCycles = 0;
@@ -132,7 +146,8 @@ struct ProcessImageInfo {
   /// Input frames the driver dropped since the process data was configured. Only a transport that
   /// buffers input frames, such as SPoE, can drop one; every other transport reports 0.
   uint64_t droppedInputFrames = 0;
-  std::size_t generations = 0;  ///< Number of process images retained since the last reset().
+  /// Number of process images retained since the last scan() or reset().
+  std::size_t generations = 0;
   std::vector<ProcessImageObjectInfo> outputs;  ///< Output-mapped objects in image order.
   std::vector<ProcessImageObjectInfo> inputs;   ///< Input-mapped objects in image order.
 };
@@ -142,34 +157,6 @@ void to_json(nlohmann::json& j, const ProcessImageObjectInfo& obj);
 
 /// @brief Serialises a ProcessImageInfo to JSON.
 void to_json(nlohmann::json& j, const ProcessImageInfo& info);
-
-/// @brief One object to stage into the output process image, as parsed from a batch write request.
-///
-/// The @c value is coerced to the object's declared data type by the write path
-/// (@c Device::writeParameter), so callers pass a loosely-typed @c DeviceParameterValue.
-struct OutputStageRequest {
-  uint16_t slavePosition = 0;  ///< 1-based bus position of the owning device.
-  uint16_t index = 0;          ///< CoE object index.
-  uint8_t subindex = 0;        ///< CoE object subindex.
-  DeviceParameterValue value;  ///< Value to write; coerced to the object's declared type.
-};
-
-/// @brief Per-object outcome of a batch output stage.
-///
-/// @c staged is true only when the value landed in the published output image and so will be sent
-/// on the next exchange cycle. When false, @c error explains why (unknown device, coercion failure,
-/// object not output-mapped, or the bus not exchanging — in the latter two cases the value is still
-/// written via SDO/cache, just not cyclically driven).
-struct OutputStageResult {
-  uint16_t slavePosition = 0;  ///< Echoes the request.
-  uint16_t index = 0;          ///< Echoes the request.
-  uint8_t subindex = 0;        ///< Echoes the request.
-  bool staged = false;         ///< Whether the value was staged into the cyclic output image.
-  std::string error;           ///< Empty on success; otherwise why the object was not staged.
-};
-
-/// @brief Serialises an OutputStageResult to JSON.
-void to_json(nlohmann::json& j, const OutputStageResult& result);
 
 /// @brief A slave's static ESC configuration plus its resolved device name.
 ///
@@ -321,6 +308,7 @@ struct ParameterError {
     kNoParameters,      ///< The device has no parameter list yet. → 409
     kNotReadable,       ///< A bus read of a write-only parameter. → 400
     kNotWritable,       ///< A write of a read-only parameter. → 400
+    kOutputRefused,     ///< A write of a mapped output that the driver does not send. → 409
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -332,6 +320,46 @@ struct ParameterError {
 
 /// @brief Streams the message, so `ASSERT_TRUE(r) << r.error()` and spdlog `{}` work unchanged.
 std::ostream& operator<<(std::ostream& os, const ParameterError& error);
+
+/// @brief One parameter that @c DeviceManager::readDeviceParameterValues reads.
+struct DeviceParameterValueRead {
+  uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
+  uint16_t index = 0;          ///< CoE object index.
+  uint8_t subindex = 0;        ///< CoE object subindex.
+};
+
+/// @brief What became of one @c DeviceParameterValueRead.
+struct DeviceParameterValueReadResult {
+  DeviceParameterValueRead request;                             ///< Echoes the request.
+  std::expected<DeviceParameterValue, ParameterError> outcome;  ///< The value, or why not.
+};
+
+/// @brief Serialises the result to JSON. @c error is null when the value was read.
+void to_json(nlohmann::json& j, const DeviceParameterValueReadResult& result);
+
+/// @brief One value of @c DeviceManager::writeDeviceParameterValues.
+struct DeviceParameterValueWrite {
+  uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
+  uint16_t index = 0;          ///< CoE object index.
+  uint8_t subindex = 0;        ///< CoE object subindex.
+  DeviceParameterValue value;  ///< Value to write; converted to the object's declared type.
+};
+
+/// @brief What became of one @c DeviceParameterValueWrite.
+struct DeviceParameterValueWriteResult {
+  /// How the value reaches the device.
+  enum class Via : uint8_t {
+    kPdo,  ///< In the process data, on the next cycle and on every cycle after it.
+    kSdo,  ///< With an SDO download, which the device confirmed.
+  };
+  uint16_t slavePosition = 0;  ///< Echoes the request.
+  uint16_t index = 0;          ///< Echoes the request.
+  uint8_t subindex = 0;        ///< Echoes the request.
+  std::expected<Via, ParameterError> outcome;
+};
+
+/// @brief Serialises the result to JSON. Exactly one of @c via and @c error is not null.
+void to_json(nlohmann::json& j, const DeviceParameterValueWriteResult& result);
 
 /// @brief Owns the fieldbus driver and node collection, and drives PDO exchange.
 ///
@@ -345,16 +373,18 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 ///   @c hasDevice (a predicate, no device), @c findDevice (**real-time only**)
 /// - *process data:* @c configureProcessData, @c exchangeProcessData (**real-time**),
 ///   @c processDataConfigured, @c processImageInfo, @c processImageGeneration,
-///   @c stageProcessDataOutputs, @c pdoSampleSpec, @c deviceExchangesProcessData
+///   @c pdoSampleSpec, @c deviceExchangesProcessData
 /// - *health:* @c lastWorkingCounter, @c expectedWorkingCounter, @c processDataHealthy
 /// - *the recorder:* @c recorderHead, @c recorderOldestSeq, @c readRecord, @c dumpProcessData,
 ///   @c dumpProcessDataBuffer
 /// - *the bus:* @c transitionToState, @c busConfig, @c deviceStates, @c deviceDiagnostics,
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
-///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
-///   @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call so a
-///   re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
+///   and @c readAllDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
+///   @c readDeviceParameterValues and @c writeDeviceParameterValues (they work through a list on
+///   one device set), @c writeDeviceParameterValue and @c readDeviceParameterValue (they compose
+///   two steps into one call so a re-enumeration cannot land between them), @c
+///   writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
 /// - *the cycle:* @c CycleGuard (taken by @c GameLoop, never by a task)
 ///
@@ -608,8 +638,10 @@ class DeviceManager {
   /// Resolves every mapped object to an absolute bit offset and a name (looked up from each
   /// device's parameter map, empty if the OD is not enumerated) and reports the byte
   /// sizes, expected/last working counter, health, and the number of retained image
-  /// generations. Returns @c configured false with empty object lists when no image is
-  /// published. Runs on the (non-RT) caller's thread; reads the published image lock-free.
+  /// generations. When no image is published, @c configured is false and the lists describe the
+  /// most recent retained image, or are empty when none was mapped. Padding is left out of the
+  /// lists. Runs on the (non-RT) caller's thread and holds processDataMutex_ shared, because a
+  /// scan or a reset frees the retained images.
   ProcessImageInfo processImageInfo() const;
 
   /// @brief Cycles that answered with a short working counter since the bus came up.
@@ -640,14 +672,16 @@ class DeviceManager {
   ///
   /// The file is written to the configured @c recorderDumpDir (created if absent); an empty
   /// @c recorderDumpDir (the default) resolves to a @c "dumps" subdirectory of the per-user cache
-  /// directory. The filename is @c dump-<UTC-timestamp>-<endSequence>.mmpd. Because the default
+  /// directory. The filename is @c dump-<UTC-timestamp>-<number>.mmpd, where the number
+  /// counts the dumps since the server started. Because the default
   /// location sits under the user-cache root, the written file is reachable through the
   /// @c /api/user-cache endpoints — listed, downloaded and deleted remotely rather than only from a
   /// shell on the host.
   ///
-  /// @return The file, or an error string if no image has ever been mapped, the recorder holds no
-  ///         cycle in @p range, or the directory/file could not be written.
-  std::expected<ProcessDataDumpFile, std::string> dumpProcessData(const DumpRange& range = {});
+  /// @return The file, or an error whose @c kind says whether there was nothing to dump or the
+  ///         directory/file could not be written.
+  std::expected<ProcessDataDumpFile, ProcessDataDumpError> dumpProcessData(
+      const DumpRange& range = {});
 
   /// @brief Serialises the recorder dump into an in-memory buffer — the same `.mmpd` bytes
   /// @c dumpProcessData writes to disk — for streaming over HTTP.
@@ -656,9 +690,9 @@ class DeviceManager {
   /// streaming is a future optimisation). Same image/span semantics as @c dumpProcessData; the RT
   /// producer is never blocked. Runs on the (non-RT) caller's thread.
   ///
-  /// @return The dump bytes, or an error string if no image has ever been mapped or the recorder
-  ///         holds no cycle in @p range.
-  std::expected<std::string, std::string> dumpProcessDataBuffer(const DumpRange& range = {});
+  /// @return The dump bytes, or an error on the terms of @c dumpProcessData.
+  std::expected<std::string, ProcessDataDumpError> dumpProcessDataBuffer(
+      const DumpRange& range = {});
 
   /// @brief Snapshots each slave's static ESC configuration (SM, FMMU, mailbox, DC) for the API.
   ///
@@ -846,11 +880,9 @@ class DeviceManager {
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @param timeout        Desired watchdog timeout; zero disables the watchdog.
-  /// @return The watchdog configuration actually programmed, or an error string if no driver is
-  ///         initialised, the device is unknown, the transport has no ESC, @p timeout is
-  ///         unrepresentable, or a register access fails.
-  std::expected<mm::comm::ProcessDataWatchdogConfig, std::string> setProcessDataWatchdog(
-      uint16_t slavePosition, std::chrono::nanoseconds timeout);
+  /// @return The watchdog configuration actually programmed, or the reason it was not set.
+  std::expected<mm::comm::ProcessDataWatchdogConfig, mm::comm::ProcessDataWatchdogError>
+  setProcessDataWatchdog(uint16_t slavePosition, std::chrono::nanoseconds timeout);
 
   /// @brief Enumerates the CoE object dictionary of one device and populates its
   ///        parameter map. See @c Device::initializeParameters for details.
@@ -868,8 +900,8 @@ class DeviceManager {
   ///
   /// Unlike @c initializeDeviceParameters this does not re-enumerate the object dictionary — it
   /// re-reads the values of the parameters already loaded (PDO-aware per entry). See
-  /// @c Device::readParameterValues for the per-entry semantics. Best-effort: a single object that
-  /// fails to read is logged and the call still succeeds.
+  /// @c Device::readAllParameterValues for the per-entry semantics. Best-effort: a single object
+  /// that fails to read is logged and the call still succeeds.
   ///
   /// A device with CoE in INIT or BOOT has no mailbox and answers no read, so the call refuses it
   /// with @c kNoMailbox before any bus traffic. Otherwise every held value would come back as if
@@ -878,7 +910,7 @@ class DeviceManager {
   /// @param slavePosition  1-based bus position of the target device.
   /// @return Void on success, or a @c ParameterError: @c kUnknownDevice, @c kNoMailbox, or
   ///         @c kNoParameters when the device has no parameter list yet.
-  std::expected<void, ParameterError> readDeviceParameterValues(uint16_t slavePosition);
+  std::expected<void, ParameterError> readAllDeviceParameterValues(uint16_t slavePosition);
 
   /// @brief Reads the raw bytes of one object with an SDO upload.
   ///
@@ -915,10 +947,10 @@ class DeviceManager {
   /// @return The parameter, or why not: the device or the parameter is unknown, or (when
   ///         refreshing) the parameter is write-only, the device has no mailbox, or the read
   ///         failed.
-  std::expected<DeviceParameter, ParameterError> deviceParameterView(uint16_t slavePosition,
-                                                                     uint16_t index,
-                                                                     uint8_t subindex,
-                                                                     bool refreshFromBus);
+  std::expected<DeviceParameter, ParameterError> readDeviceParameterValue(uint16_t slavePosition,
+                                                                          uint16_t index,
+                                                                          uint8_t subindex,
+                                                                          bool refreshFromBus);
 
   /// @brief Convenience: finds a device by position, writes one of its parameters, returns it.
   ///
@@ -941,9 +973,10 @@ class DeviceManager {
   ///                       when that type cannot hold it (see @c DeviceParameter::encode).
   /// @return The parameter as it stands after the write — converted value and resulting
   ///         @c syncState — or why not: the device or the parameter is unknown, the parameter is
-  ///         read-only, the value does not fit the data type, the device has no mailbox, or the
-  ///         download failed. A refused write changes nothing.
-  std::expected<DeviceParameter, ParameterError> writeDeviceParameter(
+  ///         read-only, the value does not fit the data type, the device has no mailbox, the
+  ///         driver sends no outputs (@c FieldbusDriver::outputRefusal), or the download failed.
+  ///         A refused write changes nothing.
+  std::expected<DeviceParameter, ParameterError> writeDeviceParameterValue(
       uint16_t slavePosition, uint16_t index, uint8_t subindex,
       const DeviceParameterValue& newValue);
 
@@ -956,28 +989,36 @@ class DeviceManager {
   ///
   /// @param slavePosition  1-based bus position of the target device.
   /// @param mapping        Desired output (RxPDO) and input (TxPDO) mapping, in assignment order.
-  /// @return Void on success, or an error string if the device is unknown, is not in PREOP, or the
-  ///         mapping write/verify fails.
-  std::expected<void, std::string> writeDevicePdoMapping(uint16_t slavePosition,
-                                                         const PdoMapping& mapping);
+  /// @return The mapping read back, or why not: no device at that position, or an error of
+  ///         @c Device::writePdoMapping.
+  std::expected<PdoMapping, PdoMappingError> writeDevicePdoMapping(uint16_t slavePosition,
+                                                                   const PdoMapping& mapping);
 
-  /// @brief Stages a batch of output objects into the process image in one call.
+  /// @brief Reads many parameters, of one or more devices, one after another.
   ///
-  /// Backs @c POST @c /api/process-data/outputs, the "send all" action of the Process Data page:
-  /// the user edits several outputs and ships them together. Each request is routed through
-  /// @c Device::writeParameter (same coercion + PDO-staging path as @c writeDeviceParameter), and
-  /// each gets an @c OutputStageResult reporting whether it actually landed in the cyclic output
-  /// image — so the UI can flag any object that was not staged without failing the whole batch.
+  /// Each one follows the rules of @c readDeviceParameterValue with a refresh, so a mapped object
+  /// of a device that exchanges process data comes from the process data, and any other is read
+  /// over SDO. A read that is refused or fails does not stop the ones after it. Every read goes to
+  /// the device set of the moment of the call, also when a scan replaces the set in between.
   ///
-  /// Best-effort atomicity: the slots are stored sequentially on this (non-RT) thread, so a batch
-  /// can straddle two consecutive RT cycles (≤1 ms skew worst case). Composing every slot in a
-  /// single cycle would require RT-side generation gating, which would break the lock-free output
-  /// path — out of scope; the brief skew is acceptable for manual process-data writes.
+  /// @return One result per read, in the same order.
+  std::vector<DeviceParameterValueReadResult> readDeviceParameterValues(
+      std::span<const DeviceParameterValueRead> reads);
+
+  /// @brief Writes many parameters, of one or more devices, one after another.
   ///
-  /// @param requests  The objects to stage, each with a value coerced to its declared type.
-  /// @return One result per request, in the same order.
-  std::vector<OutputStageResult> stageProcessDataOutputs(
-      std::span<const OutputStageRequest> requests);
+  /// Each value follows the rules of @c writeDeviceParameterValue, so an output-mapped object of a
+  /// device that exchanges process data goes into the process data, and any other goes out over
+  /// SDO. A value that is refused or fails does not stop the ones after it. Every value goes to the
+  /// device set of the moment of the call, also when a scan replaces the set in between.
+  ///
+  /// The values for the process data are stored one after another, so they can go out in two
+  /// consecutive cycles. One cycle for all of them needs a gate on the RT side, which breaks the
+  /// lock-free output path.
+  ///
+  /// @return One result per write, in the same order.
+  std::vector<DeviceParameterValueWriteResult> writeDeviceParameterValues(
+      std::span<const DeviceParameterValueWrite> writes);
 
   // --- Off-thread sampling read surface (for monitoring) ---
   //
@@ -1068,7 +1109,8 @@ class DeviceManager {
   /// processDataMutex_ shared for the whole serialisation (the ring is read while held; the RT
   /// producer appends lock-free and is never blocked). @p out must be seekable — @c
   /// writeProcessDataDump patches the row count after streaming the rows.
-  std::expected<DumpSpan, std::string> serializeDump(std::ostream& out, const DumpRange& range);
+  std::expected<DumpSpan, ProcessDataDumpError> serializeDump(std::ostream& out,
+                                                              const DumpRange& range);
 
   /// @brief (Re)maps the whole-bus process image and publishes it for exchange.
   ///

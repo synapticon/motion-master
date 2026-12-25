@@ -301,10 +301,10 @@ export interface OperationModeInfo {
   deprecated?: boolean;
 }
 
-/** Point-in-time health of the real-time game loop. Times are nanoseconds; rates are hertz. All fields are diagnostic (relaxed reads), not synchronised. */
+/** Point-in-time health of the real-time game loop. Times are nanoseconds; rates are hertz. All fields are diagnostic (relaxed reads), not synchronised. "Since start" means since the loop started or since its period last changed. */
 export interface GameLoopHealth {
   /**
-   * Configured target cycle period, in microseconds
+   * Cycle period that the loop runs with, in microseconds
    * @format int64
    * @example 1000
    */
@@ -316,7 +316,7 @@ export interface GameLoopHealth {
    */
   targetHz: number;
   /**
-   * Cumulative average rate since the loop started (executedCycles / uptime), in hertz; 0 before the loop starts. Below targetHz means the host cannot sustain the configured period.
+   * Average rate since the loop started or its period last changed, in hertz; 0 before the loop starts. Below targetHz means the host cannot sustain the period.
    * @format double
    * @example 999.56
    */
@@ -465,7 +465,7 @@ export interface ProcessDataWatchdog {
    */
   enabled: boolean;
   /**
-   * Live status register (0x0440 bit 0): true = the watchdog is counting, false = expired or disabled. Meaningful only when enabled; it counts down only while process data flows.
+   * True while the outputs arrive within the timeout. False when the watchdog has expired, when no output has arrived yet, for example in PREOP after power-on, and when the watchdog is disabled. Read from the status register (0x0440).
    * @example true
    */
   running: boolean;
@@ -550,9 +550,9 @@ export interface PdoMappingRequestEntry {
 /** One PDO mapping object to write and its ordered entries. */
 export interface PdoMappingRequestObject {
   /**
-   * Mapping-object index (0x16xx RxPDO for outputs, 0x1Axx TxPDO for inputs)
-   * @min 0
-   * @max 65535
+   * Index of the PDO: 0x1600 to 0x17FF for `outputs`, 0x1A00 to 0x1BFF for `inputs`. Any other index answers 400.
+   * @min 5632
+   * @max 7167
    * @example 5632
    */
   pdoIndex: number;
@@ -596,11 +596,17 @@ export interface PdoMappingObject {
    * @example 5632
    */
   pdoIndex: number;
+  /** Empty when the PDO maps nothing, and when the device assigns a PDO that it does not have in its object dictionary, such as the alignment PDOs 0x1701 and 0x1B01 of a Circulo with a Safe Motion Module. A mapping that is written back must keep such a PDO. */
   entries: PdoMappingEntry[];
 }
 
 /** A device's PDO mapping grouped by mapping object — the read/write-back shape. `outputs` are RxPDO objects (0x1C12), `inputs` are TxPDO objects (0x1C13), each in sync-manager assignment order with its entries and derived bit offsets. */
 export interface PdoMapping {
+  /**
+   * Where the mapping was read. `objectDictionary` — over SDO, from the PDO assignment and the mapping objects. `sii` — from the SII EEPROM of a device without CoE, whose mapping is fixed.
+   * @example "objectDictionary"
+   */
+  origin: "objectDictionary" | "sii";
   /** RxPDO objects (master→slave), in assignment order */
   outputs: PdoMappingObject[];
   /** TxPDO objects (slave→master), in assignment order */
@@ -1990,32 +1996,62 @@ export interface ProcedureRequest {
   [key: string]: any;
 }
 
-export interface OutputStageResult {
+/** What became of one read. `error` is null when the value was read. */
+export interface DeviceParameterValueReadResult {
   /**
-   * 1-based bus position of the owning device (echoes the request)
+   * 1-based bus position of the device, from the request
    * @example 1
    */
   slavePosition: number;
   /**
-   * CoE object index (echoes the request)
-   * @example 24698
+   * CoE object index, from the request
+   * @example 24676
    */
   index: number;
   /**
-   * CoE object subindex (echoes the request)
+   * CoE object subindex, from the request
    * @example 0
    */
   subindex: number;
   /**
-   * True when the value landed in the published output image and will be sent on the next exchange cycle
-   * @example true
+   * The value, or null when it was not read
+   * @example 100000
    */
-  staged: boolean;
+  value: ParameterValue | null;
   /**
-   * Empty on success; otherwise why the object was not cyclically staged (unknown device, coercion failure, object not output-mapped, or the bus not exchanging)
-   * @example ""
+   * Why the value was not read, or null
+   * @example null
    */
-  error: string;
+  error: string | null;
+}
+
+/** What became of one value. Exactly one of `via` and `error` is not null. */
+export interface DeviceParameterValueWriteResult {
+  /**
+   * 1-based bus position of the device, from the request
+   * @example 1
+   */
+  slavePosition: number;
+  /**
+   * CoE object index, from the request
+   * @example 24698
+   */
+  index: number;
+  /**
+   * CoE object subindex, from the request
+   * @example 0
+   */
+  subindex: number;
+  /**
+   * How the value reaches the device: `pdo`, in the process data from the next cycle on, or `sdo`, with an SDO download that the device confirmed. Null when nothing was written.
+   * @example "pdo"
+   */
+  via: "pdo" | "sdo" | null;
+  /**
+   * Why the value was not written, or null
+   * @example null
+   */
+  error: string | null;
 }
 
 export interface SyncManagerConfig {

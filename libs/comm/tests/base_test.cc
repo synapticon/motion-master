@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -299,6 +300,42 @@ TEST(EnumerateNetworkAdaptersTest, EntriesAreWellFormed) {
         << "MAC forms disagree for " << adapter.macLinux;
     EXPECT_FALSE(adapter.name.empty()) << "interface name is empty for MAC " << adapter.macLinux;
   }
+}
+
+TEST(WatchdogTicks, RoundsToTheNearestTick) {
+  using std::chrono::microseconds;
+  using std::chrono::nanoseconds;
+  // A divider of 2498 makes a tick of 100 us.
+  EXPECT_EQ(watchdogTicks(microseconds(100'000), 2498), 1000);
+  EXPECT_EQ(watchdogTicks(microseconds(100'040), 2498), 1000);
+  EXPECT_EQ(watchdogTicks(microseconds(100'050), 2498), 1001);
+  EXPECT_EQ(watchdogTicks(nanoseconds(0), 2498), 0);
+  EXPECT_EQ(watchdogTicks(nanoseconds(1), 2498), 1) << "a short timeout disables the watchdog";
+}
+
+TEST(WatchdogTicks, RefusesWhatTheRegisterCannotHold) {
+  EXPECT_EQ(watchdogTicks(std::chrono::microseconds(6'553'500), 2498), 65535);
+  EXPECT_EQ(watchdogTicks(std::chrono::microseconds(6'553'600), 2498), std::nullopt);
+  EXPECT_EQ(watchdogTicks(std::chrono::nanoseconds(-1), 2498), std::nullopt);
+}
+
+// Bit 0 of the status register is 1 for a disabled watchdog too.
+TEST(DecodeProcessDataWatchdog, RunsOnlyWhenEnabledAndActive) {
+  const auto running = decodeProcessDataWatchdog(2498, 1000, 1);
+  EXPECT_TRUE(running.enabled);
+  EXPECT_TRUE(running.running);
+  EXPECT_EQ(running.timeout, std::chrono::milliseconds(100));
+  EXPECT_EQ(running.divider, 2498);
+  EXPECT_EQ(running.ticks, 1000);
+
+  const auto notRunning = decodeProcessDataWatchdog(2498, 1000, 0);
+  EXPECT_TRUE(notRunning.enabled);
+  EXPECT_FALSE(notRunning.running);
+
+  const auto disabled = decodeProcessDataWatchdog(2498, 0, 1);
+  EXPECT_FALSE(disabled.enabled);
+  EXPECT_FALSE(disabled.running);
+  EXPECT_EQ(disabled.timeout, std::chrono::nanoseconds::zero());
 }
 
 }  // namespace

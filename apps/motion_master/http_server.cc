@@ -205,6 +205,13 @@ std::expected<mm::node::DumpRange, std::string> parseDumpRange(const mm::api::Re
   return range;
 }
 
+// The answer to a process-data dump that was not made. Only a dump with nothing in it is a matter
+// of the state of the bus.
+mm::api::Response dumpError(const mm::node::ProcessDataDumpError& error) {
+  const bool nothing = error.kind == mm::node::ProcessDataDumpError::Kind::kNothingToDump;
+  return mm::api::error(nothing ? "409 Conflict" : "500 Internal Server Error", error.message);
+}
+
 // A 404 for the first listed position that names no device, as the routes for one device answer.
 // No position means every device, so there is nothing to check.
 std::optional<mm::api::Response> unknownPosition(mm::node::DeviceManager& deviceManager,
@@ -337,8 +344,32 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
     case mm::node::ParameterError::Kind::kTransferFailed:
       return "500 Internal Server Error";
     case mm::node::ParameterError::Kind::kNoMailbox:
+    case mm::node::ParameterError::Kind::kOutputRefused:
     case mm::node::ParameterError::Kind::kNoParameters:
       return "409 Conflict";
+  }
+  return "500 Internal Server Error";
+}
+
+// Maps a failed mailbox operation to its status line: the device has no mailbox in its AL state, or
+// the transfer failed.
+constexpr std::string_view mailboxErrorStatus(const mm::node::MailboxError& error) {
+  return error.kind == mm::node::MailboxErrorKind::kNoMailbox ? "409 Conflict"
+                                                              : "500 Internal Server Error";
+}
+
+// Maps a failed write of a PDO mapping to its status line.
+constexpr std::string_view pdoMappingErrorStatus(const mm::node::PdoMappingError& error) {
+  switch (error.kind) {
+    case mm::node::PdoMappingError::Kind::kUnknownDevice:
+      return "404 Not Found";
+    case mm::node::PdoMappingError::Kind::kFixedMapping:
+    case mm::node::PdoMappingError::Kind::kInvalidMapping:
+      return "400 Bad Request";
+    case mm::node::PdoMappingError::Kind::kNotPreOp:
+      return "409 Conflict";
+    case mm::node::PdoMappingError::Kind::kFailed:
+      return "500 Internal Server Error";
   }
   return "500 Internal Server Error";
 }
@@ -348,8 +379,8 @@ constexpr std::string_view parameterErrorStatus(const mm::node::ParameterError& 
 // routes share this rather than duplicating it. A template because the uWS response/request types
 // are the loop's, deduced at the route.
 // Parses the "value" field of a smart parameter-write body into a DeviceParameterValue. The exact
-// numeric width does not matter here — DeviceManager::writeDeviceParameter converts the value to
-// the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
+// numeric width does not matter here — DeviceManager::writeDeviceParameterValue converts the value
+// to the parameter's declared data type, and refuses one the type cannot hold — so a JSON integer
 // becomes int64/uint64, a real becomes double, a string stays a string, and an array of whole
 // numbers from 0 to 255 becomes a byte vector.
 std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
@@ -386,44 +417,76 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
   return std::unexpected<std::string>("unsupported value type; expected number, string, or array");
 }
 
-// Parses a POST /api/process-data/outputs body into stage requests. The body is an array of
-// [slavePosition, index, subindex, value] rows — the monitoring [[pos,index,sub]] shape with a
-// value appended, so the wire stays compact and consistent. The three ids must be non-negative
-// integers; value is anything parseParameterValue accepts and is coerced to the object's declared
-// type by the node layer. Returns the first shape problem as an error.
-std::expected<std::vector<mm::node::OutputStageRequest>, std::string> parseOutputStageRequests(
+// Parses the first three elements of a row of a parameter list, [slavePosition, index, subindex].
+// The caller has checked the length of the row.
+std::expected<mm::node::DeviceParameterValueRead, std::string> parseParameterAddress(
+    const nlohmann::json& row) {
+  const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
+  const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
+  const auto subindex = mm::core::wholeNumberUpTo(row[2], std::numeric_limits<uint8_t>::max());
+  if (!position || !index || !subindex) {
+    return std::unexpected<std::string>(
+        "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
+        "255");
+  }
+  return mm::node::DeviceParameterValueRead{.slavePosition = static_cast<uint16_t>(*position),
+                                            .index = static_cast<uint16_t>(*index),
+                                            .subindex = static_cast<uint8_t>(*subindex)};
+}
+
+// Parses a POST /api/devices/parameters/read body, an array of [slavePosition, index, subindex]
+// rows. Returns the first shape problem as an error.
+std::expected<std::vector<mm::node::DeviceParameterValueRead>, std::string> parseParameterReads(
+    const nlohmann::json& body) {
+  if (!body.is_array()) {
+    return std::unexpected<std::string>(
+        "expected an array of [slavePosition, index, subindex] entries");
+  }
+  std::vector<mm::node::DeviceParameterValueRead> reads;
+  reads.reserve(body.size());
+  for (const auto& row : body) {
+    if (!row.is_array() || row.size() != 3) {
+      return std::unexpected<std::string>("each entry must be [slavePosition, index, subindex]");
+    }
+    auto read = parseParameterAddress(row);
+    if (!read) {
+      return std::unexpected(read.error());
+    }
+    reads.push_back(*read);
+  }
+  return reads;
+}
+
+// Parses a POST /api/devices/parameters/write body, an array of [slavePosition, index, subindex,
+// value] rows. The value is anything parseParameterValue accepts, and the node layer converts it to
+// the declared type of the object. Returns the first shape problem as an error.
+std::expected<std::vector<mm::node::DeviceParameterValueWrite>, std::string> parseParameterWrites(
     const nlohmann::json& body) {
   if (!body.is_array()) {
     return std::unexpected<std::string>(
         "expected an array of [slavePosition, index, subindex, value] entries");
   }
-  std::vector<mm::node::OutputStageRequest> requests;
-  requests.reserve(body.size());
+  std::vector<mm::node::DeviceParameterValueWrite> writes;
+  writes.reserve(body.size());
   for (const auto& row : body) {
     if (!row.is_array() || row.size() != 4) {
       return std::unexpected<std::string>(
           "each entry must be [slavePosition, index, subindex, value]");
     }
-    const auto position = mm::core::wholeNumberUpTo(row[0], std::numeric_limits<uint16_t>::max());
-    const auto index = mm::core::wholeNumberUpTo(row[1], std::numeric_limits<uint16_t>::max());
-    const auto subindex = mm::core::wholeNumberUpTo(row[2], std::numeric_limits<uint8_t>::max());
-    if (!position || !index || !subindex) {
-      return std::unexpected<std::string>(
-          "slavePosition and index must be whole numbers from 0 to 65535, and subindex from 0 to "
-          "255");
+    const auto address = parseParameterAddress(row);
+    if (!address) {
+      return std::unexpected(address.error());
     }
     auto value = parseParameterValue(row[3]);
     if (!value) {
       return std::unexpected(value.error());
     }
-    mm::node::OutputStageRequest req;
-    req.slavePosition = static_cast<uint16_t>(*position);
-    req.index = static_cast<uint16_t>(*index);
-    req.subindex = static_cast<uint8_t>(*subindex);
-    req.value = std::move(*value);
-    requests.push_back(std::move(req));
+    writes.push_back(mm::node::DeviceParameterValueWrite{.slavePosition = address->slavePosition,
+                                                         .index = address->index,
+                                                         .subindex = address->subindex,
+                                                         .value = std::move(*value)});
   }
-  return requests;
+  return writes;
 }
 
 // Parses one direction ("outputs"/"inputs") of a PDO-mapping body into mapping objects. Each object
@@ -1103,14 +1166,19 @@ void HttpServer::run() {
     // parse(..., allow_exceptions = false) rather than a try/catch: the no-exceptions mandate, and
     // a discarded value says everything a caught exception would.
     const auto body = nlohmann::json::parse(req.body(), nullptr, false);
-    if (body.is_discarded() || !body.contains("periodUs") ||
-        !body["periodUs"].is_number_unsigned()) {
+    if (body.is_discarded() || !body.contains("periodUs")) {
       return mm::api::badRequest("body must be {\"periodUs\": <microseconds>}");
     }
-    // Validation lives in the callback (main.cc) — the HTTP layer just forwards.
-    auto applied = config_.setGameLoopPeriod(body["periodUs"].get<uint32_t>());
-    if (!applied) {
-      return mm::api::badRequest(applied.error());
+    // A value that is no uint32_t reads as 0, which the check below refuses. A period that is too
+    // short for the host passes, because it shows in skippedCycles.
+    const auto periodUs = static_cast<uint32_t>(
+        mm::core::wholeNumberUpTo(body["periodUs"], std::numeric_limits<uint32_t>::max())
+            .value_or(0));
+    if (auto valid = validateGameLoopPeriod(periodUs); !valid) {
+      return mm::api::badRequest(valid.error());
+    }
+    if (auto applied = config_.setGameLoopPeriod(periodUs); !applied) {
+      return mm::api::error("500 Internal Server Error", applied.error());
     }
     return mm::api::json(nlohmann::json(config_.getGameLoopHealth()));
   });
@@ -1417,13 +1485,20 @@ void HttpServer::run() {
           return noDevice(*position);
         }
         const auto timeout = std::chrono::nanoseconds(std::llround(timeoutMs * 1e6));
-        return mm::api::timed([&]() -> std::expected<nlohmann::json, std::string> {
-          auto r = deviceManager_.setProcessDataWatchdog(*position, timeout);
-          if (!r) {
-            return std::unexpected(r.error());
-          }
-          return watchdogJson(*position, *r);
-        });
+        using mm::comm::ProcessDataWatchdogError;
+        return mm::api::timed(
+            [&]() -> std::expected<nlohmann::json, ProcessDataWatchdogError> {
+              auto r = deviceManager_.setProcessDataWatchdog(*position, timeout);
+              if (!r) {
+                return std::unexpected(r.error());
+              }
+              return watchdogJson(*position, *r);
+            },
+            [](const ProcessDataWatchdogError& error) {
+              return error.kind == ProcessDataWatchdogError::Kind::kInvalidTimeout
+                         ? "400 Bad Request"
+                         : "500 Internal Server Error";
+            });
       });
 
   // Both brake verbs are the same operation with a different flag, as the pre-Router
@@ -1462,64 +1537,33 @@ void HttpServer::run() {
                if (!position) {
                  return mm::api::badRequest("slavePosition must be a number");
                }
+               return withDeviceOr404(deviceManager_, *position, [](mm::node::Device& device) {
+                 return mm::api::timed([&device] { return device.readPdoMapping(); },
+                                       mailboxErrorStatus);
+               });
+             });
+
+  router.put("/api/devices/:slavePosition/pdo-mapping",
+             [this](const mm::api::Request& req) -> mm::api::Response {
+               auto position = req.parameterAs<uint16_t>("slavePosition");
+               if (!position) {
+                 return mm::api::badRequest("slavePosition must be a number");
+               }
+               const auto body = nlohmann::json::parse(req.body(), nullptr, false);
+               if (body.is_discarded()) {
+                 return mm::api::badRequest("body must be JSON");
+               }
+               auto mapping = parseDevicePdoMapping(body);
+               if (!mapping) {
+                 return mm::api::badRequest(mapping.error());
+               }
                if (!deviceManager_.hasDevice(*position)) {
                  return noDevice(*position);
                }
-               // Read fresh over SDO, so the mailbox must be live: INIT/BOOT is a 409.
                return mm::api::timed(
-                   [&]() -> std::expected<mm::node::PdoMapping, std::string> {
-                     const auto device = deviceManager_.deviceAt(*position);
-                     if (!device) {
-                       return mm::node::deviceNotFound(*position);
-                     }
-                     return device->readPdoMapping();
-                   },
-                   "409 Conflict");
+                   [&] { return deviceManager_.writeDevicePdoMapping(*position, *mapping); },
+                   pdoMappingErrorStatus);
              });
-
-  router.put(
-      "/api/devices/:slavePosition/pdo-mapping",
-      [this](const mm::api::Request& req) -> mm::api::Response {
-        auto position = req.parameterAs<uint16_t>("slavePosition");
-        if (!position) {
-          return mm::api::badRequest("slavePosition must be a number");
-        }
-        const auto body = nlohmann::json::parse(req.body(), nullptr, false);
-        if (body.is_discarded()) {
-          return mm::api::badRequest("body must be JSON");
-        }
-        auto mapping = parseDevicePdoMapping(body);
-        if (!mapping) {
-          return mm::api::badRequest(mapping.error());
-        }
-        if (!deviceManager_.hasDevice(*position)) {
-          return noDevice(*position);
-        }
-        // Both the write and the verifying read-back are on the wire, so both are timed.
-        const auto t0 = std::chrono::steady_clock::now();
-        auto elapsed = [&t0] {
-          return std::chrono::duration_cast<std::chrono::microseconds>(
-              std::chrono::steady_clock::now() - t0);
-        };
-        // A failed write is usually a device-state precondition (not in PREOP) or a
-        // rejected/verify-mismatched mapping — a conflict with the device's state rather
-        // than a server fault.
-        if (auto r = deviceManager_.writeDevicePdoMapping(*position, *mapping); !r) {
-          return mm::api::withFieldbusTime(mm::api::error("409 Conflict", r.error()), elapsed());
-        }
-        // Echo the grouped read-back, whose entries carry the derived bitOffsets the
-        // request did not specify.
-        const auto device = deviceManager_.deviceAt(*position);
-        if (!device) {
-          return mm::api::withFieldbusTime(noDevice(*position), elapsed());
-        }
-        auto readBack = device->readPdoMapping();
-        if (!readBack) {
-          return mm::api::withFieldbusTime(
-              mm::api::error("500 Internal Server Error", readBack.error()), elapsed());
-        }
-        return mm::api::withFieldbusTime(mm::api::json(nlohmann::json(*readBack)), elapsed());
-      });
 
   router.get("/api/devices/:slavePosition/cia402",
              [this](const mm::api::Request& req) -> mm::api::Response {
@@ -2179,7 +2223,7 @@ void HttpServer::run() {
                 }
                 return mm::api::timed(
                     [&]() -> std::expected<nlohmann::json, mm::node::ParameterError> {
-                      if (auto r = deviceManager_.readDeviceParameterValues(*position); !r) {
+                      if (auto r = deviceManager_.readAllDeviceParameterValues(*position); !r) {
                         return std::unexpected(std::move(r.error()));
                       }
                       // The read above returns no list. After a rescan during the read, this is
@@ -2206,35 +2250,37 @@ void HttpServer::run() {
                });
              });
 
-  router.get(
-      "/api/devices/:slavePosition/parameters/:index/:subindex",
-      [this](const mm::api::Request& req) -> mm::api::Response {
-        auto position = req.parameterAs<uint16_t>("slavePosition");
-        auto index = req.parameterAs<uint16_t>("index");
-        auto subindex = req.parameterAs<uint8_t>("subindex");
-        if (!position || !index || !subindex) {
-          return mm::api::badRequest("slavePosition, index and subindex must be numbers");
-        }
-        // Any other value is refused, because a misspelt "cache" read as "auto" would read
-        // the bus without a word. An absent or empty source is "auto".
-        const std::string source = req.query("source").value_or("auto");
-        if (source != "auto" && source != "cache") {
-          return mm::api::badRequest("'source' must be auto or cache");
-        }
-        // The cache path touches no bus, so it carries no fieldbus time.
-        if (source == "cache") {
-          const auto cached =
-              deviceManager_.deviceParameterView(*position, *index, *subindex, false);
-          if (!cached) {
-            return mm::api::error(std::string(parameterErrorStatus(cached.error())),
-                                  cached.error().message);
-          }
-          return mm::api::json(nlohmann::json(*cached));
-        }
-        return mm::api::timed(
-            [&] { return deviceManager_.deviceParameterView(*position, *index, *subindex, true); },
-            parameterErrorStatus);
-      });
+  router.get("/api/devices/:slavePosition/parameters/:index/:subindex",
+             [this](const mm::api::Request& req) -> mm::api::Response {
+               auto position = req.parameterAs<uint16_t>("slavePosition");
+               auto index = req.parameterAs<uint16_t>("index");
+               auto subindex = req.parameterAs<uint8_t>("subindex");
+               if (!position || !index || !subindex) {
+                 return mm::api::badRequest("slavePosition, index and subindex must be numbers");
+               }
+               // Any other value is refused, because a misspelt "cache" read as "auto" would read
+               // the bus without a word. An absent or empty source is "auto".
+               const std::string source = req.query("source").value_or("auto");
+               if (source != "auto" && source != "cache") {
+                 return mm::api::badRequest("'source' must be auto or cache");
+               }
+               // The cache path touches no bus, so it carries no fieldbus time.
+               if (source == "cache") {
+                 const auto cached =
+                     deviceManager_.readDeviceParameterValue(*position, *index, *subindex, false);
+                 if (!cached) {
+                   return mm::api::error(std::string(parameterErrorStatus(cached.error())),
+                                         cached.error().message);
+                 }
+                 return mm::api::json(nlohmann::json(*cached));
+               }
+               return mm::api::timed(
+                   [&] {
+                     return deviceManager_.readDeviceParameterValue(*position, *index, *subindex,
+                                                                    true);
+                   },
+                   parameterErrorStatus);
+             });
 
   router.put("/api/devices/:slavePosition/parameters/:index/:subindex",
              [this](const mm::api::Request& req) -> mm::api::Response {
@@ -2260,11 +2306,43 @@ void HttpServer::run() {
                // the whole lambda still reports the fieldbus time of the write.
                return mm::api::timed(
                    [&] {
-                     return deviceManager_.writeDeviceParameter(*position, *index, *subindex,
-                                                                *value);
+                     return deviceManager_.writeDeviceParameterValue(*position, *index, *subindex,
+                                                                     *value);
                    },
                    parameterErrorStatus);
              });
+
+  // Many reads in one request. Each entry has its own outcome, so the answer is 200 also when some
+  // of them failed, and a client reads the error of each.
+  router.post(
+      "/api/devices/parameters/read", [this](const mm::api::Request& req) -> mm::api::Response {
+        if (auto refused = driverUnavailable(deviceManager_); refused) {
+          return *refused;
+        }
+        const auto reads = parseParameterReads(nlohmann::json::parse(req.body(), nullptr, false));
+        if (!reads) {
+          return mm::api::badRequest(reads.error());
+        }
+        return mm::api::timedResponse([&]() -> mm::api::Response {
+          return mm::api::json(nlohmann::json(deviceManager_.readDeviceParameterValues(*reads)));
+        });
+      });
+
+  // Many writes in one request. Each entry has its own outcome, so the answer is 200 also when some
+  // of them failed, and a client reads the error of each.
+  router.post(
+      "/api/devices/parameters/write", [this](const mm::api::Request& req) -> mm::api::Response {
+        if (auto refused = driverUnavailable(deviceManager_); refused) {
+          return *refused;
+        }
+        const auto writes = parseParameterWrites(nlohmann::json::parse(req.body(), nullptr, false));
+        if (!writes) {
+          return mm::api::badRequest(writes.error());
+        }
+        return mm::api::timedResponse([&]() -> mm::api::Response {
+          return mm::api::json(nlohmann::json(deviceManager_.writeDeviceParameterValues(*writes)));
+        });
+      });
 
   router.get("/api/meta/object-data-types", [](const mm::api::Request&) {
     return mm::api::json(nlohmann::json(mm::comm::kObjectDataTypes));
@@ -2357,7 +2435,7 @@ void HttpServer::run() {
     }
     auto file = deviceManager_.dumpProcessData(*range);
     if (!file) {
-      return mm::api::error("409 Conflict", file.error());
+      return dumpError(file.error());
     }
     return mm::api::json(nlohmann::json(*file));
   });
@@ -2373,7 +2451,7 @@ void HttpServer::run() {
     }
     auto buffer = deviceManager_.dumpProcessDataBuffer(*range);
     if (!buffer) {
-      return mm::api::error("409 Conflict", buffer.error());
+      return dumpError(buffer.error());
     }
     auto response = mm::api::bytes("application/octet-stream", std::move(*buffer));
     response.headers.emplace_back("Content-Disposition",
@@ -2419,26 +2497,6 @@ void HttpServer::run() {
                                   R"(attachment; filename="motion-master-eni.xml")");
     return mm::api::withFieldbusTime(std::move(response), fieldbusTime);
   });
-
-  router.post("/api/process-data/outputs",
-              [this](const mm::api::Request& req) -> mm::api::Response {
-                nlohmann::json body = nlohmann::json::array();
-                if (!req.body().empty()) {
-                  body = nlohmann::json::parse(req.body(), nullptr, false);
-                  if (body.is_discarded()) {
-                    return mm::api::badRequest("body must be a JSON array of output requests");
-                  }
-                }
-                auto requests = parseOutputStageRequests(body);
-                if (!requests) {
-                  return mm::api::badRequest(requests.error());
-                }
-                // Per-object outcomes (staged vs written-but-not-cyclic vs error); the batch never
-                // fails as a whole, so the UI can flag individual objects. 200 rather than 201 —
-                // this stages values, it does not create a resource.
-                return mm::api::json(
-                    nlohmann::json{{"results", deviceManager_.stageProcessDataOutputs(*requests)}});
-              });
 
   // One legal AL transition. An illegal one is the caller's mistake, so it is a 409, and nothing
   // was commanded.

@@ -86,6 +86,16 @@ TEST(CyclicTimerTest, ResyncsAfterStall) {
   EXPECT_GE(elapsedUs(start), kPostCycles * kPeriod.count() * 9 / 10);
 }
 
+// The deadline then carries more than one whole second per cycle.
+TEST(CyclicTimerTest, WaitsForAPeriodAboveOneSecond) {
+  constexpr auto kLongPeriod = std::chrono::seconds(2);
+  mm::core::CyclicTimer timer(kLongPeriod);
+  const auto start = steady_clock::now();
+  timer.waitForNextCycle();
+  // The small margin covers the time between the timer's own baseline and start.
+  EXPECT_GE(elapsedUs(start), 1'990'000);
+}
+
 // setPeriod must retime subsequent cycles: after switching to a longer period,
 // N cycles take at least N of the *new* period. Proves the new value actually
 // governs the cadence, not the constructed one.

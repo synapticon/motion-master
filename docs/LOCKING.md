@@ -315,9 +315,8 @@ lapped record returns `false`.
 
 *Type:* `std::mutex`.
 
-`readPdo`, `isOutputMapped`, `pdoSampleSpec` and `stageProcessDataOutputs` use the published image
-off the real-time thread, from an HTTP route, the parameter refresher, the monitoring sampler or a
-procedure. Nothing drains them before a `scan` or a `reset` frees the retained images. So each one
+`readPdo`, `isOutputMapped` and `pdoSampleSpec` use the published image off the real-time thread,
+from an HTTP route, the parameter refresher, the monitoring sampler or a procedure. Nothing drains them before a `scan` or a `reset` frees the retained images. So each one
 takes a `shared_ptr` copy from `currentImage()` and holds it while it uses the image. The copy keeps
 the image alive, and a `scan` or a `reset` does not wait for the reader. That is the model of the
 device set: a reference for a reader off the real-time thread, and a raw pointer for the real-time
@@ -338,7 +337,7 @@ move-constructible for `std::vector<Device>`.
 **The rule that matters: no caller holds it across bus input or output.** Every method that
 transfers takes the mutex, decides what to transfer, **releases it**, transfers, then takes it
 again to commit. The methods are `readParameter`, `writeParameter`, `readObjectComplete`,
-`readParameterValues`, and `initializeParameters`.
+`readAllParameterValues`, and `initializeParameters`.
 
 That is not a micro-optimisation. A mailbox transfer queues behind the drive's lock and behind a
 scan that holds the bus lock. An FoE file transfer holds the drive's lock for its whole duration of
@@ -838,8 +837,8 @@ Each item below is known and deliberate. None is a defect.
 - **`GameLoop::health()` can divide a `sumExecNs_` from a new epoch by an `executedCycles_` from the
   old epoch**, around a call to `setPeriod`. These are diagnostics only, and the value corrects
   itself within one cycle.
-- **A batch output stage can straddle two real-time cycles**, with a skew of up to 1 ms.
-  `stageProcessDataOutputs` stores the cells one after another, on a non-real-time thread. A fix
+- **A list of parameter writes can straddle two real-time cycles**, with a skew of up to 1 ms.
+  `writeDeviceParameterValues` stores the cells one after another, on a non-real-time thread. A fix
   needs a generation gate on the real-time side, which breaks the lock-free output path.
 
 ## Checklist when you add a lock

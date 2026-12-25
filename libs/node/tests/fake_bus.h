@@ -87,9 +87,11 @@ class FakeBus : public FieldbusDriver {
     auto it = slaveStates.find(position);
     return it != slaveStates.end() ? it->second : state;
   }
-  // CoE-capable stand-in: PDO mapping is read over the mailbox, not from SII.
-  uint16_t mailboxProtocols(uint16_t) const override {
-    return mm::comm::MailboxConfig::kProtocolCoe;
+  // Every slave has CoE unless a test says otherwise, so its PDO mapping is read over the mailbox.
+  std::map<uint16_t, uint16_t> slaveProtocols;  // per-position override of CoE
+  uint16_t mailboxProtocols(uint16_t position) const override {
+    auto it = slaveProtocols.find(position);
+    return it != slaveProtocols.end() ? it->second : mm::comm::MailboxConfig::kProtocolCoe;
   }
   int configureCalls = 0;  // how many times configureProcessData ran, which is once per re-map
   std::expected<void, std::string> configureProcessData() override {
@@ -104,6 +106,8 @@ class FakeBus : public FieldbusDriver {
 
   std::optional<std::string> refusal;  // returned by stateChangeRefusal()
   std::optional<std::string> stateChangeRefusal() const override { return refusal; }
+  std::optional<std::string> refusedOutputs;  // returned by outputRefusal()
+  std::optional<std::string> outputRefusal() const override { return refusedOutputs; }
   PdoLayout processDataLayout() override { return layout; }
 
   // Static configuration and EEPROM, for callers that describe the bus rather than drive it.

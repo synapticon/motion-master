@@ -1166,8 +1166,8 @@ Every feature in Motion Master includes these parts:
 ## Client Parity
 
 **The Python client and the TypeScript client offer the same helpers.** A helper has the same name
-in both, word by word: `snake_case` in Python, `camelCase` in TypeScript, so `wait_for_value` is
-`waitForValue`. It takes the same arguments in the same order and returns the same shape. Each
+in both, word by word: `snake_case` in Python, `camelCase` in TypeScript, so `wait_for_parameter_value` is
+`waitForParameterValue`. It takes the same arguments in the same order and returns the same shape. Each
 language keeps its own idiom: generators and `with` blocks in Python, `AsyncIterable` and promises
 in TypeScript.
 

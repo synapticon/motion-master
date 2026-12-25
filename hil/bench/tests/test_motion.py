@@ -51,9 +51,9 @@ def test_integro_profile_velocity_reaches_the_target_and_quick_stops(
     client.restart(AlState.PREOP)
     client.restart(AlState.OP, positions=[integro.position])
 
-    acceleration = client.read_value(integro.position, Cia402.PROFILE_ACCELERATION)
-    deceleration = client.read_value(integro.position, Cia402.QUICK_STOP_DECELERATION)
-    option_code = client.read_value(integro.position, Cia402.QUICK_STOP_OPTION_CODE)
+    acceleration = client.read_parameter_value(integro.position, Cia402.PROFILE_ACCELERATION)
+    deceleration = client.read_parameter_value(integro.position, Cia402.QUICK_STOP_DECELERATION)
+    option_code = client.read_parameter_value(integro.position, Cia402.QUICK_STOP_OPTION_CODE)
     settings = f"0x6083 {acceleration} rpm/s, 0x6085 {deceleration} rpm/s, 0x605A {option_code}"
     log.info("%s", settings)
     end_state = END_STATE_AFTER_QUICK_STOP.get(option_code)

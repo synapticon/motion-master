@@ -16,7 +16,7 @@ void to_json(nlohmann::json& j, const PdoMappingObject& o) {
 }
 
 void to_json(nlohmann::json& j, const PdoMapping& m) {
-  j = {{"outputs", m.outputs}, {"inputs", m.inputs}};
+  j = {{"origin", parameterOriginName(m.origin)}, {"outputs", m.outputs}, {"inputs", m.inputs}};
 }
 
 }  // namespace mm::node

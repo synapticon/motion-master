@@ -59,7 +59,8 @@ class ProcessDataRing {
     // every cycle a distinct timestamp even at sub-millisecond cycle periods (periodUs < 1000).
     // The full ns precision is retained here for the binary dump.
     uint64_t timestampNs = 0;
-    int32_t wkc = 0;  ///< Working counter for the cycle.
+    int32_t wkc = 0;          ///< Working counter for the cycle.
+    int32_t expectedWkc = 0;  ///< Working counter expected at that cycle.
     std::vector<uint8_t> inputs;
     std::vector<uint8_t> outputs;
   };
@@ -95,7 +96,7 @@ class ProcessDataRing {
   ///
   /// @p inputs / @p outputs are clamped to the per-direction capacities the ring was allocated
   /// with (they match the live image exactly in normal use).
-  void write(uint64_t timestampNs, int wkc, std::span<const uint8_t> inputs,
+  void write(uint64_t timestampNs, int wkc, int expectedWkc, std::span<const uint8_t> inputs,
              std::span<const uint8_t> outputs);
 
   /// @brief The producer's next sequence number; @c head()-1 is the newest recorded cycle, and
@@ -132,9 +133,10 @@ class ProcessDataRing {
 
  private:
   // Per-record payload layout in buffer_ (accessed by memcpy, so no alignment constraints):
-  //   [0] timestampNs (u64)  [8] wkc (i32)  [12] inputBytes (u32)  [16] outputBytes (u32)
-  //   [20] input region (inputCap_ bytes)   [20+inputCap_] output region (outputCap_ bytes)
-  static constexpr size_t kHeaderBytes = 20;
+  //   [0] timestampNs (u64)  [8] wkc (i32)  [12] expectedWkc (i32)
+  //   [16] inputBytes (u32)  [20] outputBytes (u32)
+  //   [24] input region (inputCap_ bytes)   [24+inputCap_] output region (outputCap_ bytes)
+  static constexpr size_t kHeaderBytes = 24;
 
   std::vector<uint8_t> buffer_;  // capacity_ * stride_ bytes of payload records
   std::vector<std::atomic<uint64_t>>

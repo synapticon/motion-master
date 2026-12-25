@@ -222,6 +222,7 @@ interface DirectionEditorProps {
   params: DeviceParameter[];
   mappable: MappableField;
   mappableHint: string;
+  readOnly: boolean;
   onChange: (objs: DraftObject[]) => void;
 }
 
@@ -236,6 +237,7 @@ function DirectionEditor({
   params,
   mappable,
   mappableHint,
+  readOnly,
   onChange,
 }: DirectionEditorProps) {
   let runningBits = 0;
@@ -251,7 +253,8 @@ function DirectionEditor({
   const setObject = (oi: number, obj: DraftObject) => onChange(replaceAt(objects, oi, obj));
 
   return (
-    <section>
+    // A disabled fieldset disables every field and button inside it.
+    <fieldset disabled={readOnly} className="min-w-0">
       <div className="flex items-baseline justify-between mb-3">
         <p className="eyebrow">
           {label} <span className="text-grey-400">· {sm}</span>
@@ -265,7 +268,9 @@ function DirectionEditor({
 
       {objects.length === 0 && (
         <p className="text-xs text-grey-500 mb-3">
-          No mapping objects — writing this will clear the sync manager's assignment.
+          {readOnly
+            ? 'No mapping objects.'
+            : "No mapping objects — writing this will clear the sync manager's assignment."}
         </p>
       )}
 
@@ -342,30 +347,34 @@ function DirectionEditor({
               />
             ))}
 
-            <div className="border-t border-grey-100 px-3 py-2">
-              <button
-                className="text-xs text-syn-red hover:underline cursor-pointer inline-flex items-center gap-1"
-                onClick={() =>
-                  setObject(oi, {
-                    ...obj,
-                    entries: [...obj.entries, { index: '0x0000', subindex: '0', bitLength: '0' }],
-                  })
-                }
-              >
-                <Plus size={13} /> Add entry
-              </button>
-            </div>
+            {!readOnly && (
+              <div className="border-t border-grey-100 px-3 py-2">
+                <button
+                  className="text-xs text-syn-red hover:underline cursor-pointer inline-flex items-center gap-1"
+                  onClick={() =>
+                    setObject(oi, {
+                      ...obj,
+                      entries: [...obj.entries, { index: '0x0000', subindex: '0', bitLength: '0' }],
+                    })
+                  }
+                >
+                  <Plus size={13} /> Add entry
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>
 
-      <button
-        className={`${btnOutline} mt-3 inline-flex items-center gap-1`}
-        onClick={() => onChange([...objects, { pdoIndex: defaultPdoIndex, entries: [] }])}
-      >
-        <Plus size={13} /> Add mapping object
-      </button>
-    </section>
+      {!readOnly && (
+        <button
+          className={`${btnOutline} mt-3 inline-flex items-center gap-1`}
+          onClick={() => onChange([...objects, { pdoIndex: defaultPdoIndex, entries: [] }])}
+        >
+          <Plus size={13} /> Add mapping object
+        </button>
+      )}
+    </fieldset>
   );
 }
 
@@ -384,6 +393,8 @@ export default function DevicePdoMappingPage() {
     queryFn: () => readTiming.measure(() => api.getDevicePdoMapping(slavePosition)),
   });
   const loaded = query.data?.data;
+  // A device without CoE has a fixed mapping in its SII, which nothing can write.
+  const readOnly = loaded?.origin === 'sii';
 
   // The device's object dictionary drives the parameter picker (name search + PDO-mappability +
   // bit length). Shares the Parameters page's query cache (identical key), so it neither
@@ -469,29 +480,39 @@ export default function DevicePdoMappingPage() {
       />
       <div className="p-4 sm:px-8 sm:py-7 space-y-6">
         <div className="space-y-4">
-          <Callout variant="info">
-            Rewrites the device's sync-manager PDO assignment (0x1C12 / 0x1C13) and mapping objects
-            (0x16xx / 0x1Axx) over CoE. <strong>The device must be in PREOP</strong> — the mapping
-            is writable only there. Take it to PREOP on the Control page, write here, then bring it
-            back to SAFEOP/OP, which re-maps the whole-bus process image. The write is verified
-            against a read-back; it does not change the AL state itself.
-          </Callout>
+          {readOnly ? (
+            <Callout variant="info">
+              This device has no CoE mailbox. Its PDO mapping is fixed in the SII EEPROM, so this
+              page shows it and cannot change it.
+            </Callout>
+          ) : (
+            <Callout variant="info">
+              Rewrites the device's sync-manager PDO assignment (0x1C12 / 0x1C13) and mapping
+              objects (0x16xx / 0x1Axx) over CoE. <strong>The device must be in PREOP</strong> — the
+              mapping is writable only there. On the Control page, take it to INIT and then to
+              PREOP, write here, then bring it back to SAFEOP/OP, which re-maps the whole-bus
+              process image. Do not step it down from SAFEOP or OP to PREOP: some Integro firmware
+              then refuses the write. The write is verified against a read-back; it does not change
+              the AL state itself. After a failed write the device can hold a part of the new
+              mapping, so write again before you take it to SAFEOP.
+            </Callout>
+          )}
 
-          {state && !inPreOp && (
+          {state && !inPreOp && !readOnly && (
             <Callout variant="warning">
-              The device is not in PREOP, so a write will be rejected. Take it to PREOP first
-              (Control page) to edit its mapping.
+              The device is not in PREOP, so a write will be rejected. On the Control page, take it
+              to INIT and then to PREOP.
             </Callout>
           )}
 
           {query.isError && (
             <Callout variant="error">
-              Could not read the current mapping: {apiErrorMessage(query.error)}. The device's
-              mailbox must be active (PREOP or higher).
+              Could not read the current mapping: {apiErrorMessage(query.error)}. A device with CoE
+              must be in PREOP or higher.
             </Callout>
           )}
 
-          {paramsQuery.data && params.length === 0 && (
+          {paramsQuery.data && params.length === 0 && !readOnly && (
             <Callout variant="info">
               The object dictionary has not been enumerated for this device, so the parameter picker
               is empty — you can still enter index, subindex, and bit length by hand. Open the
@@ -515,13 +536,15 @@ export default function DevicePdoMappingPage() {
             {dirty && <span className="text-xs text-status-warn">Unsaved changes</span>}
             {!dirty && saved && <span className="text-xs text-status-good">Mapping written ✓</span>}
             <RequestTiming timing={writeTiming.timing} />
-            <button
-              className={btnPrimary}
-              onClick={() => writeMutation.mutate()}
-              disabled={!dirty || !built.body || writeMutation.isPending}
-            >
-              {writeMutation.isPending ? 'Writing…' : 'Write mapping'}
-            </button>
+            {!readOnly && (
+              <button
+                className={btnPrimary}
+                onClick={() => writeMutation.mutate()}
+                disabled={!dirty || !built.body || writeMutation.isPending}
+              >
+                {writeMutation.isPending ? 'Writing…' : 'Write mapping'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -532,7 +555,8 @@ export default function DevicePdoMappingPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
             <DirectionEditor
               label="Outputs · RxPDO"
-              sm="0x1C12"
+              sm={readOnly ? 'SII' : '0x1C12'}
+              readOnly={readOnly}
               defaultPdoIndex="0x1600"
               objects={draft.outputs}
               params={params}
@@ -542,7 +566,8 @@ export default function DevicePdoMappingPage() {
             />
             <DirectionEditor
               label="Inputs · TxPDO"
-              sm="0x1C13"
+              sm={readOnly ? 'SII' : '0x1C13'}
+              readOnly={readOnly}
               defaultPdoIndex="0x1A00"
               objects={draft.inputs}
               params={params}

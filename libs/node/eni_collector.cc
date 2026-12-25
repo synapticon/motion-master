@@ -414,7 +414,7 @@ std::expected<EniCollection, std::string> collectEni(DeviceManager& manager,
         collection.warnings.push_back(std::format(
             "device {}: the PDO mapping will not read, so the document neither declares "
             "it nor configures it ({})",
-            config.slavePosition, read.error()));
+            config.slavePosition, read.error().message));
       }
     }
 

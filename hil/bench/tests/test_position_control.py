@@ -74,7 +74,7 @@ def test_position_control_near_the_rollover(bench: Bench, record_property, folde
     client.init()
     client.restart(AlState.PREOP)
     saved = {
-        obj: client.read_value(position, obj)
+        obj: client.read_parameter_value(position, obj)
         for obj in (Cia402.FOLLOWING_ERROR_WINDOW, Cia402.POSITION_WINDOW, Cia402.HOME_OFFSET)
     }
     log.info("device %d: saved %s", position, saved)
@@ -82,15 +82,15 @@ def test_position_control_near_the_rollover(bench: Bench, record_property, folde
     try:
         # Written at PREOP, because a write of the home offset in OP does not move 0x6064. The
         # drive then goes up to OP without INIT, so that it keeps the written values.
-        client.write_value(position, Cia402.FOLLOWING_ERROR_WINDOW, WINDOW)
-        client.write_value(position, Cia402.POSITION_WINDOW, WINDOW)
-        actual = client.read_value(position, Cia402.POSITION_ACTUAL_VALUE)
+        client.write_parameter_value(position, Cia402.FOLLOWING_ERROR_WINDOW, WINDOW)
+        client.write_parameter_value(position, Cia402.POSITION_WINDOW, WINDOW)
+        actual = client.read_parameter_value(position, Cia402.POSITION_ACTUAL_VALUE)
         home_offset = _int32(NEAR_ROLLOVER - actual + saved[Cia402.HOME_OFFSET])
-        client.write_value(position, Cia402.HOME_OFFSET, home_offset)
+        client.write_parameter_value(position, Cia402.HOME_OFFSET, home_offset)
         client.ensure_state(AlState.OP, positions=[position])
         client.set_operation_mode(position, OperationMode.CYCLIC_SYNC_POSITION)
         time.sleep(0.2)
-        moved = client.read_value(position, Cia402.POSITION_ACTUAL_VALUE)
+        moved = client.read_parameter_value(position, Cia402.POSITION_ACTUAL_VALUE)
         assert abs(moved - NEAR_ROLLOVER) < WINDOW // 4, (
             f"0x607C = {home_offset} put 0x6064 at {moved}, not near {NEAR_ROLLOVER}"
         )
@@ -108,23 +108,23 @@ def test_position_control_near_the_rollover(bench: Bench, record_property, folde
             # The new setpoint bit is set before the change to Profile Position, while the target
             # is the position the drive holds. A drive that enters Profile Position without it
             # raises AxNoStl when it does not count the axis as at standstill.
-            client.write_value(position, Cia402.CONTROLWORD, CONTROLWORD_NEW_SETPOINT)
+            client.write_parameter_value(position, Cia402.CONTROLWORD, CONTROLWORD_NEW_SETPOINT)
             client.set_operation_mode(position, OperationMode.PROFILE_POSITION)
-            client.write_value(position, Cia402.CONTROLWORD, CONTROLWORD_ENABLE_OPERATION)
+            client.write_parameter_value(position, Cia402.CONTROLWORD, CONTROLWORD_ENABLE_OPERATION)
             client.set_target(position, "position", PP_TARGET)
-            client.write_value(position, Cia402.CONTROLWORD, CONTROLWORD_NEW_SETPOINT)
+            client.write_parameter_value(position, Cia402.CONTROLWORD, CONTROLWORD_NEW_SETPOINT)
             time.sleep(0.1)
-            client.write_value(position, Cia402.CONTROLWORD, CONTROLWORD_ENABLE_OPERATION)
+            client.write_parameter_value(position, Cia402.CONTROLWORD, CONTROLWORD_ENABLE_OPERATION)
             deadline = time.monotonic() + TARGET_REACHED_TIMEOUT_SECONDS
             reached = False
             while time.monotonic() < deadline and not reached:
                 time.sleep(0.1)
                 reached = bool(
-                    client.read_value(position, Cia402.STATUSWORD) & TARGET_REACHED_BIT
+                    client.read_parameter_value(position, Cia402.STATUSWORD) & TARGET_REACHED_BIT
                 )
             # A slow crossing of the rollover in CSP, one small setpoint step at a time.
             phase = "slow crossing"
-            target = client.read_value(position, Cia402.POSITION_ACTUAL_VALUE)
+            target = client.read_parameter_value(position, Cia402.POSITION_ACTUAL_VALUE)
             client.set_target(position, "position", target)
             client.set_operation_mode(position, OperationMode.CYCLIC_SYNC_POSITION)
             for _ in range(STEPS):
@@ -132,11 +132,11 @@ def test_position_control_near_the_rollover(bench: Bench, record_property, folde
                 client.set_target(position, "position", target)
                 time.sleep(STEP_SECONDS)
             time.sleep(0.5)
-            crossed_to = client.read_value(position, Cia402.POSITION_ACTUAL_VALUE)
+            crossed_to = client.read_parameter_value(position, Cia402.POSITION_ACTUAL_VALUE)
             phase = "end"
-        error_code = client.read_value(position, Cia402.ERROR_CODE)
+        error_code = client.read_parameter_value(position, Cia402.ERROR_CODE)
         # 0x603F names a class of error only. The drive names the error itself in 0x203F:01.
-        error_report = client.read_value(position, Somanet.ERROR_REPORT_DESCRIPTION)
+        error_report = client.read_parameter_value(position, Somanet.ERROR_REPORT_DESCRIPTION)
     finally:
         log.info("device %d: the test ended in phase %s", position, phase)
         # A failed step here must not hide the error of the test.
@@ -144,7 +144,7 @@ def test_position_control_near_the_rollover(bench: Bench, record_property, folde
             client.disable(position)
         for obj, value in saved.items():
             with contextlib.suppress(Exception):
-                client.write_value(position, obj, value)
+                client.write_parameter_value(position, obj, value)
         with contextlib.suppress(Exception):
             client.restart(AlState.INIT, positions=[position])
 
@@ -177,12 +177,12 @@ def test_no_torque_step_from_the_torque_offset_at_a_change_from_cst_to_csp(
     position = device.position
     client = bench.client
     _to_operation_enabled_in(bench, position, OperationMode.CYCLIC_SYNC_TORQUE)
-    saved_offset = client.read_value(position, Cia402.TORQUE_OFFSET)
+    saved_offset = client.read_parameter_value(position, Cia402.TORQUE_OFFSET)
     try:
         # The target torque cancels the offset, so the torque demand is zero and the free motor
         # does not speed up in CST.
         client.set_target(position, "torque", -TORQUE_OFFSET)
-        client.write_value(position, Cia402.TORQUE_OFFSET, TORQUE_OFFSET)
+        client.write_parameter_value(position, Cia402.TORQUE_OFFSET, TORQUE_OFFSET)
         parameters = [
             (position, *Cia402.TORQUE_ACTUAL_VALUE),
             (position, *Cia402.MODES_OF_OPERATION_DISPLAY),
@@ -190,7 +190,7 @@ def test_no_torque_step_from_the_torque_offset_at_a_change_from_cst_to_csp(
         with client.monitoring(parameters, interval_ms=50) as m:
             client.enable(position)
             time.sleep(BEFORE_SWITCH_SECONDS)
-            actual = client.read_value(position, Cia402.POSITION_ACTUAL_VALUE)
+            actual = client.read_parameter_value(position, Cia402.POSITION_ACTUAL_VALUE)
             client.set_target(position, "position", actual)
             client.set_operation_mode(position, OperationMode.CYCLIC_SYNC_POSITION)
             time.sleep(AFTER_SWITCH_SECONDS)
@@ -199,7 +199,7 @@ def test_no_torque_step_from_the_torque_offset_at_a_change_from_cst_to_csp(
         with contextlib.suppress(Exception):
             client.disable(position)
         with contextlib.suppress(Exception):
-            client.write_value(position, Cia402.TORQUE_OFFSET, saved_offset)
+            client.write_parameter_value(position, Cia402.TORQUE_OFFSET, saved_offset)
         with contextlib.suppress(Exception):
             client.restart(AlState.INIT, positions=[position])
 

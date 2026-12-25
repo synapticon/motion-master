@@ -80,7 +80,7 @@ function useLimit(slavePosition: number, index: number, subindex: number, enable
   return useQuery({
     queryKey: limitKey(slavePosition, index, subindex),
     queryFn: () =>
-      api.readDeviceParameter(slavePosition, index, subindex).then((r) => r.data.value),
+      api.readDeviceParameterValue(slavePosition, index, subindex).then((r) => r.data.value),
     enabled,
     staleTime: Infinity,
     retry: false,

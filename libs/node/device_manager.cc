@@ -1908,6 +1908,59 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
   return *copy;
 }
 
+namespace {
+
+// The body of writeDeviceParameter, for a device that the caller found and keeps constructed.
+std::expected<DeviceParameter, ParameterError> writeParameterChecked(
+    Device& device, uint16_t index, uint8_t subindex, const DeviceParameterValue& newValue) {
+  // The address and the value are checked here, so each of those failures has its own kind.
+  // writeParameter checks both again, and any error it returns is reported as a failed transfer.
+  const auto current = device.parameter(index, subindex);
+  if (!current) {
+    return std::unexpected(unknownParameter(device.slavePosition(), index, subindex));
+  }
+  // A read-only object is never writable, in any state, so this is checked before the state.
+  if (!current->isWritable()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNotWritable,
+        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
+                    device.slavePosition(), index, subindex)});
+  }
+  if (auto encoded = current->encode(newValue); !encoded) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
+  }
+  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
+  // device comes back, and a later read replaces it, so a write that only reached the cache is
+  // refused rather than reported as done.
+  if (!device.mailboxActive()) {
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kNoMailbox,
+        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
+                    "bring it to PREOP first",
+                    device.slavePosition(), mm::comm::toString(device.alState()), index,
+                    subindex)});
+  }
+  // Device chooses the path: the output image when the device exchanges process data and the
+  // object is output-mapped, SDO otherwise.
+  if (auto written = device.writeParameter(index, subindex, newValue); !written) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
+  }
+  auto updated = device.parameter(index, subindex);
+  if (!updated) {
+    // A re-enumeration during the write replaced the parameter map, and the new map has no such
+    // entry. The write itself succeeded, but there is no parameter to return.
+    return std::unexpected(ParameterError{
+        ParameterError::Kind::kTransferFailed,
+        std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",
+                    device.slavePosition(), index, subindex)});
+  }
+  return *updated;
+}
+
+}  // namespace
+
 std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParameter(
     uint16_t slavePosition, uint16_t index, uint8_t subindex,
     const DeviceParameterValue& newValue) {
@@ -1919,49 +1972,34 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  // The address and the value are checked here, so each of those failures has its own kind.
-  // writeParameter checks both again, and any error it returns is reported as a failed transfer.
-  const auto current = device->parameter(index, subindex);
-  if (!current) {
-    return std::unexpected(unknownParameter(slavePosition, index, subindex));
+  return writeParameterChecked(*device, index, subindex, newValue);
+}
+
+std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
+    std::span<const DeviceParameterWrite> writes) {
+  // One snapshot for the whole list, so a scan in between cannot send the second half to other
+  // devices.
+  const std::shared_ptr<DeviceSet> set = deviceSet();
+  std::vector<DeviceParameterWriteResult> results;
+  results.reserve(writes.size());
+  for (const DeviceParameterWrite& write : writes) {
+    using Via = DeviceParameterWriteResult::Via;
+    std::expected<Via, ParameterError> outcome;
+    if (Device* device = set->find(write.slavePosition); device == nullptr) {
+      outcome = std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
+                                               deviceNotFound(write.slavePosition).error()});
+    } else {
+      // Asked before the write, which chooses the way by the same rule.
+      const Via via = device->isOutputMapped(write.index, write.subindex) ? Via::kPdo : Via::kSdo;
+      outcome = writeParameterChecked(*device, write.index, write.subindex, write.value)
+                    .transform([via](const DeviceParameter&) { return via; });
+    }
+    results.push_back(DeviceParameterWriteResult{.slavePosition = write.slavePosition,
+                                                 .index = write.index,
+                                                 .subindex = write.subindex,
+                                                 .outcome = std::move(outcome)});
   }
-  // A read-only object is never writable, in any state, so this is checked before the state.
-  if (!current->isWritable()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNotWritable,
-        std::format("device {} object 0x{:04X}:{:02X} is read-only, so it cannot be written",
-                    slavePosition, index, subindex)});
-  }
-  if (auto encoded = current->encode(newValue); !encoded) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kInvalidValue, std::move(encoded.error())});
-  }
-  // Without a mailbox the device takes no write. Nothing sends a value held in the cache when the
-  // device comes back, and a later read replaces it, so a write that only reached the cache is
-  // refused rather than reported as done.
-  if (!device->mailboxActive()) {
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kNoMailbox,
-        std::format("device {} is in {} and has no mailbox, so 0x{:04X}:{:02X} cannot be written; "
-                    "bring it to PREOP first",
-                    slavePosition, mm::comm::toString(device->alState()), index, subindex)});
-  }
-  // Device chooses the path: the output image when the device exchanges process data and the
-  // object is output-mapped, SDO otherwise.
-  if (auto written = device->writeParameter(index, subindex, newValue); !written) {
-    return std::unexpected(
-        ParameterError{ParameterError::Kind::kTransferFailed, std::move(written.error())});
-  }
-  auto updated = device->parameter(index, subindex);
-  if (!updated) {
-    // A re-enumeration during the write replaced the parameter map, and the new map has no such
-    // entry. The write itself succeeded, but there is no parameter to return.
-    return std::unexpected(ParameterError{
-        ParameterError::Kind::kTransferFailed,
-        std::format("device {}: parameter 0x{:04X}:{:02X} vanished after a successful write",
-                    slavePosition, index, subindex)});
-  }
-  return *updated;
+  return results;
 }
 
 std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
@@ -1983,57 +2021,17 @@ std::expected<PdoMapping, PdoMappingError> DeviceManager::writeDevicePdoMapping(
   return device->writePdoMapping(mapping);
 }
 
-std::vector<OutputStageResult> DeviceManager::stageProcessDataOutputs(
-    std::span<const OutputStageRequest> requests) {
-  // One shared lock for the whole batch (per-item writeParameter takes each device's own
-  // parametersMutex_): serialise against the exclusive mutators that rebuild
-  // set->devices/set->driver, so every item in the batch sees one consistent device set and a
-  // stable published image.
-  const std::shared_ptr<DeviceSet> set = deviceSet();
-  const std::shared_ptr<const ProcessImage> held = pd_->currentImage();
-  const ProcessImage* image = held.get();
-  std::vector<OutputStageResult> results;
-  results.reserve(requests.size());
-  for (const auto& req : requests) {
-    OutputStageResult r;
-    r.slavePosition = req.slavePosition;
-    r.index = req.index;
-    r.subindex = req.subindex;
-    Device* device = set->find(req.slavePosition);
-    if (!device) {
-      r.error = "device " + std::to_string(req.slavePosition) + " not found";
-      results.push_back(std::move(r));
-      continue;
-    }
-    // Whether this object will land in the cyclic output image is exactly the gate writeParameter
-    // stages on: output-mapped in the published image AND the device exchanging. Capture it before
-    // the write so we can report staged vs written-but-not-cyclic with a precise reason.
-    auto loc = image ? image->find(req.slavePosition, req.index, req.subindex) : std::nullopt;
-    const bool outputMapped = loc && loc->isOutput;
-    const bool exchanging = device->exchangesProcessData();
-    if (auto w = device->writeParameter(req.index, req.subindex, req.value); !w) {
-      r.error = w.error();
-      results.push_back(std::move(r));
-      continue;
-    }
-    if (outputMapped && exchanging) {
-      r.staged = true;
-    } else if (!exchanging) {
-      r.error = "device not exchanging (not in SAFEOP/OP) — value written but not cyclically sent";
-    } else {
-      r.error = "object not output-mapped — value written via SDO, not cyclically sent";
-    }
-    results.push_back(std::move(r));
-  }
-  return results;
-}
-
-void to_json(nlohmann::json& j, const OutputStageResult& result) {
+void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result) {
   j = {{"slavePosition", result.slavePosition},
        {"index", result.index},
        {"subindex", result.subindex},
-       {"staged", result.staged},
-       {"error", result.error}};
+       {"via", nullptr},
+       {"error", nullptr}};
+  if (result.outcome) {
+    j["via"] = *result.outcome == DeviceParameterWriteResult::Via::kPdo ? "pdo" : "sdo";
+  } else {
+    j["error"] = result.outcome.error().message;
+  }
 }
 
 void to_json(nlohmann::json& j, const ProcessImageObjectInfo& obj) {

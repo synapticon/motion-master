@@ -56,6 +56,26 @@ export function byteList(text: string): number[] {
   });
 }
 
+/** One value for `writeValues()`: the position, the address and the value. */
+export type Assignment = [
+  slavePosition: number,
+  address: { index: number; subindex: number },
+  value: number | string,
+];
+
+/** Parses SLAVE:INDEX:SUBINDEX=VALUE, such as 1:0x6060:0=8, for `writeValues()`. */
+export function assignment(text: string): Assignment {
+  const equals = text.indexOf('=');
+  const parts = text.slice(0, Math.max(equals, 0)).split(':');
+  if (parts.length !== 3) {
+    throw new InvalidArgumentError('Not SLAVE:INDEX:SUBINDEX=VALUE.');
+  }
+  const [slavePosition, index, subindex] = parts.map(integer) as [number, number, number];
+  const value = text.slice(equals + 1);
+  const number = parseInteger(value) ?? (value.trim() === '' ? NaN : Number(value));
+  return [slavePosition, { index, subindex }, Number.isFinite(number) ? number : value];
+}
+
 /** The AL states that a device can be moved to, by their names in lower case: init to op. */
 export const AL_STATES = Object.fromEntries(
   Object.entries(AlState)

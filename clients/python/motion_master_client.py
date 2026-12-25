@@ -979,6 +979,20 @@ class MotionMasterClient:
         path = _path(position, index=index, subindex=subindex)
         return self.call("writeDeviceParameter", path=path, body={"value": value}).json()["value"]
 
+    def write_values(self, values):
+        """Write many objects, of one or more devices, in one request (writeDeviceParameters).
+
+        `values` is a list of (position, obj, value), with `obj` as for write_value(). Returns one
+        result for each, in the same order: {"slavePosition", "index", "subindex", "via", "error"}.
+        `via` is "pdo" for a value in the process data, "sdo" for one written by SDO, and None for
+        one that was not written. A value that fails does not raise and does not stop the ones after
+        it, so check `error` of every result.
+
+            client.write_values([(1, Cia402.TARGET_VELOCITY, 0), (2, Cia402.TARGET_VELOCITY, 0)])
+        """
+        body = [[position, *obj, value] for position, obj, value in values]
+        return self.call("writeDeviceParameters", body=body).json()
+
     def read_sdo(self, position, index, subindex):
         """Return the raw bytes of one object, read with an SDO upload (readSdo).
 

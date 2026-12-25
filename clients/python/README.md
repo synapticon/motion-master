@@ -150,6 +150,7 @@ Three values in that column are not states:
 | `read-parameter.py` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
 | `read-parameter-values.py` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.py` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
+| `write-parameters.py` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
 | `read-all-parameters.py` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.py` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
 | `write-sdo.py` | Writes raw bytes to one object with an SDO download. | PREOP |
@@ -258,6 +259,9 @@ client.ensure_state(AlState.PREOP, positions=[1])  # scans when needed, then mov
 - `read_value(position, obj)` reads one object and returns the value that the server decoded.
   `write_value(position, obj, value)` writes one, converted by the server to its data type, and
   returns the value read back.
+- `write_values(values)` writes many objects, of one or more devices, in one request. `values` is a
+  list of `(position, obj, value)`. It returns one result for each and does not raise for a value
+  that failed, so check `error` of every result.
 - `read_sdo(position, index, subindex)` returns the raw bytes of one object, read with an SDO
   upload, and `write_sdo(position, index, subindex, data)` writes raw bytes with an SDO download.
   `int.from_bytes(data, "little")` turns bytes into an integer.

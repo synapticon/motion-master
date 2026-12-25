@@ -416,18 +416,18 @@ std::expected<mm::node::DeviceParameterValue, std::string> parseParameterValue(
   return std::unexpected<std::string>("unsupported value type; expected number, string, or array");
 }
 
-// Parses a POST /api/process-data/outputs body into stage requests. The body is an array of
+// Parses a POST /api/devices/parameters/write body. The body is an array of
 // [slavePosition, index, subindex, value] rows — the monitoring [[pos,index,sub]] shape with a
 // value appended, so the wire stays compact and consistent. The three ids must be non-negative
 // integers; value is anything parseParameterValue accepts and is coerced to the object's declared
 // type by the node layer. Returns the first shape problem as an error.
-std::expected<std::vector<mm::node::OutputStageRequest>, std::string> parseOutputStageRequests(
+std::expected<std::vector<mm::node::DeviceParameterWrite>, std::string> parseParameterWrites(
     const nlohmann::json& body) {
   if (!body.is_array()) {
     return std::unexpected<std::string>(
         "expected an array of [slavePosition, index, subindex, value] entries");
   }
-  std::vector<mm::node::OutputStageRequest> requests;
+  std::vector<mm::node::DeviceParameterWrite> requests;
   requests.reserve(body.size());
   for (const auto& row : body) {
     if (!row.is_array() || row.size() != 4) {
@@ -446,7 +446,7 @@ std::expected<std::vector<mm::node::OutputStageRequest>, std::string> parseOutpu
     if (!value) {
       return std::unexpected(value.error());
     }
-    mm::node::OutputStageRequest req;
+    mm::node::DeviceParameterWrite req;
     req.slavePosition = static_cast<uint16_t>(*position);
     req.index = static_cast<uint16_t>(*index);
     req.subindex = static_cast<uint8_t>(*subindex);
@@ -2270,6 +2270,22 @@ void HttpServer::run() {
                    parameterErrorStatus);
              });
 
+  // Many writes in one request. Each entry has its own outcome, so the answer is 200 also when some
+  // of them failed, and a client reads the error of each.
+  router.post(
+      "/api/devices/parameters/write", [this](const mm::api::Request& req) -> mm::api::Response {
+        if (auto refused = driverUnavailable(deviceManager_); refused) {
+          return *refused;
+        }
+        const auto writes = parseParameterWrites(nlohmann::json::parse(req.body(), nullptr, false));
+        if (!writes) {
+          return mm::api::badRequest(writes.error());
+        }
+        return mm::api::timedResponse([&]() -> mm::api::Response {
+          return mm::api::json(nlohmann::json(deviceManager_.writeDeviceParameters(*writes)));
+        });
+      });
+
   router.get("/api/meta/object-data-types", [](const mm::api::Request&) {
     return mm::api::json(nlohmann::json(mm::comm::kObjectDataTypes));
   });
@@ -2423,26 +2439,6 @@ void HttpServer::run() {
                                   R"(attachment; filename="motion-master-eni.xml")");
     return mm::api::withFieldbusTime(std::move(response), fieldbusTime);
   });
-
-  router.post("/api/process-data/outputs",
-              [this](const mm::api::Request& req) -> mm::api::Response {
-                nlohmann::json body = nlohmann::json::array();
-                if (!req.body().empty()) {
-                  body = nlohmann::json::parse(req.body(), nullptr, false);
-                  if (body.is_discarded()) {
-                    return mm::api::badRequest("body must be a JSON array of output requests");
-                  }
-                }
-                auto requests = parseOutputStageRequests(body);
-                if (!requests) {
-                  return mm::api::badRequest(requests.error());
-                }
-                // Per-object outcomes (staged vs written-but-not-cyclic vs error); the batch never
-                // fails as a whole, so the UI can flag individual objects. 200 rather than 201 —
-                // this stages values, it does not create a resource.
-                return mm::api::json(
-                    nlohmann::json{{"results", deviceManager_.stageProcessDataOutputs(*requests)}});
-              });
 
   // One legal AL transition. An illegal one is the caller's mistake, so it is a 409, and nothing
   // was commanded.

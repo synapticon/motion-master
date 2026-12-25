@@ -439,6 +439,29 @@ export class MotionMasterClient {
   }
 
   /**
+   * Writes many objects, of one or more devices, in one request (`writeDeviceParameters`). Returns
+   * one result for each, in the same order. `via` is `'pdo'` for a value in the process data,
+   * `'sdo'` for one written by SDO, and `null` for one that was not written. A value that fails does
+   * not throw and does not stop the ones after it, so check `error` of every result.
+   *
+   *     await client.writeValues([
+   *       [1, Cia402.TARGET_VELOCITY, 0],
+   *       [2, Cia402.TARGET_VELOCITY, 0],
+   *     ]);
+   */
+  async writeValues(
+    values: [slavePosition: number, address: ObjectAddress<unknown>, value: unknown][],
+  ): Promise<Data<'writeDeviceParameters'>> {
+    const body = values.map(([slavePosition, address, value]) => [
+      slavePosition,
+      address.index,
+      address.subindex,
+      value,
+    ]);
+    return (await this.api.writeDeviceParameters(body)).data;
+  }
+
+  /**
    * Returns the raw bytes of one object, read with an SDO upload (`readSdo`). `readValue()`
    * decodes the value by its data type instead, and `integerFromBytes()` turns bytes into an integer.
    */

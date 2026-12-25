@@ -1113,6 +1113,30 @@ TEST(DeviceManagerProcessData, IndependentOutputSlotsComposeIntoOneImage) {
   EXPECT_EQ(busPtr->lastOutputs[5], 0x11);
 }
 
+TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchangingDevice) {
+  using Via = mm::node::DeviceParameterWriteResult::Via;
+  auto bus = makeCia402Bus();
+  bus->wkc = 3;
+  FakeBus* busPtr = bus.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+
+  const std::vector<mm::node::DeviceParameterWrite> writes = {
+      {.slavePosition = 1, .index = 0x607A, .subindex = 0, .value = int64_t{-2}},
+      {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{0x000F}}};
+  const auto results = dm.writeDeviceParameters(writes);
+  ASSERT_EQ(results.size(), 2u);
+  for (const auto& result : results) {
+    ASSERT_TRUE(result.outcome.has_value()) << result.outcome.error();
+    EXPECT_EQ(*result.outcome, Via::kPdo);
+  }
+  dm.exchangeProcessData();
+  EXPECT_EQ(busPtr->lastOutputs, (std::vector<uint8_t>{0x0F, 0x00, 0xFE, 0xFF, 0xFF, 0xFF}));
+}
+
 TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) {
   auto bus = makeSubByteBus();
   FakeBus* busPtr = bus.get();

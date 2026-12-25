@@ -1996,32 +1996,33 @@ export interface ProcedureRequest {
   [key: string]: any;
 }
 
-export interface OutputStageResult {
+/** What became of one value. Exactly one of `via` and `error` is not null. */
+export interface DeviceParameterWriteResult {
   /**
-   * 1-based bus position of the owning device (echoes the request)
+   * 1-based bus position of the device, from the request
    * @example 1
    */
   slavePosition: number;
   /**
-   * CoE object index (echoes the request)
+   * CoE object index, from the request
    * @example 24698
    */
   index: number;
   /**
-   * CoE object subindex (echoes the request)
+   * CoE object subindex, from the request
    * @example 0
    */
   subindex: number;
   /**
-   * True when the value landed in the published output image and will be sent on the next exchange cycle
-   * @example true
+   * How the value reaches the device: `pdo`, in the process data from the next cycle on, or `sdo`, with an SDO download that the device confirmed. Null when nothing was written.
+   * @example "pdo"
    */
-  staged: boolean;
+  via: "pdo" | "sdo" | null;
   /**
-   * Empty on success; otherwise why the object was not cyclically staged (unknown device, coercion failure, object not output-mapped, or the bus not exchanging)
-   * @example ""
+   * Why the value was not written, or null
+   * @example null
    */
-  error: string;
+  error: string | null;
 }
 
 export interface SyncManagerConfig {

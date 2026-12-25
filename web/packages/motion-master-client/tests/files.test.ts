@@ -29,6 +29,25 @@ describe('object values', () => {
     expect(requests[0].body).toEqual({ value: 250 });
   });
 
+  it('writes many objects in one request, and returns one result for each', async () => {
+    const results = [
+      { slavePosition: 1, index: 0x60ff, subindex: 0, via: 'pdo', error: null },
+      { slavePosition: 9, index: 0x6040, subindex: 0, via: null, error: 'no device' },
+    ];
+    const { client, requests } = fakeServer({
+      'POST /api/devices/parameters/write': () => [200, results],
+    });
+    const answer = await client.writeValues([
+      [1, Cia402.TARGET_VELOCITY, 250],
+      [9, Cia402.CONTROLWORD, 6],
+    ]);
+    expect(answer).toEqual(results);
+    expect(requests[0].body).toEqual([
+      [1, 0x60ff, 0, 250],
+      [9, 0x6040, 0, 6],
+    ]);
+  });
+
   it('reads and writes the raw bytes of an object', async () => {
     const { client, requests } = fakeServer({
       'GET /api/devices/1/sdo/24641/0': () => [200, { data: [0x37, 0x02] }],

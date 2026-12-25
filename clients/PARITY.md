@@ -136,6 +136,7 @@ A row with a name in one column only belongs to that language. Its reason says w
 | `hardware_description` | `hardwareDescription` | |
 | `read_value` | `readValue` | |
 | `write_value` | `writeValue` | |
+| `write_values` | `writeValues` | |
 | `read_sdo` | `readSdo` | |
 | `write_sdo` | `writeSdo` | |
 | `list_files` | `listFiles` | |
@@ -245,6 +246,7 @@ read `DEBUG=motion-master-client:http`, the convention of the `debug` package of
 | `transition-state.py` | `transition-state.ts` | |
 | `write-file.py` | `write-file.ts` | |
 | `write-parameter.py` | `write-parameter.ts` | |
+| `write-parameters.py` | `write-parameters.ts` | |
 | `write-pdo-mapping.py` | `write-pdo-mapping.ts` | |
 | `write-register.py` | `write-register.ts` | |
 | `write-sdo.py` | `write-sdo.ts` | |

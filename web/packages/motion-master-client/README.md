@@ -128,6 +128,7 @@ The programs are the same as the Python examples, with the same names, options a
 | `read-parameter.ts` | Reads one parameter with its name, data type and decoded value. `--cache` reads no bus. | PREOP |
 | `read-parameter-values.ts` | Reads the value of every parameter of the device, and prints the entries that were not read. | PREOP |
 | `write-parameter.ts` | Writes one parameter. It converts the value to the data type, and prints the value before and after. | PREOP |
+| `write-parameters.ts` | Writes many parameters of one or more devices in one request, and prints the result of each. | PREOP |
 | `read-all-parameters.ts` | Reads the whole object dictionary of the device with the value of every entry. | PREOP |
 | `read-sdo.ts` | Reads one object with an SDO upload (Service Data Object, a mailbox read of one object dictionary entry), and prints its raw bytes. | PREOP |
 | `write-sdo.ts` | Writes raw bytes to one object with an SDO download. | PREOP |
@@ -204,6 +205,7 @@ The client has helpers for the steps that most programs take. They have the same
 - `parameters(slavePosition)` returns every parameter of a device, with its value and metadata.
 - `hardwareDescription(slavePosition)` returns the parsed `.hardware_description` of a device.
 - `readValue(slavePosition, address)` reads one object and returns the value that the server decoded. `writeValue(slavePosition, address, value)` writes one, converted by the server to its data type, and returns the value read back.
+- `writeValues([[slavePosition, address, value], …])` writes many objects, of one or more devices, in one request. It returns one result for each and does not throw for a value that failed, so check `error` of every result.
 - `readSdo(slavePosition, index, subindex)` returns the raw bytes of one object, read with an SDO upload, and `writeSdo(slavePosition, index, subindex, bytes)` writes raw bytes with an SDO download. `integerFromBytes(bytes, { byteOrder, signed })` turns bytes into an integer of any length, little-endian by default.
 - `listFiles(slavePosition)` returns the files on a device, each as `{ name, byteCount }`. `readFile(slavePosition, name, { format })` reads one over FoE as `'bytes'` (the default), `'text'` or `'json'`. `writeFile(slavePosition, name, content)` writes bytes, or a string as UTF-8. `removeFile(slavePosition, name)` removes a file.
 - `readSii(slavePosition, { format })` returns the parsed SII of a device (`'json'`, the default) or its raw EEPROM image (`'bytes'`). `writeSii(slavePosition, image)` writes a raw image.

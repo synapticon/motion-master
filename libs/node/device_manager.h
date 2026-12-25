@@ -158,34 +158,6 @@ void to_json(nlohmann::json& j, const ProcessImageObjectInfo& obj);
 /// @brief Serialises a ProcessImageInfo to JSON.
 void to_json(nlohmann::json& j, const ProcessImageInfo& info);
 
-/// @brief One object to stage into the output process image, as parsed from a batch write request.
-///
-/// The @c value is coerced to the object's declared data type by the write path
-/// (@c Device::writeParameter), so callers pass a loosely-typed @c DeviceParameterValue.
-struct OutputStageRequest {
-  uint16_t slavePosition = 0;  ///< 1-based bus position of the owning device.
-  uint16_t index = 0;          ///< CoE object index.
-  uint8_t subindex = 0;        ///< CoE object subindex.
-  DeviceParameterValue value;  ///< Value to write; coerced to the object's declared type.
-};
-
-/// @brief Per-object outcome of a batch output stage.
-///
-/// @c staged is true only when the value landed in the published output image and so will be sent
-/// on the next exchange cycle. When false, @c error explains why (unknown device, coercion failure,
-/// object not output-mapped, or the bus not exchanging — in the latter two cases the value is still
-/// written via SDO/cache, just not cyclically driven).
-struct OutputStageResult {
-  uint16_t slavePosition = 0;  ///< Echoes the request.
-  uint16_t index = 0;          ///< Echoes the request.
-  uint8_t subindex = 0;        ///< Echoes the request.
-  bool staged = false;         ///< Whether the value was staged into the cyclic output image.
-  std::string error;           ///< Empty on success; otherwise why the object was not staged.
-};
-
-/// @brief Serialises an OutputStageResult to JSON.
-void to_json(nlohmann::json& j, const OutputStageResult& result);
-
 /// @brief A slave's static ESC configuration plus its resolved device name.
 ///
 /// API-facing wrapper around @c mm::comm::SlaveConfig that adds the human-readable device
@@ -348,6 +320,30 @@ struct ParameterError {
 /// @brief Streams the message, so `ASSERT_TRUE(r) << r.error()` and spdlog `{}` work unchanged.
 std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 
+/// @brief One value of @c DeviceManager::writeDeviceParameters.
+struct DeviceParameterWrite {
+  uint16_t slavePosition = 0;  ///< 1-based bus position of the device.
+  uint16_t index = 0;          ///< CoE object index.
+  uint8_t subindex = 0;        ///< CoE object subindex.
+  DeviceParameterValue value;  ///< Value to write; converted to the object's declared type.
+};
+
+/// @brief What became of one @c DeviceParameterWrite.
+struct DeviceParameterWriteResult {
+  /// How the value reaches the device.
+  enum class Via : uint8_t {
+    kPdo,  ///< In the process data, on the next cycle and on every cycle after it.
+    kSdo,  ///< With an SDO download, which the device confirmed.
+  };
+  uint16_t slavePosition = 0;  ///< Echoes the request.
+  uint16_t index = 0;          ///< Echoes the request.
+  uint8_t subindex = 0;        ///< Echoes the request.
+  std::expected<Via, ParameterError> outcome;
+};
+
+/// @brief Serialises the result to JSON. Exactly one of @c via and @c error is not null.
+void to_json(nlohmann::json& j, const DeviceParameterWriteResult& result);
+
 /// @brief Owns the fieldbus driver and node collection, and drives PDO exchange.
 ///
 /// **The surface, grouped — every member is documented at its declaration below.** The
@@ -360,7 +356,7 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 ///   @c hasDevice (a predicate, no device), @c findDevice (**real-time only**)
 /// - *process data:* @c configureProcessData, @c exchangeProcessData (**real-time**),
 ///   @c processDataConfigured, @c processImageInfo, @c processImageGeneration,
-///   @c stageProcessDataOutputs, @c pdoSampleSpec, @c deviceExchangesProcessData
+///   @c pdoSampleSpec, @c deviceExchangesProcessData
 /// - *health:* @c lastWorkingCounter, @c expectedWorkingCounter, @c processDataHealthy
 /// - *the recorder:* @c recorderHead, @c recorderOldestSeq, @c readRecord, @c dumpProcessData,
 ///   @c dumpProcessDataBuffer
@@ -368,7 +364,8 @@ std::ostream& operator<<(std::ostream& os, const ParameterError& error);
 ///   @c dcSync, @c processDataWatchdog, @c setProcessDataWatchdog
 /// - *parameters, where this class adds something a device cannot:* @c initializeDeviceParameters
 ///   and @c readDeviceParameterValues (they inject the manager's @c useCompleteAccess setting),
-///   @c writeDeviceParameter and @c deviceParameterView (they compose two steps into one call so a
+///   @c writeDeviceParameters (it writes a list to one device set), @c writeDeviceParameter and
+///   @c deviceParameterView (they compose two steps into one call so a
 ///   re-enumeration cannot land between them), @c writeDevicePdoMapping (it takes
 ///   @c busOperationMutex_, because rewriting a mapping is a bus operation)
 /// - *the cycle:* @c CycleGuard (taken by @c GameLoop, never by a task)
@@ -980,23 +977,20 @@ class DeviceManager {
   std::expected<PdoMapping, PdoMappingError> writeDevicePdoMapping(uint16_t slavePosition,
                                                                    const PdoMapping& mapping);
 
-  /// @brief Stages a batch of output objects into the process image in one call.
+  /// @brief Writes many parameters, of one or more devices, one after another.
   ///
-  /// Backs @c POST @c /api/process-data/outputs, the "send all" action of the Process Data page:
-  /// the user edits several outputs and ships them together. Each request is routed through
-  /// @c Device::writeParameter (same coercion + PDO-staging path as @c writeDeviceParameter), and
-  /// each gets an @c OutputStageResult reporting whether it actually landed in the cyclic output
-  /// image — so the UI can flag any object that was not staged without failing the whole batch.
+  /// Each value follows the rules of @c writeDeviceParameter, so an output-mapped object of a
+  /// device that exchanges process data goes into the process data, and any other goes out over
+  /// SDO. A value that is refused or fails does not stop the ones after it. Every value goes to the
+  /// device set of the moment of the call, also when a scan replaces the set in between.
   ///
-  /// Best-effort atomicity: the slots are stored sequentially on this (non-RT) thread, so a batch
-  /// can straddle two consecutive RT cycles (≤1 ms skew worst case). Composing every slot in a
-  /// single cycle would require RT-side generation gating, which would break the lock-free output
-  /// path — out of scope; the brief skew is acceptable for manual process-data writes.
+  /// The values for the process data are stored one after another, so they can go out in two
+  /// consecutive cycles. One cycle for all of them needs a gate on the RT side, which breaks the
+  /// lock-free output path.
   ///
-  /// @param requests  The objects to stage, each with a value coerced to its declared type.
-  /// @return One result per request, in the same order.
-  std::vector<OutputStageResult> stageProcessDataOutputs(
-      std::span<const OutputStageRequest> requests);
+  /// @return One result per write, in the same order.
+  std::vector<DeviceParameterWriteResult> writeDeviceParameters(
+      std::span<const DeviceParameterWrite> writes);
 
   // --- Off-thread sampling read surface (for monitoring) ---
   //

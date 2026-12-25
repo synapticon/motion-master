@@ -216,8 +216,8 @@ export default function DataProcessDataPage() {
 // --- Live panels (inside the WebSocket provider) -----------------------------
 
 interface StageOutcome {
-  staged: boolean;
-  error: string;
+  via: 'pdo' | 'sdo' | null;
+  error: string | null;
 }
 
 function ProcessDataPanels({
@@ -319,7 +319,7 @@ function ProcessDataPanels({
   }
 
   const sendMutation = useMutation({
-    mutationFn: (rows: (number | string)[][]) => api.stageProcessDataOutputs(rows),
+    mutationFn: (rows: (number | string)[][]) => api.writeDeviceParameters(rows),
   });
 
   function sendAll() {
@@ -345,21 +345,21 @@ function ProcessDataPanels({
     }
     sendMutation.mutate(rows, {
       onSuccess: (res) => {
-        const results = res.data?.results ?? [];
+        const results = res.data ?? [];
         const nextOutcomes = new Map(outcomes);
-        const stagedKeys = new Set<string>();
+        const writtenKeys = new Set<string>();
         for (const r of results) {
           const key = objKey(r.slavePosition, r.index, r.subindex);
-          nextOutcomes.set(key, { staged: r.staged, error: r.error });
-          if (r.staged) {
-            stagedKeys.add(key);
+          nextOutcomes.set(key, { via: r.via, error: r.error });
+          if (r.via) {
+            writtenKeys.add(key);
           }
         }
         setOutcomes(nextOutcomes);
         // Clear edits that landed; keep the ones that errored so the user can fix them.
         setEdits((m) => {
           const next = new Map(m);
-          for (const key of stagedKeys) {
+          for (const key of writtenKeys) {
             next.delete(key);
           }
           return next;
@@ -459,10 +459,10 @@ function ProcessDataPanels({
                         />
                         {outcome && (
                           <p
-                            className={`mt-1 text-[10px] ${outcome.staged ? 'text-status-good' : 'text-syn-red'}`}
-                            title={outcome.error}
+                            className={`mt-1 text-[10px] ${outcome.via ? 'text-status-good' : 'text-syn-red'}`}
+                            title={outcome.error ?? undefined}
                           >
-                            {outcome.staged ? 'staged ✓' : outcome.error || 'not staged'}
+                            {outcome.via ? `sent by ${outcome.via.toUpperCase()} ✓` : outcome.error}
                           </p>
                         )}
                       </td>

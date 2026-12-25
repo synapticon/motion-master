@@ -4417,6 +4417,68 @@ paths:
           description: The file is not an Ethernet pcap
         "404":
           description: No such file under `captures/`
+  /api/devices/parameters/write:
+    post:
+      summary: Write many parameters, of one or more devices
+      operationId: writeDeviceParameters
+      description: >
+        Writes the values one after another, in the order of the list. Each one follows the rules
+        of `writeDeviceParameter`: an object that is output-mapped, on a device in SAFEOP or OP,
+        goes into the process data and is sent on every cycle from the next one on. Any other
+        object is written with an SDO download.
+
+
+        A value that is refused or fails does not stop the ones after it. The answer is 200 with
+        one result for each value, so check the `error` of every result.
+
+
+        The server keeps the order of the list and waits for each SDO download. Put the outputs
+        that belong together next to each other, because an SDO download between them delays the
+        ones after it. Outputs next to each other normally go out in the same cycle. When a cycle
+        starts while the server stores them, the rest go out one cycle later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              description: The values to write, each as `[slavePosition, index, subindex, value]`
+              items:
+                type: array
+                minItems: 4
+                maxItems: 4
+                description: >
+                  [slavePosition, index, subindex, value]. slavePosition and index are whole
+                  numbers from 0 to 65535, and subindex from 0 to 255. `ParameterValue` says which
+                  JSON type each data type uses.
+                items: {}
+              example: [[1, 24698, 0, 5000], [1, 24640, 0, 15]]
+      responses:
+        "200":
+          description: One result for each value, in the order of the request
+          headers:
+            Server-Timing:
+              $ref: "#/components/headers/ServerTiming"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeviceParameterWriteResult"
+        "400":
+          description: >-
+            The body is not an array of `[slavePosition, index, subindex, value]` entries, or a
+            number is out of range. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: No fieldbus driver is open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
   /api/devices/state:
     get:
       summary: Read current AL state for devices
@@ -5368,65 +5430,6 @@ paths:
                   error:
                     type: string
                     description: Human-readable reason the file could not be written
-  /api/process-data/outputs:
-    post:
-      summary: Stage a batch of output values into the process image
-      operationId: stageProcessDataOutputs
-      description: >
-        Stages many output (RxPDO) objects at once — the "send all" action of the Process Data
-        page. Each value is converted to the object's declared data type and, when the object is
-        output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so
-        it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once,
-        sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a
-        batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each
-        object gets its own result, so the client can flag any object that was not cyclically
-        staged (unknown device, a value the data type cannot hold, object not output-mapped, or
-        bus not exchanging; in the last two cases the value is still written via SDO/cache, just
-        not cyclically driven). A value the data type cannot hold is refused in its own result
-        and nothing is written for it, by the same rule as `writeDeviceParameter`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: array
-              description: >
-                Objects to stage, each as `[slavePosition, index, subindex, value]` — the
-                monitoring `[devicePosition, index, subindex]` shape with the value appended.
-              items:
-                type: array
-                minItems: 4
-                maxItems: 4
-                description: >
-                  [slavePosition, index, subindex, value]. slavePosition and index are whole
-                  numbers from 0 to 65535, and subindex from 0 to 255.
-                items: {}
-              example: [[1, 24698, 0, 5000], [1, 24640, 0, 15]]
-      responses:
-        "200":
-          description: Per-object staging outcomes, in request order
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [results]
-                properties:
-                  results:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/OutputStageResult"
-        "400":
-          description: >
-            Invalid request — malformed body, an entry that is not a four-element array, a
-            non-integer id, or an unsupported value type.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [error]
-                properties:
-                  error:
-                    type: string
   /api/bus-config:
     get:
       summary: Inspect each slave's static EtherCAT Slave Controller configuration
@@ -8369,34 +8372,36 @@ components:
             `none` configures the drive and excites nothing. `plant-identification` arms the chirp
             itself.
           example: none
-    OutputStageResult:
+    DeviceParameterWriteResult:
       type: object
-      required: [slavePosition, index, subindex, staged, error]
+      description: What became of one value. Exactly one of `via` and `error` is not null.
+      required: [slavePosition, index, subindex, via, error]
       properties:
         slavePosition:
           type: integer
-          description: 1-based bus position of the owning device (echoes the request)
+          description: 1-based bus position of the device, from the request
           example: 1
         index:
           type: integer
-          description: CoE object index (echoes the request)
+          description: CoE object index, from the request
           example: 24698
         subindex:
           type: integer
-          description: CoE object subindex (echoes the request)
+          description: CoE object subindex, from the request
           example: 0
-        staged:
-          type: boolean
+        via:
+          type: string
+          nullable: true
+          enum: [pdo, sdo, null]
           description: >-
-            True when the value landed in the published output image and will be sent on the next
-            exchange cycle
-          example: true
+            How the value reaches the device: `pdo`, in the process data from the next cycle on, or
+            `sdo`, with an SDO download that the device confirmed. Null when nothing was written.
+          example: pdo
         error:
           type: string
-          description: >-
-            Empty on success; otherwise why the object was not cyclically staged (unknown device,
-            coercion failure, object not output-mapped, or the bus not exchanging)
-          example: ""
+          nullable: true
+          description: Why the value was not written, or null
+          example: null
     SyncManagerConfig:
       type: object
       required: [index, physicalStart, length, flags, type, typeName]

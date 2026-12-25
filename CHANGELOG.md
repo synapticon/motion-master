@@ -56,6 +56,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `GET /api/devices/{slavePosition}/pdo-mapping` answers 500, not 409, when a read of the mapping fails. It answers 409 only for a device with CoE in INIT or BOOT, and the error names the state.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` answers 409 only for a device that is not in PREOP. A write that fails, or a mapping read back that differs, answers 500. A mapping with more than 255 PDOs or entries, and a device without CoE, answer 400. Before, all of them answered 409.
 - `PUT /api/devices/{slavePosition}/pdo-mapping` takes a `pdoIndex` from 0x1600 to 0x17FF in `outputs` and from 0x1A00 to 0x1BFF in `inputs`, and answers 400 for any other. Before, it wrote to whatever object the index named.
+- `POST /api/devices/parameters/write` (`writeDeviceParameters`) replaces `POST /api/process-data/outputs` (`stageProcessDataOutputs`). It writes many parameters of one or more devices, not only mapped outputs. Each value follows the rules of `writeDeviceParameter`, and its result says whether it went out in the process data (`via: "pdo"`), over SDO (`via: "sdo"`) or not at all (`error`). A device in INIT or BOOT refuses the value. Before, the server kept it and sent it when the device reached SAFEOP or OP. The answer is an array, not `{results}`. The route answers 409 with no driver open, and 400 for an empty body. The clients have `write_values()` and `writeValues()`, with the example `write-parameters`.
 
 ### Fixed
 

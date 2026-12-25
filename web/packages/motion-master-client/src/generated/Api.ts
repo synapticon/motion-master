@@ -25,6 +25,7 @@ import {
   DeviceDiagnostics,
   DeviceFile,
   DeviceParameter,
+  DeviceParameterWriteResult,
   Encoders,
   ErrorBody,
   EscRegister,
@@ -48,7 +49,6 @@ import {
   Monitoring,
   ObjectDataTypeInfo,
   OperationModes,
-  OutputStageResult,
   ParameterCacheFile,
   ParameterValue,
   PdoMapping,
@@ -2542,6 +2542,22 @@ export class Api<
       ...params,
     });
   /**
+   * @description Writes the values one after another, in the order of the list. Each one follows the rules of `writeDeviceParameter`: an object that is output-mapped, on a device in SAFEOP or OP, goes into the process data and is sent on every cycle from the next one on. Any other object is written with an SDO download. A value that is refused or fails does not stop the ones after it. The answer is 200 with one result for each value, so check the `error` of every result. The server keeps the order of the list and waits for each SDO download. Put the outputs that belong together next to each other, because an SDO download between them delays the ones after it. Outputs next to each other normally go out in the same cycle. When a cycle starts while the server stores them, the rest go out one cycle later.
+   *
+   * @name WriteDeviceParameters
+   * @summary Write many parameters, of one or more devices
+   * @request POST:/api/devices/parameters/write
+   */
+  writeDeviceParameters = (data: any[][], params: RequestParams = {}) =>
+    this.request<DeviceParameterWriteResult[], ErrorBody>({
+      path: `/api/devices/parameters/write`,
+      method: "POST",
+      body: data,
+      type: ContentType.Json,
+      format: "json",
+      ...params,
+    });
+  /**
    * @description Reads the current EtherCAT Application Layer state for one or more devices. Omit the `positions` query parameter to query all discovered devices.
    *
    * @name GetDeviceStates
@@ -3176,29 +3192,6 @@ export class Api<
       path: `/api/process-data/dump`,
       method: "POST",
       query: query,
-      format: "json",
-      ...params,
-    });
-  /**
-   * @description Stages many output (RxPDO) objects at once — the "send all" action of the Process Data page. Each value is converted to the object's declared data type and, when the object is output-mapped and its device is exchanging (SAFEOP/OP), written into the output image so it is sent on the next real-time cycle and re-sent every cycle thereafter (set-once, sent-continuously). The batch is best-effort atomic: values are staged sequentially, so a batch can straddle two consecutive ~1 ms cycles. The request never fails as a whole — each object gets its own result, so the client can flag any object that was not cyclically staged (unknown device, a value the data type cannot hold, object not output-mapped, or bus not exchanging; in the last two cases the value is still written via SDO/cache, just not cyclically driven). A value the data type cannot hold is refused in its own result and nothing is written for it, by the same rule as `writeDeviceParameter`.
-   *
-   * @name StageProcessDataOutputs
-   * @summary Stage a batch of output values into the process image
-   * @request POST:/api/process-data/outputs
-   */
-  stageProcessDataOutputs = (data: any[][], params: RequestParams = {}) =>
-    this.request<
-      {
-        results: OutputStageResult[];
-      },
-      {
-        error: string;
-      }
-    >({
-      path: `/api/process-data/outputs`,
-      method: "POST",
-      body: data,
-      type: ContentType.Json,
       format: "json",
       ...params,
     });

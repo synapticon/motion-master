@@ -994,6 +994,13 @@ class FieldbusDriver {
   /// Monitor mode. @c transitionToState then does nothing, and its outcome reads only as "target
   /// not reached". This reason is what a caller shows instead. Answers without bus I/O.
   virtual std::optional<std::string> stateChangeRefusal() const { return std::nullopt; }
+
+  /// @brief Returns why this driver sends no outputs to the devices, or nullopt when it sends them.
+  ///
+  /// SPoE in Monitor mode exchanges process data and drops the outputs, because another master
+  /// sends them. A value for a mapped output then reaches no device, so a write of one is refused
+  /// with this reason. Answers without bus I/O.
+  virtual std::optional<std::string> outputRefusal() const { return std::nullopt; }
 };
 
 }  // namespace mm::comm

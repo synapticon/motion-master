@@ -1118,4 +1118,12 @@ std::optional<std::string> SpoeFieldbusDriver::stateChangeRefusal() const {
   return std::nullopt;
 }
 
+std::optional<std::string> SpoeFieldbusDriver::outputRefusal() const {
+  if (config_.mode == SpoeMode::kMonitor) {
+    return "SPoE is in Monitor mode, where the PLC sends the outputs of the drive. Set "
+           "fieldbus.spoe.mode to \"control\" to send them from Motion Master.";
+  }
+  return std::nullopt;
+}
+
 }  // namespace mm::comm::spoe

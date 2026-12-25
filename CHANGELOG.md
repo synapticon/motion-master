@@ -80,6 +80,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - `POST /api/process-data/dump` could replace an earlier dump. Two dumps in the same second got one file name when no cycle was recorded between them, and the second overwrote the first. The number at the end of the name now counts the dumps since the server started. Before, it was the sequence of the last cycle.
 - `POST /api/process-data/dump` answers 500, not 409, when it cannot write the file, for example because the disk is full. It answers 409 only when there is nothing to dump.
 - A process-data dump of a full recorder could lack its oldest cycles, because the loop overwrote them while the dump was made. The field `startSequence` of the `.mmpd` file named a cycle that was not in the file, and a dump with `from` did not have its incomplete-start flag set. The file now names the first cycle that it holds, and the flag is set.
+- With SPoE in Monitor mode, a write of an output of an exchanging device answers 409 and names the reason. Before, `writeDeviceParameter` answered with success, and the value reached no drive, because the PLC sends the outputs in that mode.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

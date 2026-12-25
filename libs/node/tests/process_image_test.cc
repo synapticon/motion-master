@@ -1137,6 +1137,33 @@ TEST(DeviceManagerProcessData, AListOfWritesGoesIntoTheProcessDataOfAnExchanging
   EXPECT_EQ(busPtr->lastOutputs, (std::vector<uint8_t>{0x0F, 0x00, 0xFE, 0xFF, 0xFF, 0xFF}));
 }
 
+// SPoE in Monitor mode exchanges process data and drops the outputs.
+TEST(DeviceManagerProcessData, AWriteOfAnOutputThatTheDriverDoesNotSendIsRefused) {
+  using Kind = mm::node::ParameterError::Kind;
+  auto bus = makeCia402Bus();
+  bus->wkc = 3;
+  FakeBus* busPtr = bus.get();
+  DeviceManager dm;
+  ASSERT_TRUE(dm.init(std::move(bus)).has_value());
+  ASSERT_TRUE(dm.scan().has_value());
+  ASSERT_TRUE(dm.initializeDeviceParameters(1, false).has_value());
+  ASSERT_TRUE(dm.configureProcessData().has_value());
+  ASSERT_TRUE(dm.writeDeviceParameter(1, 0x6040, 0, DeviceParameterValue{uint16_t{6}}).has_value());
+  busPtr->refusedOutputs = "the PLC sends the outputs";
+
+  const auto single = dm.writeDeviceParameter(1, 0x6040, 0, DeviceParameterValue{uint16_t{15}});
+  ASSERT_FALSE(single.has_value());
+  EXPECT_EQ(single.error().kind, Kind::kOutputRefused);
+  EXPECT_NE(single.error().message.find("the PLC sends the outputs"), std::string::npos);
+
+  const std::vector<mm::node::DeviceParameterWrite> writes = {
+      {.slavePosition = 1, .index = 0x6040, .subindex = 0, .value = uint64_t{15}}};
+  const auto results = dm.writeDeviceParameters(writes);
+  ASSERT_FALSE(results[0].outcome.has_value());
+  EXPECT_EQ(results[0].outcome.error().kind, Kind::kOutputRefused);
+  EXPECT_EQ(dm.deviceParameterView(1, 0x6040, 0, false)->scalar<uint16_t>(), 6);
+}
+
 TEST(DeviceManagerProcessData, SubByteOutputsSharingAByteComposeWithoutClobber) {
   auto bus = makeSubByteBus();
   FakeBus* busPtr = bus.get();

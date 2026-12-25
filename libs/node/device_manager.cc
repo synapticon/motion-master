@@ -1911,8 +1911,10 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::deviceParameterVie
 namespace {
 
 // The body of writeDeviceParameter, for a device that the caller found and keeps constructed.
+// outputRefusal is the driver's answer to FieldbusDriver::outputRefusal.
 std::expected<DeviceParameter, ParameterError> writeParameterChecked(
-    Device& device, uint16_t index, uint8_t subindex, const DeviceParameterValue& newValue) {
+    Device& device, uint16_t index, uint8_t subindex, const DeviceParameterValue& newValue,
+    const std::optional<std::string>& outputRefusal) {
   // The address and the value are checked here, so each of those failures has its own kind.
   // writeParameter checks both again, and any error it returns is reported as a failed transfer.
   const auto current = device.parameter(index, subindex);
@@ -1940,6 +1942,14 @@ std::expected<DeviceParameter, ParameterError> writeParameterChecked(
                     "bring it to PREOP first",
                     device.slavePosition(), mm::comm::toString(device.alState()), index,
                     subindex)});
+  }
+  // A driver that sends no outputs would leave the value in the cell, and the write would read as
+  // done.
+  if (outputRefusal && device.isOutputMapped(index, subindex)) {
+    return std::unexpected(
+        ParameterError{ParameterError::Kind::kOutputRefused,
+                       std::format("device {} object 0x{:04X}:{:02X} is an output: {}",
+                                   device.slavePosition(), index, subindex, *outputRefusal)});
   }
   // Device chooses the path: the output image when the device exchanges process data and the
   // object is output-mapped, SDO otherwise.
@@ -1972,7 +1982,7 @@ std::expected<DeviceParameter, ParameterError> DeviceManager::writeDeviceParamet
     return std::unexpected(ParameterError{ParameterError::Kind::kUnknownDevice,
                                           deviceNotFound(slavePosition).error()});
   }
-  return writeParameterChecked(*device, index, subindex, newValue);
+  return writeParameterChecked(*device, index, subindex, newValue, set->driver->outputRefusal());
 }
 
 std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
@@ -1980,6 +1990,7 @@ std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
   // One snapshot for the whole list, so a scan in between cannot send the second half to other
   // devices.
   const std::shared_ptr<DeviceSet> set = deviceSet();
+  const auto outputRefusal = set->driver ? set->driver->outputRefusal() : std::nullopt;
   std::vector<DeviceParameterWriteResult> results;
   results.reserve(writes.size());
   for (const DeviceParameterWrite& write : writes) {
@@ -1991,8 +2002,9 @@ std::vector<DeviceParameterWriteResult> DeviceManager::writeDeviceParameters(
     } else {
       // Asked before the write, which chooses the way by the same rule.
       const Via via = device->isOutputMapped(write.index, write.subindex) ? Via::kPdo : Via::kSdo;
-      outcome = writeParameterChecked(*device, write.index, write.subindex, write.value)
-                    .transform([via](const DeviceParameter&) { return via; });
+      outcome =
+          writeParameterChecked(*device, write.index, write.subindex, write.value, outputRefusal)
+              .transform([via](const DeviceParameter&) { return via; });
     }
     results.push_back(DeviceParameterWriteResult{.slavePosition = write.slavePosition,
                                                  .index = write.index,

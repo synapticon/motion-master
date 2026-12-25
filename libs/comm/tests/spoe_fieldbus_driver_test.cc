@@ -195,6 +195,7 @@ TEST(SpoeFieldbusDriver, ChangesTheStateInControlMode) {
   SpoeFieldbusDriver driver(configFor(server, SpoeMode::kControl));
   ASSERT_TRUE(driver.scan().has_value());
   EXPECT_FALSE(driver.stateChangeRefusal().has_value());
+  EXPECT_FALSE(driver.outputRefusal().has_value());
   driver.transitionToState({1}, std::nullopt, AlState::SafeOp, milliseconds{500},
                            milliseconds{2000}, nullptr, nullptr);
   EXPECT_EQ(server.state(), mm::comm::testing::kSpoeStateSafeOp);
@@ -218,6 +219,7 @@ TEST(SpoeFieldbusDriver, RefusesEveryStateChangeInMonitorMode) {
   SpoeFieldbusDriver driver(configFor(server, SpoeMode::kMonitor));
   ASSERT_TRUE(driver.scan().has_value());
   ASSERT_TRUE(driver.stateChangeRefusal().has_value());
+  EXPECT_TRUE(driver.outputRefusal().has_value());
   const int before = server.requestCount();
   driver.transitionToState({1}, std::nullopt, AlState::SafeOp, milliseconds{500},
                            milliseconds{2000}, nullptr, nullptr);

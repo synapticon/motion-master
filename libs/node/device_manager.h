@@ -308,6 +308,7 @@ struct ParameterError {
     kNoParameters,      ///< The device has no parameter list yet. → 409
     kNotReadable,       ///< A bus read of a write-only parameter. → 400
     kNotWritable,       ///< A write of a read-only parameter. → 400
+    kOutputRefused,     ///< A write of a mapped output that the driver does not send. → 409
   };
 
   Kind kind = Kind::kTransferFailed;
@@ -957,8 +958,9 @@ class DeviceManager {
   ///                       when that type cannot hold it (see @c DeviceParameter::encode).
   /// @return The parameter as it stands after the write — converted value and resulting
   ///         @c syncState — or why not: the device or the parameter is unknown, the parameter is
-  ///         read-only, the value does not fit the data type, the device has no mailbox, or the
-  ///         download failed. A refused write changes nothing.
+  ///         read-only, the value does not fit the data type, the device has no mailbox, the
+  ///         driver sends no outputs (@c FieldbusDriver::outputRefusal), or the download failed.
+  ///         A refused write changes nothing.
   std::expected<DeviceParameter, ParameterError> writeDeviceParameter(
       uint16_t slavePosition, uint16_t index, uint8_t subindex,
       const DeviceParameterValue& newValue);

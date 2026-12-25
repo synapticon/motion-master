@@ -106,6 +106,8 @@ class FakeBus : public FieldbusDriver {
 
   std::optional<std::string> refusal;  // returned by stateChangeRefusal()
   std::optional<std::string> stateChangeRefusal() const override { return refusal; }
+  std::optional<std::string> refusedOutputs;  // returned by outputRefusal()
+  std::optional<std::string> outputRefusal() const override { return refusedOutputs; }
   PdoLayout processDataLayout() override { return layout; }
 
   // Static configuration and EEPROM, for callers that describe the bus rather than drive it.

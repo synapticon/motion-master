@@ -1697,7 +1697,8 @@ paths:
         "409":
           description: >-
             The device is in INIT or BOOT and has no mailbox, so nothing is written. Bring
-            it to PREOP first.
+            it to PREOP first. Or the object is an output of an exchanging device, and SPoE is
+            in Monitor mode, where the PLC sends the outputs.
         "500":
           $ref: "#/components/responses/DriverErrorTimed"
   /api/devices/{slavePosition}/registers/{address}:

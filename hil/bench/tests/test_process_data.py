@@ -466,7 +466,7 @@ def test_process_data_dump_refusals(bench: Bench, record_property):
     bench.client.restart(AlState.SAFEOP)
     # The first cycle can take a moment. After it, only the span decides.
     time.sleep(0.1)
-    now = bench.client.process_data_mark()
+    now = bench.client.call("getProcessDataMark").json()["timestampUs"]
     bad = [
         {"from": "yesterday"},
         {"from": -1},

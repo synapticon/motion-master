@@ -8,6 +8,7 @@
 #include <cstring>
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -355,7 +356,7 @@ TEST(DeviceManagerProcessData, ADumpFromAMarkHoldsOnlyTheCyclesAfterIt) {
   }
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   const DumpPrefix prefix = readPrefix(*dump);
   EXPECT_EQ(prefix.startSequence, 3u);
   EXPECT_EQ(prefix.rowCount, 4u);
@@ -365,7 +366,7 @@ TEST(DeviceManagerProcessData, ADumpFromAMarkHoldsOnlyTheCyclesAfterIt) {
 
   // With no range, the dump is the whole ring.
   auto whole = dm->dumpProcessDataBuffer();
-  ASSERT_TRUE(whole.has_value()) << whole.error();
+  ASSERT_TRUE(whole.has_value()) << whole.error().message;
   EXPECT_EQ(readPrefix(*whole).rowCount, 7u);
 }
 
@@ -379,7 +380,7 @@ TEST(DeviceManagerProcessData, ADumpUpToAMarkHoldsOnlyTheCyclesBeforeIt) {
   dm->exchangeProcessData();
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = from, .toNs = to});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   EXPECT_EQ(readPrefix(*dump).startSequence, 1u);
   EXPECT_EQ(readPrefix(*dump).rowCount, 2u);
 }
@@ -393,7 +394,7 @@ TEST(DeviceManagerProcessData, ADumpOfASpanTheRingOverwroteSaysItStartsLate) {
   }
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   const DumpPrefix prefix = readPrefix(*dump);
   EXPECT_EQ(prefix.rowCount, 4u);
   EXPECT_EQ(prefix.flags, mm::node::kDumpFlagIncompleteStart);
@@ -407,7 +408,7 @@ TEST(DeviceManagerProcessData, ADumpOfASpanARemapDiscardedSaysItStartsLate) {
   dm->exchangeProcessData();
 
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
-  ASSERT_TRUE(dump.has_value()) << dump.error();
+  ASSERT_TRUE(dump.has_value()) << dump.error().message;
   EXPECT_EQ(readPrefix(*dump).rowCount, 1u);
   EXPECT_EQ(readPrefix(*dump).flags, mm::node::kDumpFlagIncompleteStart);
 }
@@ -418,7 +419,21 @@ TEST(DeviceManagerProcessData, ADumpOfASpanWithNoCycleIsRefused) {
   const uint64_t mark = markBetweenCycles();
   auto dump = dm->dumpProcessDataBuffer({.fromNs = mark, .toNs = std::nullopt});
   ASSERT_FALSE(dump.has_value());
-  EXPECT_EQ(dump.error(), "the recorder holds no cycle in the span");
+  EXPECT_EQ(dump.error().message, "the recorder holds no cycle in the span");
+  EXPECT_EQ(dump.error().kind, mm::node::ProcessDataDumpError::Kind::kNothingToDump);
+}
+
+TEST(DeviceManagerProcessData, ADumpFileThatCannotBeWrittenIsAWriteFailure) {
+  namespace fs = std::filesystem;
+  // A regular file where the dump directory should be.
+  const fs::path blocker = fs::path(::testing::TempDir()) / "mm_dump_blocker";
+  std::ofstream(blocker) << "x";
+  auto dm = mappedManager(64, (blocker / "dumps").string());
+  dm->exchangeProcessData();
+  auto file = dm->dumpProcessData();
+  fs::remove(blocker);
+  ASSERT_FALSE(file.has_value());
+  EXPECT_EQ(file.error().kind, mm::node::ProcessDataDumpError::Kind::kWriteFailed);
 }
 
 TEST(DeviceManagerProcessData, ADumpFileNeverReplacesAnEarlierOne) {
@@ -432,7 +447,7 @@ TEST(DeviceManagerProcessData, ADumpFileNeverReplacesAnEarlierOne) {
   std::set<std::string> paths;
   for (int i = 0; i < 5; ++i) {
     auto file = dm->dumpProcessData();
-    ASSERT_TRUE(file.has_value()) << file.error();
+    ASSERT_TRUE(file.has_value()) << file.error().message;
     paths.insert(file->path);
   }
   EXPECT_EQ(paths.size(), 5u);

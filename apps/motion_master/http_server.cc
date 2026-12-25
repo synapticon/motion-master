@@ -205,6 +205,13 @@ std::expected<mm::node::DumpRange, std::string> parseDumpRange(const mm::api::Re
   return range;
 }
 
+// The answer to a process-data dump that was not made. Only a dump with nothing in it is a matter
+// of the state of the bus.
+mm::api::Response dumpError(const mm::node::ProcessDataDumpError& error) {
+  const bool nothing = error.kind == mm::node::ProcessDataDumpError::Kind::kNothingToDump;
+  return mm::api::error(nothing ? "409 Conflict" : "500 Internal Server Error", error.message);
+}
+
 // A 404 for the first listed position that names no device, as the routes for one device answer.
 // No position means every device, so there is nothing to check.
 std::optional<mm::api::Response> unknownPosition(mm::node::DeviceManager& deviceManager,
@@ -2354,7 +2361,7 @@ void HttpServer::run() {
     }
     auto file = deviceManager_.dumpProcessData(*range);
     if (!file) {
-      return mm::api::error("409 Conflict", file.error());
+      return dumpError(file.error());
     }
     return mm::api::json(nlohmann::json(*file));
   });
@@ -2370,7 +2377,7 @@ void HttpServer::run() {
     }
     auto buffer = deviceManager_.dumpProcessDataBuffer(*range);
     if (!buffer) {
-      return mm::api::error("409 Conflict", buffer.error());
+      return dumpError(buffer.error());
     }
     auto response = mm::api::bytes("application/octet-stream", std::move(*buffer));
     response.headers.emplace_back("Content-Disposition",

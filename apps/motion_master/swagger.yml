@@ -5279,7 +5279,9 @@ paths:
         configured `recorder.dumpDir`, created if absent; by default that is a
         `dumps` subdirectory of the user-cache root, so the written file is also
         reachable through the `/api/user-cache` endpoints — list it, download it,
-        or delete it there. Only the path is returned here. (Setting an explicit
+        or delete it there. The name is `dump-<UTC time>-<number>.mmpd`. The number
+        counts the dumps since the server started, so two dumps in the same second
+        get different names. Only the path is returned here. (Setting an explicit
         `recorder.dumpDir` outside the cache root opts out of that; the file is
         then only reachable from a shell on the server.)
       operationId: dumpProcessData
@@ -5343,7 +5345,7 @@ paths:
         "409":
           description: >-
             Nothing to dump — no process image has ever been mapped, or the recorder
-            holds no cycle in the span — or the file could not be written.
+            holds no cycle in the span.
           content:
             application/json:
               schema:
@@ -5354,6 +5356,17 @@ paths:
                     type: string
                     description: Human-readable reason the dump could not be produced
                     example: "the recorder is empty — no cycles have been recorded yet"
+        "500":
+          description: The file could not be written, for example because the disk is full
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    description: Human-readable reason the file could not be written
   /api/process-data/outputs:
     post:
       summary: Stage a batch of output values into the process image

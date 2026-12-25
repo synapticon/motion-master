@@ -76,6 +76,7 @@ the HTTP/WebSocket API may break between any two alphas.
 - The period of the game loop is at most one second, 1000000 µs, in `PUT /api/game-loop` and in `gameLoop.periodUs` of the config file. The loop sees a stop or a new period only once per cycle, so a long one made the server slow to react. On Linux and macOS, a period above one second also made the loop run without waiting. That is fixed too. The route also answers 400 for a number that does not fit. Before, 4294967297 set a period of 1 µs.
 - `PUT /api/game-loop` answers after the loop runs with the new period, so its counters describe only that period. Before, the answer could show the new period beside the counters of the old one. It answers 500 when a stalled loop does not apply the period within 2 s. `GET /api/game-loop` gives the period that the loop runs with.
 - `POST /api/process-data/dump` could replace an earlier dump. Two dumps in the same second got one file name when no cycle was recorded between them, and the second overwrote the first. The number at the end of the name now counts the dumps since the server started. Before, it was the sequence of the last cycle.
+- `POST /api/process-data/dump` answers 500, not 409, when it cannot write the file, for example because the disk is full. It answers 409 only when there is nothing to dump.
 
 ## [6.0.0-alpha.142] - 2026-12-12
 

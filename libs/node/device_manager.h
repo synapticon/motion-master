@@ -85,6 +85,18 @@ struct ScanStatus {
 /// @brief Serialises a ScanStatus to JSON.
 void to_json(nlohmann::json& j, const ScanStatus& status);
 
+/// @brief Why a process-data dump was not made. The HTTP routes branch on @c kind.
+struct ProcessDataDumpError {
+  enum class Kind : uint8_t {
+    /// No process image was ever mapped, or the recorder holds no cycle of the span.
+    kNothingToDump,
+    /// The dump could not be written, for example because the disk is full.
+    kWriteFailed,
+  };
+  Kind kind = Kind::kWriteFailed;
+  std::string message;
+};
+
 /// @brief A `.mmpd` file that @c DeviceManager::dumpProcessData wrote.
 struct ProcessDataDumpFile {
   std::string path;              ///< Absolute path of the file.
@@ -651,9 +663,10 @@ class DeviceManager {
   /// @c /api/user-cache endpoints — listed, downloaded and deleted remotely rather than only from a
   /// shell on the host.
   ///
-  /// @return The file, or an error string if no image has ever been mapped, the recorder holds no
-  ///         cycle in @p range, or the directory/file could not be written.
-  std::expected<ProcessDataDumpFile, std::string> dumpProcessData(const DumpRange& range = {});
+  /// @return The file, or an error whose @c kind says whether there was nothing to dump or the
+  ///         directory/file could not be written.
+  std::expected<ProcessDataDumpFile, ProcessDataDumpError> dumpProcessData(
+      const DumpRange& range = {});
 
   /// @brief Serialises the recorder dump into an in-memory buffer — the same `.mmpd` bytes
   /// @c dumpProcessData writes to disk — for streaming over HTTP.
@@ -662,9 +675,9 @@ class DeviceManager {
   /// streaming is a future optimisation). Same image/span semantics as @c dumpProcessData; the RT
   /// producer is never blocked. Runs on the (non-RT) caller's thread.
   ///
-  /// @return The dump bytes, or an error string if no image has ever been mapped or the recorder
-  ///         holds no cycle in @p range.
-  std::expected<std::string, std::string> dumpProcessDataBuffer(const DumpRange& range = {});
+  /// @return The dump bytes, or an error on the terms of @c dumpProcessData.
+  std::expected<std::string, ProcessDataDumpError> dumpProcessDataBuffer(
+      const DumpRange& range = {});
 
   /// @brief Snapshots each slave's static ESC configuration (SM, FMMU, mailbox, DC) for the API.
   ///
@@ -1074,7 +1087,8 @@ class DeviceManager {
   /// processDataMutex_ shared for the whole serialisation (the ring is read while held; the RT
   /// producer appends lock-free and is never blocked). @p out must be seekable — @c
   /// writeProcessDataDump patches the row count after streaming the rows.
-  std::expected<DumpSpan, std::string> serializeDump(std::ostream& out, const DumpRange& range);
+  std::expected<DumpSpan, ProcessDataDumpError> serializeDump(std::ostream& out,
+                                                              const DumpRange& range);
 
   /// @brief (Re)maps the whole-bus process image and publishes it for exchange.
   ///

@@ -59,6 +59,16 @@ ParameterError fromMailboxError(MailboxError error) {
   return ParameterError{kind, std::move(error.message)};
 }
 
+std::unexpected<ProcessDataDumpError> nothingToDump(std::string message) {
+  return std::unexpected(
+      ProcessDataDumpError{ProcessDataDumpError::Kind::kNothingToDump, std::move(message)});
+}
+
+std::unexpected<ProcessDataDumpError> dumpWriteFailed(std::string message) {
+  return std::unexpected(
+      ProcessDataDumpError{ProcessDataDumpError::Kind::kWriteFailed, std::move(message)});
+}
+
 // The span a dump asked for, for its log line, in epoch microseconds as the API takes it. Empty for
 // a dump of the whole recorder.
 std::string describeDumpRange(const DumpRange& range, bool incompleteStart) {
@@ -784,7 +794,7 @@ ProcessImageInfo DeviceManager::processImageInfo() const {
   return info;
 }
 
-std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump(
+std::expected<DeviceManager::DumpSpan, ProcessDataDumpError> DeviceManager::serializeDump(
     std::ostream& out, const DumpRange& range) {
   // Shared lock: serialise against the control-plane writers of the recorder storage and the
   // retained generations (a re-map re-allocates, scan/reset clear). The RT producer is never
@@ -802,10 +812,10 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
     image = pd_->generations.back().get();
   }
   if (image == nullptr) {
-    return std::unexpected("no process image has been mapped — nothing to dump");
+    return nothingToDump("no process image has been mapped — nothing to dump");
   }
   if (!pd_->ring.allocated() || pd_->ring.head() == 0) {
-    return std::unexpected("the recorder is empty — no cycles have been recorded yet");
+    return nothingToDump("the recorder is empty — no cycles have been recorded yet");
   }
 
   // Freeze the span at this instant. While exchanging, the producer keeps advancing head() during
@@ -844,7 +854,7 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
     endSeq = firstWhere(startSeq, endSeq, [to](uint64_t ts) { return ts > to; });
   }
   if (startSeq >= endSeq) {
-    return std::unexpected("the recorder holds no cycle in the span");
+    return nothingToDump("the recorder holds no cycle in the span");
   }
 
   // Build the embedded header: every discovered device's identity, then its PDO objects (both
@@ -897,13 +907,13 @@ std::expected<DeviceManager::DumpSpan, std::string> DeviceManager::serializeDump
                                         return pd_->ring.readRecord(seq, rec);
                                       });
   if (!written) {
-    return std::unexpected(written.error());
+    return dumpWriteFailed(written.error());
   }
   return DumpSpan{
       .rows = *written, .startSeq = startSeq, .endSeq = endSeq, .incompleteStart = incompleteStart};
 }
 
-std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
+std::expected<ProcessDataDumpFile, ProcessDataDumpError> DeviceManager::dumpProcessData(
     const DumpRange& range) {
   // Resolve the output directory and create it. An empty setting means a "dumps" subdirectory of
   // the per-user cache — deliberately *not* the OS temp directory, which the platform reaps on a
@@ -916,7 +926,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
                                                  : fs::path(config_.recorderDumpDir);
   fs::create_directories(dir, ec);
   if (ec) {
-    return std::unexpected("could not create dump directory '" + dir.string() +
+    return dumpWriteFailed("could not create dump directory '" + dir.string() +
                            "': " + ec.message());
   }
 
@@ -928,7 +938,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
   const fs::path tmp = dir / std::format("dump-{}.partial", number);
   std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
   if (!out) {
-    return std::unexpected("could not open dump file '" + tmp.string() + "' for writing");
+    return dumpWriteFailed("could not open dump file '" + tmp.string() + "' for writing");
   }
 
   auto span = serializeDump(out, range);
@@ -943,7 +953,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
   fs::rename(tmp, path, ec);
   if (ec) {
     fs::remove(tmp, ec);
-    return std::unexpected("could not finalise dump file '" + path.string() + "': " + ec.message());
+    return dumpWriteFailed("could not finalise dump file '" + path.string() + "': " + ec.message());
   }
   spdlog::info("Dumped {} process-data cycles ([{}, {})){} to {}", span->rows, span->startSeq,
                span->endSeq, describeDumpRange(range, span->incompleteStart), path.string());
@@ -951,7 +961,7 @@ std::expected<ProcessDataDumpFile, std::string> DeviceManager::dumpProcessData(
       .path = path.string(), .rows = span->rows, .incompleteStart = span->incompleteStart};
 }
 
-std::expected<std::string, std::string> DeviceManager::dumpProcessDataBuffer(
+std::expected<std::string, ProcessDataDumpError> DeviceManager::dumpProcessDataBuffer(
     const DumpRange& range) {
   std::ostringstream out(std::ios::binary);
   auto span = serializeDump(out, range);
